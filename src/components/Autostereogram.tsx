@@ -37,9 +37,9 @@ interface AutostereogramProps {
 export const Autostereogram: React.FC<AutostereogramProps> = ({
   width,
   height,
-  depth = 30,
-  squareSize = 0.2,
-  separation = 16,
+  depth = 1,
+  squareSize = 0.4,
+  separation = 15,
   seed = 42,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);

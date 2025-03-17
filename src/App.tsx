@@ -8,9 +8,9 @@ import AutostereogramControls from './components/AutostereogramControls';
  */
 function App() {
   // States for autostereogram parameters with improved defaults
-  const [depth, setDepth] = useState<number>(15);
-  const [squareSize, setSquareSize] = useState<number>(0.3);
-  const [separation, setSeparation] = useState<number>(25);
+  const [depth, setDepth] = useState<number>(5);
+  const [squareSize, setSquareSize] = useState<number>(0.4);
+  const [separation, setSeparation] = useState<number>(30);
   const [seed, setSeed] = useState<number>(42);
 
   /**
@@ -28,7 +28,7 @@ function App() {
       </header>
 
       <main style={{ padding: '20px' }}>
-        <div style={{ maxWidth: '800px', margin: '0 auto' }}>
+        <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
           <Autostereogram
             width={700}
             height={400}

@@ -95,7 +95,7 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
         <input
           type='range'
           id='depth'
-          min='1'
+          min='-50'
           max='50'
           value={depth}
           onChange={handleDepthChange}
@@ -134,8 +134,8 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
         <input
           type='range'
           id='separation'
-          min='15'
-          max='40'
+          min='10'
+          max='100'
           value={separation}
           onChange={handleSeparationChange}
           style={{ width: '100%' }}
