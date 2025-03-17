@@ -96,11 +96,15 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
           type='range'
           id='depth'
           min='1'
-          max='100'
+          max='50'
           value={depth}
           onChange={handleDepthChange}
           style={{ width: '100%' }}
         />
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8em' }}>
+          <span>Shallow</span>
+          <span>Deep</span>
+        </div>
       </div>
 
       <div style={{ marginBottom: '15px' }}>
@@ -110,13 +114,17 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
         <input
           type='range'
           id='squareSize'
-          min='0.05'
-          max='0.5'
+          min='0.1'
+          max='0.4'
           step='0.01'
           value={squareSize}
           onChange={handleSquareSizeChange}
           style={{ width: '100%' }}
         />
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8em' }}>
+          <span>Small</span>
+          <span>Large</span>
+        </div>
       </div>
 
       <div style={{ marginBottom: '15px' }}>
@@ -126,12 +134,16 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
         <input
           type='range'
           id='separation'
-          min='8'
-          max='50'
+          min='15'
+          max='40'
           value={separation}
           onChange={handleSeparationChange}
           style={{ width: '100%' }}
         />
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8em' }}>
+          <span>Close</span>
+          <span>Far</span>
+        </div>
       </div>
 
       <div style={{ marginBottom: '15px' }}>
@@ -168,7 +180,8 @@ export const AutostereogramControls: React.FC<AutostereogramControlsProps> = ({
           <li>Try to focus your eyes behind the image (as if looking at a distant object)</li>
           <li>Alternatively, try to cross your eyes slightly</li>
           <li>Wait for the hidden 3D square to emerge</li>
-          <li>Adjust the depth and separation if you're having difficulty seeing the effect</li>
+          <li>Try larger separation values if you're having difficulty seeing the 3D effect</li>
+          <li>Moderate depth values (10-25) often work best</li>
         </ul>
       </div>
     </div>

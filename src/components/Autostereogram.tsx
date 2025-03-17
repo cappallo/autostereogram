@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 
 /**
  * Properties for the Autostereogram component
@@ -74,35 +74,45 @@ export const Autostereogram: React.FC<AutostereogramProps> = ({
   };
 
   /**
-   * Generates a random pattern for the autostereogram
+   * Generates a random pattern for the autostereogram with vertical variation
    * @param width Width of the pattern
-   * @param seed Random seed for reproducibility
-   * @returns An array of RGB values for each pixel in the pattern
+   * @param height Height of the image for vertical variation
+   * @param initialSeed Random seed for reproducibility
+   * @returns A 2D array of RGB values for each pixel in the pattern
    */
-  const generatePattern = (width: number, seed: number): Uint8ClampedArray => {
-    const pattern = new Uint8ClampedArray(width * 4);
+  const generatePattern = (width: number, height: number, initialSeed: number): Uint8ClampedArray[] => {
+    const patterns: Uint8ClampedArray[] = [];
 
-    // Simple pseudo-random number generator with seed
-    const random = () => {
-      seed = (seed * 9301 + 49297) % 233280;
-      return seed / 233280;
-    };
+    // Create a different pattern for each row
+    for (let y = 0; y < height; y++) {
+      // Use a different seed for each row based on the initial seed
+      let rowSeed = initialSeed + y * 1000;
+      const pattern = new Uint8ClampedArray(width * 4);
 
-    for (let i = 0; i < width; i++) {
-      const idx = i * 4;
-      pattern[idx] = Math.floor(random() * 256); // R
-      pattern[idx + 1] = Math.floor(random() * 256); // G
-      pattern[idx + 2] = Math.floor(random() * 256); // B
-      pattern[idx + 3] = 255; // A (always fully opaque)
+      // Simple pseudo-random number generator with seed
+      const random = () => {
+        rowSeed = (rowSeed * 9301 + 49297) % 233280;
+        return rowSeed / 233280;
+      };
+
+      for (let i = 0; i < width; i++) {
+        const idx = i * 4;
+        pattern[idx] = Math.floor(random() * 256); // R
+        pattern[idx + 1] = Math.floor(random() * 256); // G
+        pattern[idx + 2] = Math.floor(random() * 256); // B
+        pattern[idx + 3] = 255; // A (always fully opaque)
+      }
+
+      patterns.push(pattern);
     }
 
-    return pattern;
+    return patterns;
   };
 
   /**
    * Generates the autostereogram image
    */
-  const generateAutostereogram = () => {
+  const generateAutostereogram = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -112,35 +122,44 @@ export const Autostereogram: React.FC<AutostereogramProps> = ({
     // Create the depth map with a square in the middle
     const depthMap = createDepthMap(width, height, squareSize);
 
-    // Generate a random pattern for the first slice
-    const pattern = generatePattern(separation, seed);
+    // Generate random patterns for each row
+    const patterns = generatePattern(separation, height, seed);
 
     // Create an ImageData object to hold our pixel data
     const imageData = ctx.createImageData(width, height);
     const data = imageData.data;
 
+    // Maximum shift to prevent artifacts
+    const maxShift = Math.min(separation / 2, depth);
+
     // For each row in the image
     for (let y = 0; y < height; y++) {
+      const rowPattern = patterns[y];
+
       // First, copy the random pattern to the first separation pixels of the row
       for (let x = 0; x < separation; x++) {
         const idx = (y * width + x) * 4;
-        data[idx] = pattern[x * 4];
-        data[idx + 1] = pattern[x * 4 + 1];
-        data[idx + 2] = pattern[x * 4 + 2];
+        data[idx] = rowPattern[x * 4];
+        data[idx + 1] = rowPattern[x * 4 + 1];
+        data[idx + 2] = rowPattern[x * 4 + 2];
         data[idx + 3] = 255;
       }
 
       // Then, for each remaining pixel in the row
       for (let x = separation; x < width; x++) {
         const depthValue = depthMap[y][x];
-        // Calculate shift based on depth
-        const shift = Math.floor((depthValue * depth) / 255);
+
+        // Calculate shift based on depth with a limit to prevent artifacts
+        const shift = Math.floor((depthValue * maxShift) / 255);
 
         // Calculate which pixel to copy from
         const sameAsX = x - separation + shift;
 
-        // Get the source index, ensuring it's within bounds
-        const sourceIdx = (y * width + (sameAsX < 0 ? 0 : sameAsX)) * 4;
+        // Ensure source pixel is within bounds
+        const sourceX = Math.max(0, Math.min(x - 1, sameAsX));
+
+        // Get the source index
+        const sourceIdx = (y * width + sourceX) * 4;
         const destIdx = (y * width + x) * 4;
 
         // Copy the color from the source position
@@ -153,12 +172,12 @@ export const Autostereogram: React.FC<AutostereogramProps> = ({
 
     // Put the image data onto the canvas
     ctx.putImageData(imageData, 0, 0);
-  };
+  }, [width, height, depth, squareSize, separation, seed]);
 
   // Generate the autostereogram when the component mounts or props change
   useEffect(() => {
     generateAutostereogram();
-  }, [width, height, depth, squareSize, separation, seed]);
+  }, [generateAutostereogram]);
 
   return (
     <div>
