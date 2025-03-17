@@ -1,6 +1,50 @@
-# Getting Started with Create React App
+# Autostereogram Generator
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+This is a React TypeScript application that generates autostereograms (also known as "Magic Eye" images). The app creates images with a hidden 3D square that appears when viewed with the proper eye focus.
+
+## What are Autostereograms?
+
+Autostereograms are 2D images that create a 3D effect when viewed with the proper eye technique. They were popularized in the 1990s as "Magic Eye" puzzles. The illusion works by creating repeating patterns that, when viewed with a specific eye focus, cause the brain to perceive depth.
+
+## Features
+
+- Generate autostereograms with a hidden 3D square
+- Adjust depth of the 3D effect
+- Control size of the hidden square
+- Modify pattern separation
+- Change random seed for different patterns
+- Responsive design
+
+## How to View the 3D Effect
+
+1. **The Wall-Eyed Method (Most Common)**:
+
+   - Focus your eyes as if looking at a distant object beyond the screen
+   - The image will appear blurry at first
+   - Wait for your eyes to adjust until you see the 3D effect
+   - The square should appear to pop out or sink in
+
+2. **The Cross-Eyed Method**:
+   - Gently cross your eyes while looking at the image
+   - Try to merge the repeating patterns
+   - When successful, the hidden square will be visible
+
+Tips:
+
+- Sit at a comfortable distance from the screen
+- If you wear glasses, keep them on
+- Be patient - it may take practice to see the effect
+- Adjust the depth and separation controls if you're having difficulty
+
+## Implementation Details
+
+The autostereogram is generated using the following algorithm:
+
+1. Create a depth map with a square in the middle
+2. Generate a random pattern for the first slice of the image
+3. For each row, copy the random pattern to the first few pixels
+4. For each subsequent pixel, determine which previous pixel to copy based on the depth map
+5. This creates a repeating pattern that, when viewed correctly, reveals the 3D shape
 
 ## Available Scripts
 
@@ -8,39 +52,23 @@ In the project directory, you can run:
 
 ### `npm start`
 
-Runs the app in the development mode.\
+Runs the app in development mode.\
 Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
-
-The page will reload if you make edits.\
-You will also see any lint errors in the console.
 
 ### `npm test`
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+Launches the test runner in the interactive watch mode.
 
 ### `npm run build`
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+Builds the app for production to the `build` folder.
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## Created With
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+- React
+- TypeScript
+- HTML Canvas API
 
-### `npm run eject`
+## License
 
-**Note: this is a one-way operation. Once you `eject`, you can’t go back!**
-
-If you aren’t satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you’re on your own.
-
-You don’t have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn’t feel obligated to use this feature. However we understand that this tool wouldn’t be useful if you couldn’t customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
+This project is open source and available under the [MIT License](LICENSE).
