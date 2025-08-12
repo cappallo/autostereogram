@@ -1,0 +1,661 @@
+/*
+Realtime Crossword — multi-user, real-time crossword puzzle app
+Single-file React using Tailwind + shadcn/ui and a tiny WebSocket relay (no Supabase).
+
+──────────────────────────────────────────────────────────────────────────────
+Quick start (no Supabase)
+1) Run the small WebSocket relay (Node.js). See the `server.mjs` I posted in chat. Start it with `node server.mjs` (defaults to ws://localhost:8080).
+2) In this client, set VITE_WS_URL to your server URL (e.g. ws://localhost:8080). Example:
+   - macOS/Linux:  VITE_WS_URL=ws://localhost:8080 npm run dev
+   - Windows (PowerShell):  $env:VITE_WS_URL="ws://localhost:8080"; npm run dev
+3) Open two browser tabs with the same `?room=abc` to see real-time sync.
+4) Click **Load .puz** to import a real AcrossLite puzzle. Title/author/clues parse correctly; numbering is computed.
+
+What’s included
+- Real-time multi-user editing (letters, cursor movement, chat).
+- Presence (roster + cursors) with color per user.
+- "Check as you type" correctness highlighting (compares to .puz solution).
+- **.puz parser** implemented here (no external lib): reads width/height, solution grid, title/author/copyright, and all clues.
+- Optional puzzle sync: when one user loads a .puz, it broadcasts the puzzle to everyone in the room.
+
+MIT License — do as you will. — Enjoy!
+*/
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { nanoid } from "nanoid";
+import { clsx } from "clsx";
+
+// shadcn/ui (swap to plain HTML if not available in your stack)
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Switch } from "@/components/ui/switch";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload } from "lucide-react";
+
+// ──────────────────────────────────────────────────────────────────────────
+// Config (WebSocket relay URL)
+const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || "ws://localhost:8787";
+
+// ──────────────────────────────────────────────────────────────────────────
+// Types
+
+type Dir = "across" | "down";
+
+type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number };
+
+type Puzzle = {
+  title: string;
+  author: string;
+  copyright?: string;
+  rows: number;
+  cols: number;
+  grid: Cell[];
+  clues: { across: Record<number, string>; down: Record<number, string> };
+  notes?: string;
+};
+
+type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
+
+type WireState = { letters: Record<string, string>; check: boolean; puzzleKey: string };
+
+type WSIncoming =
+  | { type: "presence_state"; users: PresenceUser[] }
+  | { type: "cell"; from: string; r: number; c: number; val: string }
+  | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
+  | { type: "chat"; from: string; text: string; at: number }
+  | { type: "state_request"; from: string }
+  | { type: "state_full"; from: string; state: WireState }
+  | { type: "puzzle"; from: string; puzzle: Puzzle };
+
+// Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
+
+// ──────────────────────────────────────────────────────────────────────────
+// Sample fallback puzzle (used until a .puz is loaded or a peer shares one)
+const SAMPLE_PUZZLE: Puzzle = (() => {
+  const layout = [
+    "....#....#",
+    "..#......#",
+    ".....#....",
+    "#....#....",
+    "....#..#..",
+    "....#....#",
+    "..#....#..",
+    "....#.....",
+    "#....#....",
+  ];
+  const sol = [
+    "TEAM#PLAY#",
+    "AI#ONLINE#",
+    "SHARE#GRID",
+    "#TOUR#EDIT",
+    "WORD#ID#TO",
+    "CHAT#SYNC#",
+    "AR#ROOM#US",
+    "TIMER#CURSE",
+    "#CLUE#LIVE",
+  ];
+  const rows = layout.length, cols = layout[0].length;
+  const grid: Cell[] = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const ch = layout[r][c]; const isBlock = ch === "#"; const letter = sol[r][c];
+    grid.push({ r, c, block: isBlock, sol: isBlock ? undefined : letter });
+  }
+  const numbered = numberGrid(grid, rows, cols);
+  const clues = buildPlaceholderClues(numbered, rows, cols);
+  return { title: "Realtime Demo", author: "You + Friends", rows, cols, grid: numbered, clues };
+})();
+
+// ──────────────────────────────────────────────────────────────────────────
+// Utils: numbering, indexing, clues, colors
+
+function idx(r: number, c: number, cols: number) { return r * cols + c; }
+
+function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
+  let count = 0; const g = grid.map((cell) => ({ ...cell }));
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const i = idx(r, c, cols), cell = g[i]; if (cell.block) continue;
+    const startsAcross = c === 0 || g[idx(r, c - 1, cols)].block;
+    const startsDown = r === 0 || g[idx(r - 1, c, cols)].block;
+    if (startsAcross || startsDown) { count += 1; g[i].num = count; }
+  }
+  return g;
+}
+
+function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
+  const across: Record<number, string> = {}, down: Record<number, string> = {};
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const i = idx(r, c, cols), cell = grid[i]; if (cell.block) continue;
+    const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
+    const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
+    if (cell.num && startsAcross) {
+      let len = 0; for (let cc = c; cc < cols && !grid[idx(r, cc, cols)].block; cc++) len++;
+      across[cell.num] = `Across placeholder (${len})`;
+    }
+    if (cell.num && startsDown) {
+      let len = 0; for (let rr = r; rr < rows && !grid[idx(rr, c, cols)].block; rr++) len++;
+      down[cell.num] = `Down placeholder (${len})`;
+    }
+  }
+  return { across, down };
+}
+
+function randomColor(seed: string) { let h = 0; for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; return `hsl(${h % 360} 80% 88%)`; }
+
+// ──────────────────────────────────────────────────────────────────────────
+// Main App
+
+export default function App() {
+  // Room + identity
+  const room = useMemo(() => {
+    const url = new URL(window.location.href); let r = url.searchParams.get("room");
+    if (!r) { r = Math.random().toString(36).slice(2, 8); url.searchParams.set("room", r); history.replaceState(null, "", url.toString()); }
+    return r;
+  }, []);
+  const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
+  const [selfId] = useState(() => localStorage.getItem("rcw_id") || (() => { const id = nanoid(10); localStorage.setItem("rcw_id", id); return id; })());
+  const color = useMemo(() => randomColor(selfId), [selfId]);
+
+  const [puzzle, setPuzzle] = useState<Puzzle>(() => SAMPLE_PUZZLE);
+  const [dir, setDir] = useState<Dir>("across");
+  const [sel, setSel] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
+  const [letters, setLetters] = useState<Record<string, string>>({});
+  const [checkLive, setCheckLive] = useState<boolean>(false);
+  const [roster, setRoster] = useState<PresenceUser[]>([]);
+  const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => { localStorage.setItem("rcw_name", name); }, [name]);
+
+  // Load default puzzle on startup
+  useEffect(() => {
+    const loadDefaultPuzzle = async () => {
+      try {
+        const response = await fetch('/Inside Jokes.puz');
+        if (response.ok) {
+          const buf = await response.arrayBuffer();
+          const parsed = parsePuz(buf);
+          setPuzzle(parsed);
+          setLetters({});
+        }
+      } catch (e) {
+        console.log("Default puzzle not found, using sample puzzle");
+      }
+    };
+    loadDefaultPuzzle();
+  }, []);
+
+  // WebSocket connect with reconnection logic
+  useEffect(() => {
+    let reconnectAttempts = 0;
+    const maxReconnectAttempts = 10;
+    const baseDelay = 1000;
+
+    const connect = () => {
+      const ws = new WebSocket(WS_URL); 
+      wsRef.current = ws;
+
+      ws.addEventListener("open", () => {
+        console.log("WebSocket connected");
+        setWsConnected(true);
+        reconnectAttempts = 0;
+        const user: PresenceUser = { id: selfId, name, color, ts: Date.now() };
+        ws.send(JSON.stringify({ type: "join", room, user }));
+        ws.send(JSON.stringify({ type: "state_request", room, from: selfId }));
+      });
+
+      ws.addEventListener("message", (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as WSIncoming;
+          if (msg.type === "presence_state") setRoster(msg.users.sort((a, b) => a.name.localeCompare(b.name)));
+          else if (msg.type === "cell") setLetters((prev) => ({ ...prev, [keyOf(msg.r, msg.c)]: msg.val }));
+          else if (msg.type === "cursor") setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
+          else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
+          else if (msg.type === "state_request") {
+            // Respond with current state to help the requester sync
+            const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) };
+            ws.send(JSON.stringify({ type: "state_full", room, from: selfId, state }));
+          }
+          else if (msg.type === "state_full") { const s = msg.state; if (s.puzzleKey === puzzleKey(puzzle)) { setLetters(s.letters || {}); setCheckLive(!!s.check); } }
+          else if (msg.type === "puzzle") { const np = sanitizePuzzle(msg.puzzle); setPuzzle(np); setLetters({}); }
+        } catch {}
+      });
+
+      ws.addEventListener("close", () => {
+        console.log("WebSocket disconnected");
+        setWsConnected(false);
+        setRoster([]);
+        
+        if (reconnectAttempts < maxReconnectAttempts) {
+          const delay = Math.min(baseDelay * Math.pow(2, reconnectAttempts), 30000);
+          console.log(`Reconnecting in ${delay}ms... (attempt ${reconnectAttempts + 1}/${maxReconnectAttempts})`);
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectAttempts++;
+            connect();
+          }, delay);
+        }
+      });
+
+      ws.addEventListener("error", (error) => {
+        console.error("WebSocket error:", error);
+      });
+    };
+
+    connect();
+
+    return () => { 
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+      }
+      wsRef.current?.close(); 
+    };
+  }, [WS_URL, room, selfId, name, color]);
+
+  const keyOf = (r: number, c: number) => `${r},${c}`;
+  const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
+  const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+
+  const send = useCallback((payload: any) => {
+    const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    payload.room = room; ws.send(JSON.stringify(payload));
+  }, [room]);
+
+  const onCellInput = useCallback((r: number, c: number, val: string) => {
+    const letter = (val || "").toUpperCase().replace(/[^A-Z]/g, "");
+    const k = keyOf(r, c); setLetters((prev) => ({ ...prev, [k]: letter }));
+    send({ type: "cell", from: selfId, r, c, val: letter });
+  }, [selfId, send]);
+
+  const move = useCallback((r: number, c: number) => { setSel({ r, c }); send({ type: "cursor", from: selfId, r, c, dir }); }, [dir, selfId, send]);
+  const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
+
+  const jumpNextClue = useCallback((delta: 1 | -1) => {
+    const { rows, cols, grid } = puzzle; const starts: { r: number; c: number; num: number }[] = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = idx(r, c, cols), cell = grid[i]; if (cell.block || !cell.num) continue;
+      const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
+      const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
+      if ((dir === "across" && startsAcross) || (dir === "down" && startsDown)) starts.push({ r, c, num: cell.num });
+    }
+    if (!starts.length) return;
+    const curIndex = starts.findIndex((s) => s.r === wordCells[0]?.r && s.c === wordCells[0]?.c);
+    const next = starts[(curIndex + delta + starts.length) % starts.length]; move(next.r, next.c);
+  }, [puzzle, dir, wordCells, move]);
+
+  // Keyboard handling
+  const gridRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!gridRef.current?.contains(document.activeElement)) return;
+      const { r, c } = sel;
+      if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { onCellInput(r, c, e.key); const next = nextCoord(puzzle, r, c, dir, +1); move(next.r, next.c); e.preventDefault(); return; }
+      if (e.key === "Backspace") { const cur = get(r, c); if (cur) { onCellInput(r, c, ""); } else { const prev = nextCoord(puzzle, r, c, dir, -1); move(prev.r, prev.c); onCellInput(prev.r, prev.c, ""); } e.preventDefault(); return; }
+      if (e.key === " ") { toggleDir(); e.preventDefault(); return; }
+      if (e.key === "Enter") { toggleDir(); e.preventDefault(); return; }
+      if (e.key === "Tab") { jumpNextClue(e.shiftKey ? -1 : 1); e.preventDefault(); return; }
+      if (e.key === "ArrowLeft") { const t = nextCoord(puzzle, r, c, "across", -1); move(t.r, t.c); e.preventDefault(); return; }
+      if (e.key === "ArrowRight") { const t = nextCoord(puzzle, r, c, "across", 1); move(t.r, t.c); e.preventDefault(); return; }
+      if (e.key === "ArrowUp") { const t = nextCoord(puzzle, r, c, "down", -1); move(t.r, t.c); e.preventDefault(); return; }
+      if (e.key === "ArrowDown") { const t = nextCoord(puzzle, r, c, "down", 1); move(t.r, t.c); e.preventDefault(); return; }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
+
+  // Broadcast when "check as you type" changes
+  useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
+
+  const solvedPct = useMemo(() => {
+    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
+    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+    return { filled, total, correct };
+  }, [puzzle, letters]);
+
+  const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+
+  const copyLink = () => navigator.clipboard.writeText(window.location.href);
+  const resetBoard = () => { setLetters({}); send({ type: "state_full", from: selfId, state: { letters: {}, check: checkLive, puzzleKey: puzzleKey(puzzle) } }); };
+  const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
+
+  const onLoadPuz = async (file: File) => {
+    try { const buf = await file.arrayBuffer(); const parsed = parsePuz(buf); setPuzzle(parsed); setLetters({}); send({ type: "puzzle", from: selfId, puzzle: parsed }); }
+    catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-white to-slate-50 text-slate-900">
+      <div className="mx-auto max-w-7xl p-4 sm:p-6">
+        <header className="flex items-center justify-between gap-4 pb-4">
+          <div className="flex items-center gap-3">
+            <Grid2x2 className="size-6" />
+            <div>
+              <h1 className="text-xl font-bold">{puzzle.title}</h1>
+              <p className="text-xs text-slate-500">by {puzzle.author} · Room <Badge variant="secondary">{room}</Badge></p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input className="w-40" value={name} onChange={(e) => setName(e.target.value)} />
+            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+              <Button variant="secondary" onClick={copyLink} className="gap-2"><Copy className="size-4"/>Copy link</Button>
+            </TooltipTrigger><TooltipContent>Share this URL to invite friends</TooltipContent></Tooltip></TooltipProvider>
+            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+              <Button variant="outline" onClick={resetBoard} className="gap-2"><RefreshCw className="size-4"/>Reset</Button>
+            </TooltipTrigger><TooltipContent>Clear all letters (syncs to everyone)</TooltipContent></Tooltip></TooltipProvider>
+            <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
+            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+              <Button variant="default" onClick={() => fileRef.current?.click()} className="gap-2"><Upload className="size-4"/>Load .puz</Button>
+            </TooltipTrigger><TooltipContent>Import an AcrossLite .puz file</TooltipContent></Tooltip></TooltipProvider>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr),400px] lg:grid-cols-[minmax(0,1fr),360px]">
+          <Card>
+            <CardHeader className="flex flex-col gap-1">
+              <CardTitle className="text-base flex items-center gap-3">
+                <span className="font-semibold">{curClue?.label ?? ""}</span>
+                <span className="text-slate-500 text-sm">{curClue?.text ?? "Select a cell"}</span>
+              </CardTitle>
+              <div className="flex items-center gap-4 text-sm text-slate-600">
+                <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
+                <span className="hidden sm:inline">·</span>
+                <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
+                <span className="hidden sm:inline">·</span>
+                <label className="inline-flex items-center gap-2"><Switch checked={checkLive} onCheckedChange={setCheckLive}/> Check as you type</label>
+                {!wsConnected && (
+                  <>
+                    <span className="hidden sm:inline">·</span>
+                    <span className="text-red-500 text-xs">Reconnecting...</span>
+                  </>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr),380px] lg:grid-cols-[minmax(0,1fr),320px] gap-6">
+                <div ref={gridRef} tabIndex={0} className="outline-none">
+                  <CrosswordGrid
+                    puzzle={puzzle}
+                    letters={letters}
+                    checkLive={checkLive}
+                    sel={sel}
+                    dir={dir}
+                    roster={roster}
+                    onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
+                    onType={onCellInput}
+                  />
+                </div>
+                <div className="hidden lg:block">
+                  <ScrollArea className="h-[480px] rounded-xl border p-3 bg-white">
+                    <Tabs defaultValue="across" className="w-full">
+                      <TabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="across">Across</TabsTrigger>
+                        <TabsTrigger value="down">Down</TabsTrigger>
+                      </TabsList>
+                      <TabsContent value="across">
+                        <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      </TabsContent>
+                      <TabsContent value="down">
+                        <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      </TabsContent>
+                    </Tabs>
+                  </ScrollArea>
+                </div>
+              </div>
+              
+              {/* Mobile clues - show below grid on smaller screens */}
+              <div className="lg:hidden mt-6">
+                <ScrollArea className="h-[320px] rounded-xl border p-3 bg-white">
+                  <Tabs defaultValue="across" className="w-full">
+                    <TabsList className="grid w-full grid-cols-2">
+                      <TabsTrigger value="across">Across</TabsTrigger>
+                      <TabsTrigger value="down">Down</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="across">
+                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                    </TabsContent>
+                    <TabsContent value="down">
+                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                    </TabsContent>
+                  </Tabs>
+                </ScrollArea>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="flex flex-col gap-4">
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
+              <CardContent className="flex flex-wrap gap-2">
+                {roster.map((u) => (
+                  <span key={u.id} className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm" style={{ background: u.color }}>
+                    <Avatar className="h-5 w-5"><AvatarFallback>{initials(u.name)}</AvatarFallback></Avatar>
+                    {u.name}{u.id === selfId ? " (you)" : ""}
+                  </span>
+                ))}
+                {roster.length === 0 && <p className="text-sm text-slate-500">Nobody here but you—share the link!</p>}
+              </CardContent>
+            </Card>
+
+            <Card className="flex-1">
+              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
+              <CardContent className="flex h-80 flex-col">
+                <ScrollArea className="flex-1 rounded-md border bg-white p-3">
+                  <div className="space-y-3">
+                    {chat.map((m, i) => (
+                      <div key={i} className="flex items-start gap-2">
+                        <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
+                        <div>
+                          <div className="text-xs text-slate-500">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
+                          <div className="text-sm">{m.text}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+                <ChatInput onSend={(t) => t && sendChat(t)} />
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+
+        <footer className="pt-6 text-center text-xs text-slate-500">Built with React + a tiny WebSocket relay. MIT Licensed.</footer>
+      </div>
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Components
+
+function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster }:{
+  puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
+  onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
+}) {
+  const { cols, grid } = puzzle;
+  const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  return (
+    <div className="inline-block rounded-xl border bg-white p-2 shadow-sm">
+      <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 40px)` }}>
+        {grid.map((cell, i) => {
+          const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
+          const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
+          const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
+          const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
+          return (
+            <div key={i} className={clsx(
+              "relative h-10 w-10 border border-slate-300 text-center align-middle select-none",
+              cell.block ? "bg-slate-900" : "bg-white",
+              inWord && !cell.block && "bg-amber-50",
+              isSel && !cell.block && "ring-2 ring-amber-500",
+            )} onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
+              {!cell.block && (
+                <>
+                  {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-slate-500">{cell.num}</span>)}
+                  <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
+                         className={clsx("absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none", wrong && "text-red-600")} maxLength={1} />
+                  {peersHere.map((u) => (<span key={u.id} className="absolute -bottom-1 -right-1 rounded px-1 text-[10px]" style={{ background: u.color }}>{initials(u.name)}</span>))}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ClueList({ puzzle, dir, sel, onJump, letters }:{ puzzle: Puzzle; dir: Dir; sel: { r: number; c: number }; onJump: (r: number, c: number, d: Dir) => void; letters: Record<string, string>; }) {
+  const starts = useMemo(() => startsForDir(puzzle, dir), [puzzle, dir]);
+  return (
+    <div className="space-y-1">
+      {starts.map((s) => {
+        const w = cellsForWord(puzzle, s.r, s.c, dir);
+        const filled = w.every((cell) => (letters[`${cell.r},${cell.c}`] || "").length > 0);
+        return (
+          <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-slate-50", isSameCell(sel, s) && "bg-slate-100")} onClick={() => onJump(s.r, s.c, dir)}>
+            <div className="flex items-center gap-2 text-sm">
+              <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
+              <span className="flex-1">{(puzzle.clues as any)[dir][s.num]}</span>
+              <span className="text-xs text-slate-500">{w.length} letters</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ChatInput({ onSend }:{ onSend: (text: string) => void }) {
+  const [t, setT] = useState("");
+  return (
+    <div className="mt-3 flex items-center gap-2">
+      <Input placeholder="Type message…" value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { onSend(t.trim()); setT(""); } }} />
+      <Button onClick={() => { onSend(t.trim()); setT(""); }}>Send</Button>
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Crossword + .puz helpers
+
+function nextCoord(p: Puzzle, r: number, c: number, dir: Dir, step: 1 | -1) {
+  const { rows, cols, grid } = p; let rr = r, cc = c;
+  while (true) { if (dir === "across") cc += step; else rr += step; if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) return { r, c }; if (!grid[idx(rr, cc, cols)].block) return { r: rr, c: cc }; }
+}
+
+function cellsForWord(p: Puzzle, r: number, c: number, dir: Dir) {
+  const { rows, cols, grid } = p; if (grid[idx(r, c, cols)].block) return [];
+  let startR = r, startC = c; if (dir === "across") { while (startC - 1 >= 0 && !grid[idx(r, startC - 1, cols)].block) startC--; } else { while (startR - 1 >= 0 && !grid[idx(startR - 1, c, cols)].block) startR--; }
+  const cells: { r: number; c: number }[] = []; if (dir === "across") { for (let cc = startC; cc < cols && !grid[idx(r, cc, cols)].block; cc++) cells.push({ r, c: cc }); } else { for (let rr = startR; rr < rows && !grid[idx(rr, c, cols)].block; rr++) cells.push({ r: rr, c }); }
+  return cells;
+}
+
+function startsForDir(p: Puzzle, dir: Dir) {
+  const { rows, cols, grid } = p; const starts: { r: number; c: number; num: number }[] = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const cell = grid[idx(r, c, cols)]; if (cell.block || !cell.num) continue;
+    const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
+    const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
+    if ((dir === "across" && startsAcross) || (dir === "down" && startsDown)) starts.push({ r, c, num: cell.num });
+  }
+  return starts;
+}
+
+function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
+  const { cols, grid, clues } = p; if (grid[idx(r, c, cols)].block) return null;
+  let rr = r, cc = c; if (dir === "across") { while (cc - 1 >= 0 && !grid[idx(r, cc - 1, cols)].block) cc--; } else { while (rr - 1 >= 0 && !grid[idx(rr - 1, c, cols)].block) rr--; }
+  const n = grid[idx(rr, cc, cols)].num; if (!n) return null;
+  return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: (clues as any)[dir][n], r: rr, c: cc };
+}
+
+function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { return a.r === b.r && a.c === b.c; }
+
+function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
+function randomName() { const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"], B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"]; return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`; }
+function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
+function sanitizePuzzle(p: Puzzle): Puzzle { const numbered = numberGrid(p.grid, p.rows, p.cols); return { ...p, grid: numbered }; }
+
+// .puz parser (minimal, checksum-agnostic)
+function parsePuz(buf: ArrayBuffer): Puzzle {
+  const dv = new DataView(buf); const w = dv.getUint8(0x2c), h = dv.getUint8(0x2d); if (!(w >= 1 && h >= 1 && w <= 64 && h <= 64)) throw new Error("Invalid width/height in .puz header");
+  const clueCount = dv.getUint16(0x2e, true); let off = 0x34; const dec = new TextDecoder("latin1");
+  const sol = dec.decode(new Uint8Array(buf, off, w*h)); off += w*h; off += w*h; // ignore current fill
+  const strings = readNullStrings(new Uint8Array(buf, off)); if (strings.length < 3) throw new Error(".puz missing title/author/copyright");
+  const [title, author, copyright] = [strings[0] || "Untitled", strings[1] || "", strings[2] || ""];
+  const cluesList = strings.slice(3, 3 + clueCount); const notes = strings.slice(3 + clueCount).join("\n");
+  const cells: Cell[] = []; for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const ch = sol[r*w + c]; const block = ch === "."; cells.push({ r, c, block, sol: block ? undefined : ch.toUpperCase() }); }
+  const numbered = numberGrid(cells, h, w);
+  
+  // Collect across and down starts in order
+  const acrossStarts: { r: number; c: number; num: number }[] = [], downStarts: { r: number; c: number; num: number }[] = [];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { 
+    const cell = numbered[idx(r, c, w)]; if (cell.block || !cell.num) continue; 
+    const sa = (c === 0 || numbered[idx(r, c - 1, w)].block) && c + 1 < w && !numbered[idx(r, c + 1, w)].block; 
+    const sd = (r === 0 || numbered[idx(r - 1, c, w)].block) && r + 1 < h && !numbered[idx(r + 1, c, w)].block; 
+    if (sa) acrossStarts.push({ r, c, num: cell.num });
+    if (sd) downStarts.push({ r, c, num: cell.num });
+  }
+  
+  // .puz format stores clues numerically: for each number, across comes before down
+  const across: Record<number, string> = {}, down: Record<number, string> = {}; let i = 0;
+  const allNumbers = [...new Set([...acrossStarts.map(s => s.num), ...downStarts.map(s => s.num)])].sort((a, b) => a - b);
+  
+  for (const num of allNumbers) {
+    // If this number has an across clue, assign it first
+    const acrossStart = acrossStarts.find(s => s.num === num);
+    if (acrossStart && i < cluesList.length) {
+      across[num] = cluesList[i++] ?? `(${wordLen(numbered, acrossStart.r, acrossStart.c, w, "across")} letters)`;
+    }
+    // If this number has a down clue, assign it next
+    const downStart = downStarts.find(s => s.num === num);
+    if (downStart && i < cluesList.length) {
+      down[num] = cluesList[i++] ?? `(${wordLen(numbered, downStart.r, downStart.c, w, "down")} letters)`;
+    }
+  }
+  
+  return { title, author, copyright, rows: h, cols: w, grid: numbered, clues: { across, down }, notes };
+}
+
+function readNullStrings(bytes: Uint8Array): string[] {
+  const out: string[] = []; let cur: number[] = [];
+  for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 0) { out.push(new TextDecoder("latin1").decode(new Uint8Array(cur))); cur = []; } else cur.push(b); }
+  if (cur.length) out.push(new TextDecoder("latin1").decode(new Uint8Array(cur))); return out;
+}
+
+function wordLen(grid: Cell[], r: number, c: number, cols: number, dir: Dir) { let n = 0; if (dir === "across") { for (let cc = c; cc < cols && !grid[idx(r, cc, cols)].block; cc++) n++; } else { for (let rr = r; grid[idx(rr, c, cols)] && !grid[idx(rr, c, cols)].block; rr++) n++; } return n; }
+
+// ──────────────────────────────────────────────────────────────────────────
+// Self-tests (run in dev only). These are quick sanity checks and do not affect runtime.
+try {
+  const mode = (import.meta as any)?.env?.MODE || "development";
+  if (typeof window !== "undefined" && mode !== "production") {
+    console.groupCollapsed("[crossword] self-tests");
+    console.assert(isSameCell({ r: 1, c: 2 }, { r: 1, c: 2 }) === true, "isSameCell equal");
+    console.assert(isSameCell({ r: 1, c: 2 }, { r: 2, c: 1 }) === false, "isSameCell different");
+
+    // Tiny numbering test on a 2x2 grid with one block
+    const cells: Cell[] = [
+      { r: 0, c: 0, block: false, sol: "A" },
+      { r: 0, c: 1, block: true },
+      { r: 1, c: 0, block: false, sol: "B" },
+      { r: 1, c: 1, block: false, sol: "C" },
+    ];
+    const numbered = numberGrid(cells, 2, 2);
+    console.assert(numbered[idx(0, 0, 2)].num === 1, "numbering (0,0)=1");
+    console.assert(numbered[idx(1, 0, 2)].num === 2, "numbering (1,0)=2");
+
+    const dummy: Puzzle = { title: "t", author: "a", rows: 2, cols: 2, grid: numbered, clues: { across: {}, down: {} } };
+    const startsA = startsForDir(dummy, "across");
+    console.assert(startsA.length >= 2, "across starts >= 2");
+    console.groupEnd();
+  }
+} catch (e) {
+  // eslint-disable-next-line no-console
+  console.warn("[crossword] self-tests could not run:", e);
+}
