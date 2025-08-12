@@ -467,55 +467,60 @@ export default function App() {
           {/* Main crossword area */}
           <Card>
             <CardHeader className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                {/* Left arrow - positioned absolutely to left */}
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => jumpNextClue(-1)}
-                        className="h-8 w-8 p-0 flex-shrink-0"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Previous clue</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-                
-                {/* Clue content - takes remaining space */}
-                <div className="flex items-center gap-3 flex-1 min-w-0 px-3">
+              {/* Top row: Navigation buttons, clue label, and stats */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="default"
+                          onClick={() => jumpNextClue(-1)}
+                          className="h-12 w-12 p-0 flex-shrink-0"
+                        >
+                          <ChevronLeft className="h-5 w-5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Previous clue</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                  
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="default"
+                          onClick={() => jumpNextClue(1)}
+                          className="h-12 w-12 p-0 flex-shrink-0"
+                        >
+                          <ChevronRight className="h-5 w-5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Next clue</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                  
                   <span className="font-bold text-lg">{curClue?.label ?? ""}</span>
-                  <span className="text-muted-foreground text-sm truncate">{curClue?.text ?? "Select a cell"}</span>
                 </div>
                 
-                {/* Right arrow - positioned absolutely to right */}
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => jumpNextClue(1)}
-                        className="h-8 w-8 p-0 flex-shrink-0"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Next clue</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                  <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
+                  {checkLive && (
+                    <>
+                      <span className="hidden sm:inline">·</span>
+                      <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
-                {checkLive && (
-                  <>
-                    <span className="hidden sm:inline">·</span>
-                    <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
-                  </>
-                )}
+              
+              {/* Clue text - separate row that can wrap */}
+              <div className="px-2">
+                <p className="text-muted-foreground text-sm leading-relaxed break-words">
+                  {curClue?.text ?? "Select a cell"}
+                </p>
               </div>
             </CardHeader>
             <CardContent className="p-4">
@@ -785,9 +790,9 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
   onEnter: () => void;
 }) {
   const keys = [
-    ["Q", "W", "E", "R", "T"],
-    ["A", "S", "D", "F", "G"],
-    ["Z", "X", "C", "V", "B"]
+    ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+    ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
+    ["Z", "X", "C", "V", "B", "N", "M"]
   ];
 
   return (
