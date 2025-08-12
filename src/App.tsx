@@ -163,10 +163,24 @@ export default function App() {
   const [puzzle, setPuzzle] = useState<Puzzle>(() => SAMPLE_PUZZLE);
   const [dir, setDir] = useState<Dir>("across");
   const [sel, setSel] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
-  const [letters, setLetters] = useState<Record<string, string>>({});
+  const [letters, setLetters] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem(`crossword-letters-${room}`);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   const [checkLive, setCheckLive] = useState<boolean>(false);
   const [roster, setRoster] = useState<PresenceUser[]>([]);
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
+
+  // Persist letters to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(`crossword-letters-${room}`, JSON.stringify(letters));
+    } catch {}
+  }, [letters, room]);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const wsRef = useRef<WebSocket | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -223,15 +237,36 @@ export default function App() {
             const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) };
             ws.send(JSON.stringify({ type: "state_full", room, from: selfId, state }));
           }
-          else if (msg.type === "state_full") { const s = msg.state; if (s.puzzleKey === puzzleKey(puzzle)) { setLetters(s.letters || {}); setCheckLive(!!s.check); } }
-          else if (msg.type === "puzzle") { const np = sanitizePuzzle(msg.puzzle); setPuzzle(np); setLetters({}); }
+          else if (msg.type === "state_full") { 
+            const s = msg.state; 
+            // Merge received state with local state, prioritizing non-empty values
+            if (s.letters) {
+              setLetters(prev => {
+                const merged = { ...prev };
+                Object.entries(s.letters).forEach(([key, value]) => {
+                  if (value && value.trim()) merged[key] = value;
+                });
+                return merged;
+              });
+            }
+            if (s.check !== undefined) setCheckLive(!!s.check);
+          }
+          else if (msg.type === "puzzle") { 
+            const np = sanitizePuzzle(msg.puzzle); 
+            setPuzzle(np); 
+            setLetters({}); 
+            // Clear localStorage when new puzzle is loaded
+            try {
+              localStorage.removeItem(`crossword-letters-${room}`);
+            } catch {}
+          }
         } catch {}
       });
 
       ws.addEventListener("close", () => {
         console.log("WebSocket disconnected");
         setWsConnected(false);
-        setRoster([]);
+        // Don't immediately clear roster to avoid UI flicker during reconnection
         
         if (reconnectAttempts < maxReconnectAttempts) {
           const delay = Math.min(baseDelay * Math.pow(2, reconnectAttempts), 30000);
@@ -240,11 +275,15 @@ export default function App() {
             reconnectAttempts++;
             connect();
           }, delay);
+        } else {
+          // Clear roster only after all reconnection attempts are exhausted
+          setRoster([]);
         }
       });
 
       ws.addEventListener("error", (error) => {
         console.error("WebSocket error:", error);
+        // Don't immediately try to reconnect on error, let the close event handle it
       });
     };
 
@@ -432,8 +471,8 @@ export default function App() {
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
               <CardContent className="flex flex-wrap gap-2">
-                {roster.map((u) => (
-                  <span key={u.id} className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm" style={{ background: u.color }}>
+                {roster.map((u, index) => (
+                  <span key={`${u.id}-${index}`} className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm" style={{ background: u.color }}>
                     <Avatar className="h-5 w-5"><AvatarFallback>{initials(u.name)}</AvatarFallback></Avatar>
                     {u.name}{u.id === selfId ? " (you)" : ""}
                   </span>
@@ -448,7 +487,7 @@ export default function App() {
                 <ScrollArea className="flex-1 rounded-md border bg-white p-3">
                   <div className="space-y-3">
                     {chat.map((m, i) => (
-                      <div key={i} className="flex items-start gap-2">
+                      <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
                         <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
                         <div>
                           <div className="text-xs text-slate-500">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
@@ -499,7 +538,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                   {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-slate-500">{cell.num}</span>)}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx("absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none", wrong && "text-red-600")} maxLength={1} />
-                  {peersHere.map((u) => (<span key={u.id} className="absolute -bottom-1 -right-1 rounded px-1 text-[10px]" style={{ background: u.color }}>{initials(u.name)}</span>))}
+                  {peersHere.map((u, index) => (<span key={`${u.id}-peer-${index}`} className="absolute -bottom-1 -right-1 rounded px-1 text-[10px]" style={{ background: u.color }}>{initials(u.name)}</span>))}
                 </>
               )}
             </div>
