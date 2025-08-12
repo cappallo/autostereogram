@@ -417,7 +417,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-28 md:pb-0">
-      <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-44 lg:pt-4 sm:pt-6">
+      <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight">Bossword</h1>
@@ -513,7 +513,7 @@ export default function App() {
                 </ScrollArea>
               </div>
             </CardHeader>
-            <CardContent className="p-4 pt-0">
+            <CardContent className="p-4 pt-2">
               <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid
@@ -670,6 +670,7 @@ export default function App() {
 
       {/* Mobile keyboard */}
       <MobileKeyboard
+        dir={dir}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           onCellInput(r, c, key);
@@ -774,10 +775,11 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onEnter: () => void;
+  dir: Dir;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -789,21 +791,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
     <div className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
       <div className="max-w-xs mx-auto">
         {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-1">
+          <div key={rowIndex} className="flex items-stretch justify-center gap-0 mb-1">
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-[1.2] h-9 text-xs font-medium"
+                className="flex-1 h-10 text-sm font-medium min-w-0"
                 onClick={onEnter}
               >
-                Enter
+                <span className="w-4 text-center text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
               </Button>
             )}
             {row.map((key) => (
               <Button
                 key={key}
                 variant="outline" 
-                className="flex-1 h-9 text-sm font-medium"
+                className="flex-1 h-10 text-sm font-medium"
                 onClick={() => onKeyInput(key)}
               >
                 {key}
@@ -812,7 +814,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-[1.2] h-9 text-xs font-medium"
+                className="flex-1 h-10 text-sm font-medium"
                 onClick={onBackspace}
               >
                 ⌫
