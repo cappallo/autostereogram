@@ -35,7 +35,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload } from "lucide-react";
+import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload, ChevronLeft, ChevronRight } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 
@@ -436,24 +436,17 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-16 md:pb-0">
+    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-28 md:pb-0">
       <div className="mx-auto max-w-7xl p-4 sm:p-6">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
-            <Grid2x2 className="size-6" />
-            <div>
-              <h1 className="text-xl font-bold">{puzzle.title}</h1>
-              <p className="text-xs text-muted-foreground">by {puzzle.author} · Room <Badge variant="secondary">{room}</Badge></p>
-            </div>
+            <h1 className="text-3xl font-bold tracking-tight">Bossword</h1>
+            <span className="text-sm text-muted-foreground">Room: {room}</span>
+            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+              <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(window.location.href)}><Copy className="size-4"/></Button>
+            </TooltipTrigger><TooltipContent>Copy room URL</TooltipContent></Tooltip></TooltipProvider>
           </div>
           <div className="flex items-center gap-2">
-            <Input className="w-40" value={name} onChange={(e) => setName(e.target.value)} />
-            <TooltipProvider><Tooltip><TooltipTrigger asChild>
-              <Button variant="secondary" onClick={copyLink} className="gap-2"><Copy className="size-4"/>Copy link</Button>
-            </TooltipTrigger><TooltipContent>Share this URL to invite friends</TooltipContent></Tooltip></TooltipProvider>
-            <TooltipProvider><Tooltip><TooltipTrigger asChild>
-              <Button variant="outline" onClick={resetBoard} className="gap-2"><RefreshCw className="size-4"/>Reset</Button>
-            </TooltipTrigger><TooltipContent>Clear all letters (syncs to everyone)</TooltipContent></Tooltip></TooltipProvider>
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
             <TooltipProvider><Tooltip><TooltipTrigger asChild>
               <Button variant="default" onClick={() => fileRef.current?.click()} className="gap-2"><Upload className="size-4"/>Load .puz</Button>
@@ -465,27 +458,69 @@ export default function App() {
         {/* Wide screen layout with permanent side panel */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
-          <Card>
-            <CardHeader className="flex flex-col gap-1">
-              <CardTitle className="text-base flex items-center gap-3">
-                <span className="font-semibold">{curClue?.label ?? ""}</span>
-                <span className="text-muted-foreground text-sm">{curClue?.text ?? "Select a cell"}</span>
-              </CardTitle>
+          <Card className="shadow-lg border-2">
+            <CardHeader className="flex flex-col gap-2 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 rounded-t-lg">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-lg flex items-center gap-3 flex-1">
+                  <span className="font-bold text-blue-700 dark:text-blue-300">{curClue?.label ?? ""}</span>
+                  <span className="text-muted-foreground text-sm flex-1">{curClue?.text ?? "Select a cell"}</span>
+                </CardTitle>
+                {/* Previous/Next clue buttons */}
+                <div className="flex items-center gap-1">
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => jumpNextClue(-1)}
+                          className="h-8 w-8 p-0 hover:bg-blue-100 dark:hover:bg-blue-900"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Previous clue</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => jumpNextClue(1)}
+                          className="h-8 w-8 p-0 hover:bg-blue-100 dark:hover:bg-blue-900"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Next clue</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                </div>
+              </div>
               <div className="flex items-center gap-4 text-sm text-muted-foreground">
                 <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
+                {checkLive && (
+                  <>
+                    <span className="hidden sm:inline">·</span>
+                    <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
+                  </>
+                )}
                 <span className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
-                <span className="hidden sm:inline">·</span>
-                <label className="inline-flex items-center gap-2"><Switch checked={checkLive} onCheckedChange={setCheckLive}/> Check as you type</label>
+                <label className="inline-flex items-center gap-2">
+                  <Switch checked={checkLive} onCheckedChange={setCheckLive} className="data-[state=checked]:bg-blue-600"/>
+                  <span className="text-xs sm:text-sm">Check as you type</span>
+                </label>
                 {!wsConnected && (
                   <>
                     <span className="hidden sm:inline">·</span>
-                    <span className="text-red-500 text-xs">Reconnecting...</span>
+                    <span className="text-red-500 text-xs animate-pulse">Reconnecting...</span>
                   </>
                 )}
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-4">
               <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid
@@ -503,11 +538,11 @@ export default function App() {
               
               {/* Mobile clues - show below grid on smaller screens */}
               <div className="lg:hidden mt-6">
-                <ScrollArea className="h-[320px] rounded-xl border p-3 bg-card">
+                <ScrollArea className="h-[320px] rounded-xl border-2 p-3 bg-gradient-to-b from-slate-50 to-white dark:from-slate-900 dark:to-slate-800 shadow-inner">
                   <Tabs defaultValue="across" className="w-full">
-                    <TabsList className="grid w-full grid-cols-2">
-                      <TabsTrigger value="across">Across</TabsTrigger>
-                      <TabsTrigger value="down">Down</TabsTrigger>
+                    <TabsList className="grid w-full grid-cols-2 bg-blue-100 dark:bg-blue-900">
+                      <TabsTrigger value="across" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white">Across</TabsTrigger>
+                      <TabsTrigger value="down" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white">Down</TabsTrigger>
                     </TabsList>
                     <TabsContent value="across">
                       <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
@@ -657,7 +692,6 @@ export default function App() {
             onCellInput(prev.r, prev.c, "");
           }
         }}
-        onSpace={() => toggleDir()}
         onEnter={() => toggleDir()}
       />
     </div>
@@ -671,11 +705,16 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
 }) {
-  const { cols, grid } = puzzle;
+  const { cols, rows, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  
+  // Calculate responsive cell size based on screen width and grid dimensions
+  const maxGridWidth = typeof window !== 'undefined' ? Math.min(window.innerWidth - 32, 600) : 400;
+  const cellSize = Math.floor(maxGridWidth / cols);
+  
   return (
-    <div className="inline-block rounded-xl border bg-card p-2 shadow-sm">
-      <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 40px)` }}>
+    <div className="inline-block rounded-xl border-2 bg-card p-3 shadow-xl bg-gradient-to-br from-white to-gray-50 dark:from-slate-800 dark:to-slate-900">
+      <div className="grid gap-px bg-gray-300 dark:bg-gray-600 p-px rounded-lg overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
@@ -685,38 +724,49 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           // Direction-specific borders for selected cell
           const directionBorders = isSel && !cell.block ? (
             dir === "across" 
-              ? "border-t-4 border-b-4 border-t-amber-500 border-b-amber-500" 
-              : "border-l-4 border-r-4 border-l-amber-500 border-r-amber-500"
+              ? "border-t-4 border-b-4 border-t-blue-500 border-b-blue-500 shadow-lg" 
+              : "border-l-4 border-r-4 border-l-blue-500 border-r-blue-500 shadow-lg"
           ) : "";
           
           return (
             <div key={i} className={clsx(
-              "relative h-10 w-10 border border-border text-center align-middle select-none",
-              cell.block ? "bg-foreground dark:bg-muted-foreground" : "bg-background",
-              inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
+              "relative text-center align-middle select-none transition-all duration-200",
+              cell.block ? "bg-gray-800 dark:bg-gray-900" : "bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-blue-900/20",
+              inWord && !cell.block && "bg-blue-100 dark:bg-blue-900/40",
+              isSel && !cell.block && "ring-2 ring-blue-400 ring-offset-2 dark:ring-offset-slate-800",
               directionBorders,
-            )} onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
+              "cursor-pointer"
+            )} 
+            style={{ width: `${cellSize}px`, height: `${cellSize}px` }}
+            onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
-                  {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-muted-foreground">{cell.num}</span>)}
+                  {cell.num && (
+                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground font-medium z-10" 
+                          style={{ fontSize: `${Math.max(8, cellSize * 0.25)}px` }}>
+                      {cell.num}
+                    </span>
+                  )}
                   {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
-                           "absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none",
+                           "absolute inset-0 h-full w-full bg-transparent text-center font-bold tracking-wide focus:outline-none focus:ring-2 focus:ring-blue-400",
                            "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
                            wrong && "text-red-600"
-                         )} maxLength={1} />
+                         )} 
+                         style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}
+                         maxLength={1} />
                   {/* Mobile display div */}
                   <div className={clsx(
-                    "absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide flex items-center justify-center",
+                    "absolute inset-0 h-full w-full bg-transparent text-center font-bold tracking-wide flex items-center justify-center",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )}>{ltr}</div>
+                  )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}>{ltr}</div>
                   {peersHere.map((u, index) => (
                     <span 
                       key={`${u.id}-peer-${index}`} 
-                      className="absolute -bottom-1 -right-1 rounded px-1 text-[10px] font-medium text-white shadow-sm" 
-                      style={{ backgroundColor: u.color }}
+                      className="absolute -bottom-1 -right-1 rounded-full px-1 text-white shadow-lg font-medium z-20 animate-pulse" 
+                      style={{ backgroundColor: u.color, fontSize: `${Math.max(6, cellSize * 0.2)}px` }}
                     >
                       {initials(u.name)}
                     </span>
@@ -731,10 +781,9 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onSpace, onEnter }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
-  onSpace: () => void;
   onEnter: () => void;
 }) {
   const keys = [
@@ -744,51 +793,40 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSpace, onEnter }: {
   ];
 
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2">
-      <div className="max-w-md mx-auto">
+    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-gradient-to-t from-slate-100 to-white dark:from-slate-900 dark:to-slate-800 border-t-2 border-gray-300 dark:border-gray-600 p-3 shadow-2xl">
+      <div className="max-w-lg mx-auto">
         {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex justify-center gap-1 mb-1">
+          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-2">
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                size="sm"
-                className="px-3 py-2 text-xs font-medium"
-                onClick={onBackspace}
+                className="flex-[1.2] h-12 text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 border-blue-600 shadow-md"
+                onClick={onEnter}
               >
-                ⌫
+                Enter
               </Button>
             )}
             {row.map((key) => (
               <Button
                 key={key}
                 variant="outline"
-                size="sm"
-                className="px-3 py-2 text-xs font-medium"
+                className="flex-1 h-12 text-base font-bold bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-slate-600 border-gray-300 dark:border-gray-600 shadow-md transition-all duration-150 active:scale-95"
                 onClick={() => onKeyInput(key)}
               >
                 {key}
               </Button>
             ))}
+            {rowIndex === 2 && (
+              <Button
+                variant="outline"
+                className="flex-[1.2] h-12 text-base font-semibold bg-red-500 text-white hover:bg-red-600 border-red-500 shadow-md"
+                onClick={onBackspace}
+              >
+                ⌫
+              </Button>
+            )}
           </div>
         ))}
-        <div className="flex justify-center gap-2 mt-1">
-          <Button
-            variant="outline"
-            size="sm"
-            className="px-4 py-2 text-xs font-medium"
-            onClick={onSpace}
-          >
-            Space
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="px-4 py-2 text-xs font-medium"
-            onClick={onEnter}
-          >
-            Enter
-          </Button>
-        </div>
       </div>
     </div>
   );
