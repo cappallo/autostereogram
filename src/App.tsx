@@ -24,6 +24,7 @@ MIT License — do as you will. — Enjoy!
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { clsx } from "clsx";
+import { cn } from "@/lib/utils";
 
 // shadcn/ui (swap to plain HTML if not available in your stack)
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload, ChevronLeft, ChevronRight } from "lucide-react";
+import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload, ChevronLeft, ChevronRight, Settings } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 
@@ -169,38 +170,18 @@ export default function App() {
   const [selfId] = useState(() => localStorage.getItem("rcw_id") || (() => { const id = nanoid(10); localStorage.setItem("rcw_id", id); return id; })());
   const color = useMemo(() => randomColor(selfId, theme === "dark"), [selfId, theme]);
 
-  const [puzzle, setPuzzle] = useState<Puzzle>(() => SAMPLE_PUZZLE);
+  const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
+  const [letters, setLetters] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem(`bossword-letters-${room}`) || "{}"));
+  const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
-  const [sel, setSel] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
-  const [letters, setLetters] = useState<Record<string, string>>(() => {
-    try {
-      const saved = localStorage.getItem(`crossword-letters-${room}`);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [checkLive, setCheckLive] = useState<boolean>(false);
   const [roster, setRoster] = useState<PresenceUser[]>([]);
-  
-  // Debug roster changes
-  useEffect(() => {
-    console.log('[DEBUG] Roster updated - count:', roster.length, 'users:', roster.map(u => ({ id: u.id, name: u.name, timestamp: new Date(u.ts).toISOString() })));
-    if (roster.length > 1) {
-      console.log('[DEBUG] DUPLICATE DETECTED! Full roster details:', roster);
-    }
-  }, [roster]);
+  const [checkLive, setCheckLive] = useState(true);
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
-
-  // Persist letters to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(`crossword-letters-${room}`, JSON.stringify(letters));
-    } catch {}
-  }, [letters, room]);
-  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => { 
@@ -396,7 +377,6 @@ export default function App() {
   }, [puzzle, dir, wordCells, move]);
 
   // Keyboard handling
-  const gridRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!gridRef.current?.contains(document.activeElement)) return;
@@ -446,58 +426,87 @@ export default function App() {
               <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(window.location.href)}><Copy className="size-4"/></Button>
             </TooltipTrigger><TooltipContent>Copy room URL</TooltipContent></Tooltip></TooltipProvider>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
-            <TooltipProvider><Tooltip><TooltipTrigger asChild>
-              <Button variant="default" onClick={() => fileRef.current?.click()} className="gap-2"><Upload className="size-4"/>Load .puz</Button>
-            </TooltipTrigger><TooltipContent>Import an AcrossLite .puz file</TooltipContent></Tooltip></TooltipProvider>
-            <ThemeToggle />
+            <TooltipProvider>
+              <Tooltip open={showSettingsMenu} onOpenChange={setShowSettingsMenu}>
+                <TooltipTrigger asChild>
+                  <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)}>
+                    <Settings className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="end" className="w-48 p-0" onClick={(e) => e.stopPropagation()}>
+                  <div className="py-1">
+                    <button
+                      className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                      onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
+                    >
+                      <Upload className="size-4 mr-2" />
+                      Load .puz
+                    </button>
+                    <button
+                      className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                      onClick={() => setCheckLive(!checkLive)}
+                    >
+                      <span>Autocheck</span>
+                      <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
+                    </button>
+                    <div className="flex items-center justify-between w-full px-3 py-2 text-sm">
+                      <span>Theme</span>
+                      <ThemeToggle />
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </div>
         </header>
 
         {/* Wide screen layout with permanent side panel */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
-          <Card className="shadow-lg border-2">
-            <CardHeader className="flex flex-col gap-2 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 rounded-t-lg">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-lg flex items-center gap-3 flex-1">
-                  <span className="font-bold text-blue-700 dark:text-blue-300">{curClue?.label ?? ""}</span>
-                  <span className="text-muted-foreground text-sm flex-1">{curClue?.text ?? "Select a cell"}</span>
-                </CardTitle>
-                {/* Previous/Next clue buttons */}
-                <div className="flex items-center gap-1">
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => jumpNextClue(-1)}
-                          className="h-8 w-8 p-0 hover:bg-blue-100 dark:hover:bg-blue-900"
-                        >
-                          <ChevronLeft className="h-4 w-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Previous clue</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => jumpNextClue(1)}
-                          className="h-8 w-8 p-0 hover:bg-blue-100 dark:hover:bg-blue-900"
-                        >
-                          <ChevronRight className="h-4 w-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Next clue</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+          <Card>
+            <CardHeader className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                {/* Left arrow - positioned absolutely to left */}
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => jumpNextClue(-1)}
+                        className="h-8 w-8 p-0 flex-shrink-0"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Previous clue</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                
+                {/* Clue content - takes remaining space */}
+                <div className="flex items-center gap-3 flex-1 min-w-0 px-3">
+                  <span className="font-bold text-lg">{curClue?.label ?? ""}</span>
+                  <span className="text-muted-foreground text-sm truncate">{curClue?.text ?? "Select a cell"}</span>
                 </div>
+                
+                {/* Right arrow - positioned absolutely to right */}
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => jumpNextClue(1)}
+                        className="h-8 w-8 p-0 flex-shrink-0"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Next clue</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               </div>
               <div className="flex items-center gap-4 text-sm text-muted-foreground">
                 <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
@@ -505,17 +514,6 @@ export default function App() {
                   <>
                     <span className="hidden sm:inline">·</span>
                     <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
-                  </>
-                )}
-                <span className="hidden sm:inline">·</span>
-                <label className="inline-flex items-center gap-2">
-                  <Switch checked={checkLive} onCheckedChange={setCheckLive} className="data-[state=checked]:bg-blue-600"/>
-                  <span className="text-xs sm:text-sm">Check as you type</span>
-                </label>
-                {!wsConnected && (
-                  <>
-                    <span className="hidden sm:inline">·</span>
-                    <span className="text-red-500 text-xs animate-pulse">Reconnecting...</span>
                   </>
                 )}
               </div>
@@ -538,20 +536,22 @@ export default function App() {
               
               {/* Mobile clues - show below grid on smaller screens */}
               <div className="lg:hidden mt-6">
-                <ScrollArea className="h-[320px] rounded-xl border-2 p-3 bg-gradient-to-b from-slate-50 to-white dark:from-slate-900 dark:to-slate-800 shadow-inner">
-                  <Tabs defaultValue="across" className="w-full">
-                    <TabsList className="grid w-full grid-cols-2 bg-blue-100 dark:bg-blue-900">
-                      <TabsTrigger value="across" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white">Across</TabsTrigger>
-                      <TabsTrigger value="down" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white">Down</TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="across">
+                <Tabs value={dir} onValueChange={(value) => setDir(value as Dir)}>
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="across">Across</TabsTrigger>
+                    <TabsTrigger value="down">Down</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="across" className="mt-2">
+                    <ScrollArea className="h-[200px] rounded-lg border p-3">
                       <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
-                    </TabsContent>
-                    <TabsContent value="down">
+                    </ScrollArea>
+                  </TabsContent>
+                  <TabsContent value="down" className="mt-2">
+                    <ScrollArea className="h-[200px] rounded-lg border p-3">
                       <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
-                    </TabsContent>
-                  </Tabs>
-                </ScrollArea>
+                    </ScrollArea>
+                  </TabsContent>
+                </Tabs>
               </div>
             </CardContent>
           </Card>
@@ -713,36 +713,34 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   const cellSize = Math.floor(maxGridWidth / cols);
   
   return (
-    <div className="inline-block rounded-xl border-2 bg-card p-3 shadow-xl bg-gradient-to-br from-white to-gray-50 dark:from-slate-800 dark:to-slate-900">
-      <div className="grid gap-px bg-gray-300 dark:bg-gray-600 p-px rounded-lg overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
+    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm">
+      <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
           const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
           
-          // Direction-specific borders for selected cell
+          // Original direction-specific borders for selected cell (reverted)
           const directionBorders = isSel && !cell.block ? (
             dir === "across" 
-              ? "border-t-4 border-b-4 border-t-blue-500 border-b-blue-500 shadow-lg" 
-              : "border-l-4 border-r-4 border-l-blue-500 border-r-blue-500 shadow-lg"
+              ? "border-t-4 border-b-4 border-t-amber-500 border-b-amber-500" 
+              : "border-l-4 border-r-4 border-l-amber-500 border-r-amber-500"
           ) : "";
           
           return (
-            <div key={i} className={clsx(
-              "relative text-center align-middle select-none transition-all duration-200",
-              cell.block ? "bg-gray-800 dark:bg-gray-900" : "bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-blue-900/20",
-              inWord && !cell.block && "bg-blue-100 dark:bg-blue-900/40",
-              isSel && !cell.block && "ring-2 ring-blue-400 ring-offset-2 dark:ring-offset-slate-800",
+            <div key={i} className={cn(
+              "relative border border-border text-center align-middle select-none",
+              cell.block ? "bg-foreground dark:bg-muted-foreground" : "bg-background",
+              inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
               directionBorders,
-              "cursor-pointer"
             )} 
             style={{ width: `${cellSize}px`, height: `${cellSize}px` }}
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
                   {cell.num && (
-                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground font-medium z-10" 
+                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground" 
                           style={{ fontSize: `${Math.max(8, cellSize * 0.25)}px` }}>
                       {cell.num}
                     </span>
@@ -750,7 +748,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                   {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
-                           "absolute inset-0 h-full w-full bg-transparent text-center font-bold tracking-wide focus:outline-none focus:ring-2 focus:ring-blue-400",
+                           "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none",
                            "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
                            wrong && "text-red-600"
                          )} 
@@ -758,14 +756,14 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                          maxLength={1} />
                   {/* Mobile display div */}
                   <div className={clsx(
-                    "absolute inset-0 h-full w-full bg-transparent text-center font-bold tracking-wide flex items-center justify-center",
+                    "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center",
                     "md:hidden",
                     wrong && "text-red-600"
                   )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}>{ltr}</div>
                   {peersHere.map((u, index) => (
                     <span 
                       key={`${u.id}-peer-${index}`} 
-                      className="absolute -bottom-1 -right-1 rounded-full px-1 text-white shadow-lg font-medium z-20 animate-pulse" 
+                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium" 
                       style={{ backgroundColor: u.color, fontSize: `${Math.max(6, cellSize * 0.2)}px` }}
                     >
                       {initials(u.name)}
@@ -787,20 +785,20 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
   onEnter: () => void;
 }) {
   const keys = [
-    ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-    ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-    ["Z", "X", "C", "V", "B", "N", "M"]
+    ["Q", "W", "E", "R", "T"],
+    ["A", "S", "D", "F", "G"],
+    ["Z", "X", "C", "V", "B"]
   ];
 
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-gradient-to-t from-slate-100 to-white dark:from-slate-900 dark:to-slate-800 border-t-2 border-gray-300 dark:border-gray-600 p-3 shadow-2xl">
-      <div className="max-w-lg mx-auto">
+    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
+      <div className="max-w-xs mx-auto">
         {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-2">
+          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-1">
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-[1.2] h-12 text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 border-blue-600 shadow-md"
+                className="flex-[1.2] h-9 text-xs font-medium"
                 onClick={onEnter}
               >
                 Enter
@@ -809,8 +807,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
             {row.map((key) => (
               <Button
                 key={key}
-                variant="outline"
-                className="flex-1 h-12 text-base font-bold bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-slate-600 border-gray-300 dark:border-gray-600 shadow-md transition-all duration-150 active:scale-95"
+                variant="outline" 
+                className="flex-1 h-9 text-sm font-medium"
                 onClick={() => onKeyInput(key)}
               >
                 {key}
@@ -819,7 +817,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter }: {
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-[1.2] h-12 text-base font-semibold bg-red-500 text-white hover:bg-red-600 border-red-500 shadow-md"
+                className="flex-[1.2] h-9 text-xs font-medium"
                 onClick={onBackspace}
               >
                 ⌫
