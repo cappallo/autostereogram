@@ -466,7 +466,7 @@ export default function App() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
           <Card>
-            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-10 bg-card border-b">
+            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-10 bg-card">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -513,7 +513,7 @@ export default function App() {
                 </ScrollArea>
               </div>
             </CardHeader>
-            <CardContent className="p-4 pt-2">
+            <CardContent className="p-4 pt-0">
               <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid
