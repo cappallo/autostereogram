@@ -39,12 +39,7 @@ import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload } from "lucide-r
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 
-// ──────────────────────────────────────────────────────────────────────────
-// Config (WebSocket relay URL)
-const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || "ws://192.168.1.7:8787";
-
-// ──────────────────────────────────────────────────────────────────────────
-// Types
+const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname || "localhost"}:8787`;
 
 type Dir = "across" | "down";
 
@@ -441,7 +436,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground">
+    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-16 md:pb-0">
       <div className="mx-auto max-w-7xl p-4 sm:p-6">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
@@ -467,7 +462,9 @@ export default function App() {
           </div>
         </header>
 
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr),400px] lg:grid-cols-[minmax(0,1fr),360px]">
+        {/* Wide screen layout with permanent side panel */}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
+          {/* Main crossword area */}
           <Card>
             <CardHeader className="flex flex-col gap-1">
               <CardTitle className="text-base flex items-center gap-3">
@@ -489,7 +486,7 @@ export default function App() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr),380px] lg:grid-cols-[minmax(0,1fr),320px] gap-6">
+              <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid
                     puzzle={puzzle}
@@ -501,22 +498,6 @@ export default function App() {
                     onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
                     onType={onCellInput}
                   />
-                </div>
-                <div className="hidden lg:block">
-                  <ScrollArea className="h-[480px] rounded-xl border p-3 bg-card">
-                    <Tabs defaultValue="across" className="w-full">
-                      <TabsList className="grid w-full grid-cols-2">
-                        <TabsTrigger value="across">Across</TabsTrigger>
-                        <TabsTrigger value="down">Down</TabsTrigger>
-                      </TabsList>
-                      <TabsContent value="across">
-                        <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
-                      </TabsContent>
-                      <TabsContent value="down">
-                        <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
-                      </TabsContent>
-                    </Tabs>
-                  </ScrollArea>
                 </div>
               </div>
               
@@ -540,7 +521,77 @@ export default function App() {
             </CardContent>
           </Card>
 
-          <div className="flex flex-col gap-4">
+          {/* Permanent side panel for wide screens */}
+          <div className="hidden lg:flex flex-col gap-4">
+            {/* Clues panel */}
+            <Card className="flex-1">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Clues</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ScrollArea className="h-[480px] rounded-xl border p-3 bg-card">
+                  <Tabs defaultValue="across" className="w-full">
+                    <TabsList className="grid w-full grid-cols-2">
+                      <TabsTrigger value="across">Across</TabsTrigger>
+                      <TabsTrigger value="down">Down</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="across">
+                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                    </TabsContent>
+                    <TabsContent value="down">
+                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                    </TabsContent>
+                  </Tabs>
+                </ScrollArea>
+              </CardContent>
+            </Card>
+
+            {/* Players panel */}
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
+              <CardContent className="flex flex-wrap gap-2">
+                {roster.map((u, index) => (
+                  <span 
+                    key={`${u.id}-${index}`} 
+                    className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm text-white font-medium shadow-sm" 
+                    style={{ backgroundColor: u.color }}
+                  >
+                    <Avatar className="h-5 w-5">
+                      <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
+                        {initials(u.name)}
+                      </AvatarFallback>
+                    </Avatar>
+                    {u.name}{u.id === selfId ? " (you)" : ""}
+                  </span>
+                ))}
+                {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
+              </CardContent>
+            </Card>
+
+            {/* Chat panel */}
+            <Card className="flex-1">
+              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
+              <CardContent className="flex h-80 flex-col">
+                <ScrollArea className="flex-1 rounded-md border bg-card p-3">
+                  <div className="space-y-3">
+                    {chat.map((m, i) => (
+                      <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
+                        <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
+                        <div>
+                          <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
+                          <div className="text-sm">{m.text}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+                <ChatInput onSend={(t) => t && sendChat(t)} />
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Mobile sidebar - show below on small screens */}
+          <div className="lg:hidden flex flex-col gap-4">
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
               <CardContent className="flex flex-wrap gap-2">
@@ -564,7 +615,7 @@ export default function App() {
 
             <Card className="flex-1">
               <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
-              <CardContent className="flex h-80 flex-col">
+              <CardContent className="flex h-64 flex-col">
                 <ScrollArea className="flex-1 rounded-md border bg-card p-3">
                   <div className="space-y-3">
                     {chat.map((m, i) => (
@@ -586,6 +637,29 @@ export default function App() {
 
         <footer className="pt-6 text-center text-xs text-muted-foreground">Built with React + a tiny WebSocket relay. MIT Licensed.</footer>
       </div>
+
+      {/* Mobile keyboard */}
+      <MobileKeyboard
+        onKeyInput={(key: string) => {
+          const { r, c } = sel;
+          onCellInput(r, c, key);
+          const next = nextCoord(puzzle, r, c, dir, +1);
+          move(next.r, next.c);
+        }}
+        onBackspace={() => {
+          const { r, c } = sel;
+          const cur = get(r, c);
+          if (cur) {
+            onCellInput(r, c, "");
+          } else {
+            const prev = nextCoord(puzzle, r, c, dir, -1);
+            move(prev.r, prev.c);
+            onCellInput(prev.r, prev.c, "");
+          }
+        }}
+        onSpace={() => toggleDir()}
+        onEnter={() => toggleDir()}
+      />
     </div>
   );
 }
@@ -607,18 +681,37 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
           const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
+          
+          // Direction-specific borders for selected cell
+          const directionBorders = isSel && !cell.block ? (
+            dir === "across" 
+              ? "border-t-4 border-b-4 border-t-amber-500 border-b-amber-500" 
+              : "border-l-4 border-r-4 border-l-amber-500 border-r-amber-500"
+          ) : "";
+          
           return (
             <div key={i} className={clsx(
               "relative h-10 w-10 border border-border text-center align-middle select-none",
               cell.block ? "bg-foreground dark:bg-muted-foreground" : "bg-background",
               inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
-              isSel && !cell.block && "ring-2 ring-amber-500",
+              directionBorders,
             )} onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
                   {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-muted-foreground">{cell.num}</span>)}
+                  {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
-                         className={clsx("absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none", wrong && "text-red-600")} maxLength={1} />
+                         className={clsx(
+                           "absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none",
+                           "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
+                           wrong && "text-red-600"
+                         )} maxLength={1} />
+                  {/* Mobile display div */}
+                  <div className={clsx(
+                    "absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide flex items-center justify-center",
+                    "md:hidden",
+                    wrong && "text-red-600"
+                  )}>{ltr}</div>
                   {peersHere.map((u, index) => (
                     <span 
                       key={`${u.id}-peer-${index}`} 
@@ -633,6 +726,69 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function MobileKeyboard({ onKeyInput, onBackspace, onSpace, onEnter }: {
+  onKeyInput: (key: string) => void;
+  onBackspace: () => void;
+  onSpace: () => void;
+  onEnter: () => void;
+}) {
+  const keys = [
+    ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+    ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
+    ["Z", "X", "C", "V", "B", "N", "M"]
+  ];
+
+  return (
+    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2">
+      <div className="max-w-md mx-auto">
+        {keys.map((row, rowIndex) => (
+          <div key={rowIndex} className="flex justify-center gap-1 mb-1">
+            {rowIndex === 2 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="px-3 py-2 text-xs font-medium"
+                onClick={onBackspace}
+              >
+                ⌫
+              </Button>
+            )}
+            {row.map((key) => (
+              <Button
+                key={key}
+                variant="outline"
+                size="sm"
+                className="px-3 py-2 text-xs font-medium"
+                onClick={() => onKeyInput(key)}
+              >
+                {key}
+              </Button>
+            ))}
+          </div>
+        ))}
+        <div className="flex justify-center gap-2 mt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="px-4 py-2 text-xs font-medium"
+            onClick={onSpace}
+          >
+            Space
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="px-4 py-2 text-xs font-medium"
+            onClick={onEnter}
+          >
+            Enter
+          </Button>
+        </div>
       </div>
     </div>
   );

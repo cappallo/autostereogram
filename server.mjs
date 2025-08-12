@@ -31,7 +31,8 @@ function presenceSnapshot(room) {
     return { type: 'presence_state', users: [...latestById.values()] };
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+    console.log(`[ws] client connected from ${req?.socket?.remoteAddress || 'unknown'}`);
     const client = { id: randomUUID(), ws, room: null, user: null };
 
     ws.on('message', (data) => {
@@ -40,6 +41,7 @@ wss.on('connection', (ws) => {
         const { type, room } = msg;
 
         if (type === 'join') {
+            console.log(`[ws] join: room=${msg.room} user=${msg.user?.id || 'unknown'} name=${msg.user?.name || ''}`);
             // place client in room
             if (client.room) {
                 const prev = roomSet(client.room);
