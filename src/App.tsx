@@ -417,7 +417,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-28 md:pb-0">
-      <div className="mx-auto max-w-7xl p-4 sm:p-6">
+      <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-44 lg:pt-4 sm:pt-6">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight">Bossword</h1>
@@ -466,7 +466,7 @@ export default function App() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
           <Card>
-            <CardHeader className="flex flex-col gap-2 h-32 flex-shrink-0">
+            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-10 bg-card border-b">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -505,7 +505,7 @@ export default function App() {
               </div>
               
               {/* Clue text - fixed height scrollable area */}
-              <div className="px-2 pt-3 flex-1 min-h-0">
+              <div className="px-2 pt-1 flex-1 min-h-0">
                 <ScrollArea className="h-full">
                   <p className="text-muted-foreground text-base leading-relaxed break-words pr-4">
                     {curClue?.text ?? "Select a cell"}
@@ -513,7 +513,7 @@ export default function App() {
                 </ScrollArea>
               </div>
             </CardHeader>
-            <CardContent className="p-4">
+            <CardContent className="p-4 pt-0">
               <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid
