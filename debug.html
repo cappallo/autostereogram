@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebSocket Debug</title>
+</head>
+<body>
+    <h1>WebSocket Connection Test</h1>
+    <div id="status">Connecting...</div>
+    <div id="messages"></div>
+    
+    <script>
+        const statusDiv = document.getElementById('status');
+        const messagesDiv = document.getElementById('messages');
+        
+        function log(message) {
+            console.log(message);
+            messagesDiv.innerHTML += '<div>' + message + '</div>';
+        }
+        
+        try {
+            const ws = new WebSocket('ws://localhost:8787');
+            
+            ws.addEventListener('open', () => {
+                statusDiv.textContent = 'Connected!';
+                log('WebSocket connected successfully');
+                
+                // Send a test join message
+                const joinMsg = {
+                    type: 'join',
+                    room: 'test-room',
+                    user: { id: 'test-user', name: 'Test User', color: 'red', ts: Date.now() }
+                };
+                ws.send(JSON.stringify(joinMsg));
+                log('Sent join message: ' + JSON.stringify(joinMsg));
+            });
+            
+            ws.addEventListener('message', (event) => {
+                log('Received: ' + event.data);
+            });
+            
+            ws.addEventListener('error', (error) => {
+                statusDiv.textContent = 'Error!';
+                log('WebSocket error: ' + error);
+            });
+            
+            ws.addEventListener('close', (event) => {
+                statusDiv.textContent = 'Closed!';
+                log('WebSocket closed: ' + event.code + ' ' + event.reason);
+            });
+            
+        } catch (error) {
+            statusDiv.textContent = 'Failed to create WebSocket!';
+            log('Failed to create WebSocket: ' + error);
+        }
+    </script>
+</body>
+</html>

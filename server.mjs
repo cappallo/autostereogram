@@ -21,7 +21,14 @@ function broadcast(room, obj, except) {
 }
 
 function presenceSnapshot(room) {
-    return { type: 'presence_state', users: [...room].map(c => c.user) };
+    // Deduplicate by user.id, keep the latest ts
+    const latestById = new Map();
+    for (const c of room) {
+        const u = c.user || {};
+        const prev = latestById.get(u.id);
+        if (!prev || (u.ts || 0) > (prev.ts || 0)) latestById.set(u.id, u);
+    }
+    return { type: 'presence_state', users: [...latestById.values()] };
 }
 
 wss.on('connection', (ws) => {
@@ -55,6 +62,11 @@ wss.on('connection', (ws) => {
         const set = roomSet(client.room);
 
         switch (type) {
+            case 'user_update':
+                // update current client's user info and broadcast new presence
+                client.user = { ...client.user, ...msg.user };
+                broadcast(set, presenceSnapshot(set));
+                break;
             case 'state_request':
             case 'state_full':
             case 'cell':

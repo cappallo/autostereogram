@@ -36,10 +36,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { useTheme } from "@/lib/theme";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Config (WebSocket relay URL)
-const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || "ws://localhost:8787";
+const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || "ws://192.168.1.7:8787";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Types
@@ -144,12 +146,21 @@ function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
   return { across, down };
 }
 
-function randomColor(seed: string) { let h = 0; for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; return `hsl(${h % 360} 80% 88%)`; }
+function randomColor(seed: string, isDark: boolean = false) { 
+  let h = 0; 
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; 
+  const hue = h % 360;
+  // Use darker colors with higher saturation in dark mode, lighter colors in light mode
+  const saturation = isDark ? 70 : 80;
+  const lightness = isDark ? 45 : 88;
+  return `hsl(${hue} ${saturation}% ${lightness}%)`; 
+}
 
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
 export default function App() {
+  const { theme } = useTheme();
   // Room + identity
   const room = useMemo(() => {
     const url = new URL(window.location.href); let r = url.searchParams.get("room");
@@ -157,8 +168,11 @@ export default function App() {
     return r;
   }, []);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
+  // Important: avoid sharing the same id across tabs if you want per-tab presence.
+  // For this app, we intentionally keep one identity per browser (localStorage), which means two tabs are the same user.
+  // If you want separate identities per tab, switch to sessionStorage instead of localStorage below.
   const [selfId] = useState(() => localStorage.getItem("rcw_id") || (() => { const id = nanoid(10); localStorage.setItem("rcw_id", id); return id; })());
-  const color = useMemo(() => randomColor(selfId), [selfId]);
+  const color = useMemo(() => randomColor(selfId, theme === "dark"), [selfId, theme]);
 
   const [puzzle, setPuzzle] = useState<Puzzle>(() => SAMPLE_PUZZLE);
   const [dir, setDir] = useState<Dir>("across");
@@ -173,6 +187,14 @@ export default function App() {
   });
   const [checkLive, setCheckLive] = useState<boolean>(false);
   const [roster, setRoster] = useState<PresenceUser[]>([]);
+  
+  // Debug roster changes
+  useEffect(() => {
+    console.log('[DEBUG] Roster updated - count:', roster.length, 'users:', roster.map(u => ({ id: u.id, name: u.name, timestamp: new Date(u.ts).toISOString() })));
+    if (roster.length > 1) {
+      console.log('[DEBUG] DUPLICATE DETECTED! Full roster details:', roster);
+    }
+  }, [roster]);
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
 
   // Persist letters to localStorage
@@ -186,7 +208,39 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  useEffect(() => { localStorage.setItem("rcw_name", name); }, [name]);
+  useEffect(() => { 
+    localStorage.setItem("rcw_name", name);
+    // send user_update to server to avoid reconnect-based presence spam
+    try {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color, ts: Date.now() } }));
+      }
+    } catch {}
+  }, [name, room, selfId, color]);
+
+  // Initialize roster with current user for offline mode - run only once on mount
+  const rosterInitialized = useRef(false);
+  useEffect(() => {
+    if (rosterInitialized.current) {
+      console.log('[DEBUG] Roster already initialized, skipping');
+      return;
+    }
+    
+    console.log('[DEBUG] Initial roster setup on component mount', { selfId, name, color });
+    const initialUser = { id: selfId, name, color, ts: Date.now() };
+    console.log('[DEBUG] Setting initial roster to:', [initialUser]);
+    setRoster([initialUser]);
+    rosterInitialized.current = true;
+  }, []); // Empty deps - run only once, color updates will be handled by separate effect
+  
+  // Update roster color when theme changes, but don't add duplicates
+  useEffect(() => {
+    if (rosterInitialized.current) {
+      console.log('[DEBUG] Updating roster color due to theme change');
+      setRoster(prev => prev.map(u => u.id === selfId ? { ...u, color } : u));
+    }
+  }, [color, selfId]);
 
   // Load default puzzle on startup
   useEffect(() => {
@@ -213,22 +267,42 @@ export default function App() {
     const baseDelay = 1000;
 
     const connect = () => {
+      console.log('[DEBUG] Attempting to connect to WebSocket:', WS_URL);
       const ws = new WebSocket(WS_URL); 
       wsRef.current = ws;
+      console.log('[DEBUG] WebSocket created, readyState:', ws.readyState);
 
       ws.addEventListener("open", () => {
-        console.log("WebSocket connected");
+        console.log("[DEBUG] WebSocket connected");
         setWsConnected(true);
         reconnectAttempts = 0;
         const user: PresenceUser = { id: selfId, name, color, ts: Date.now() };
         ws.send(JSON.stringify({ type: "join", room, user }));
         ws.send(JSON.stringify({ type: "state_request", room, from: selfId }));
+        // Don't clear roster here - let the server's presence_state message handle it
+        console.log('[DEBUG] WebSocket connected, waiting for presence_state from server');
       });
 
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
-          if (msg.type === "presence_state") setRoster(msg.users.sort((a, b) => a.name.localeCompare(b.name)));
+          if (msg.type === "presence_state") {
+            console.log('[DEBUG] Received presence_state:', msg.users);
+            // Deduplicate users by ID, keeping the most recent timestamp
+            const deduplicatedUsers = msg.users.reduce((acc, user) => {
+              const existing = acc.find(u => u.id === user.id);
+              if (!existing) {
+                acc.push(user);
+              } else if (user.ts > existing.ts) {
+                // Replace with more recent entry
+                const index = acc.indexOf(existing);
+                acc[index] = user;
+              }
+              return acc;
+            }, [] as PresenceUser[]);
+            console.log('[DEBUG] After deduplication:', deduplicatedUsers);
+            setRoster(deduplicatedUsers.sort((a, b) => a.name.localeCompare(b.name)));
+          }
           else if (msg.type === "cell") setLetters((prev) => ({ ...prev, [keyOf(msg.r, msg.c)]: msg.val }));
           else if (msg.type === "cursor") setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
           else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
@@ -266,7 +340,6 @@ export default function App() {
       ws.addEventListener("close", () => {
         console.log("WebSocket disconnected");
         setWsConnected(false);
-        // Don't immediately clear roster to avoid UI flicker during reconnection
         
         if (reconnectAttempts < maxReconnectAttempts) {
           const delay = Math.min(baseDelay * Math.pow(2, reconnectAttempts), 30000);
@@ -276,13 +349,12 @@ export default function App() {
             connect();
           }, delay);
         } else {
-          // Clear roster only after all reconnection attempts are exhausted
-          setRoster([]);
+          console.log('[DEBUG] All reconnection attempts exhausted, staying in offline mode');
         }
       });
 
       ws.addEventListener("error", (error) => {
-        console.error("WebSocket error:", error);
+        console.error("[DEBUG] WebSocket error:", error, 'wsConnected:', wsConnected);
         // Don't immediately try to reconnect on error, let the close event handle it
       });
     };
@@ -369,14 +441,14 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-white to-slate-50 text-slate-900">
+    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground">
       <div className="mx-auto max-w-7xl p-4 sm:p-6">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
             <Grid2x2 className="size-6" />
             <div>
               <h1 className="text-xl font-bold">{puzzle.title}</h1>
-              <p className="text-xs text-slate-500">by {puzzle.author} · Room <Badge variant="secondary">{room}</Badge></p>
+              <p className="text-xs text-muted-foreground">by {puzzle.author} · Room <Badge variant="secondary">{room}</Badge></p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -391,6 +463,7 @@ export default function App() {
             <TooltipProvider><Tooltip><TooltipTrigger asChild>
               <Button variant="default" onClick={() => fileRef.current?.click()} className="gap-2"><Upload className="size-4"/>Load .puz</Button>
             </TooltipTrigger><TooltipContent>Import an AcrossLite .puz file</TooltipContent></Tooltip></TooltipProvider>
+            <ThemeToggle />
           </div>
         </header>
 
@@ -399,9 +472,9 @@ export default function App() {
             <CardHeader className="flex flex-col gap-1">
               <CardTitle className="text-base flex items-center gap-3">
                 <span className="font-semibold">{curClue?.label ?? ""}</span>
-                <span className="text-slate-500 text-sm">{curClue?.text ?? "Select a cell"}</span>
+                <span className="text-muted-foreground text-sm">{curClue?.text ?? "Select a cell"}</span>
               </CardTitle>
-              <div className="flex items-center gap-4 text-sm text-slate-600">
+              <div className="flex items-center gap-4 text-sm text-muted-foreground">
                 <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
                 <span className="hidden sm:inline">·</span>
                 <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
@@ -430,7 +503,7 @@ export default function App() {
                   />
                 </div>
                 <div className="hidden lg:block">
-                  <ScrollArea className="h-[480px] rounded-xl border p-3 bg-white">
+                  <ScrollArea className="h-[480px] rounded-xl border p-3 bg-card">
                     <Tabs defaultValue="across" className="w-full">
                       <TabsList className="grid w-full grid-cols-2">
                         <TabsTrigger value="across">Across</TabsTrigger>
@@ -449,7 +522,7 @@ export default function App() {
               
               {/* Mobile clues - show below grid on smaller screens */}
               <div className="lg:hidden mt-6">
-                <ScrollArea className="h-[320px] rounded-xl border p-3 bg-white">
+                <ScrollArea className="h-[320px] rounded-xl border p-3 bg-card">
                   <Tabs defaultValue="across" className="w-full">
                     <TabsList className="grid w-full grid-cols-2">
                       <TabsTrigger value="across">Across</TabsTrigger>
@@ -472,25 +545,33 @@ export default function App() {
               <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
               <CardContent className="flex flex-wrap gap-2">
                 {roster.map((u, index) => (
-                  <span key={`${u.id}-${index}`} className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm" style={{ background: u.color }}>
-                    <Avatar className="h-5 w-5"><AvatarFallback>{initials(u.name)}</AvatarFallback></Avatar>
+                  <span 
+                    key={`${u.id}-${index}`} 
+                    className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm text-white font-medium shadow-sm" 
+                    style={{ backgroundColor: u.color }}
+                  >
+                    <Avatar className="h-5 w-5">
+                      <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
+                        {initials(u.name)}
+                      </AvatarFallback>
+                    </Avatar>
                     {u.name}{u.id === selfId ? " (you)" : ""}
                   </span>
                 ))}
-                {roster.length === 0 && <p className="text-sm text-slate-500">Nobody here but you—share the link!</p>}
+                {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
               </CardContent>
             </Card>
 
             <Card className="flex-1">
               <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
               <CardContent className="flex h-80 flex-col">
-                <ScrollArea className="flex-1 rounded-md border bg-white p-3">
+                <ScrollArea className="flex-1 rounded-md border bg-card p-3">
                   <div className="space-y-3">
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
                         <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
                         <div>
-                          <div className="text-xs text-slate-500">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
+                          <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
                           <div className="text-sm">{m.text}</div>
                         </div>
                       </div>
@@ -503,7 +584,7 @@ export default function App() {
           </div>
         </div>
 
-        <footer className="pt-6 text-center text-xs text-slate-500">Built with React + a tiny WebSocket relay. MIT Licensed.</footer>
+        <footer className="pt-6 text-center text-xs text-muted-foreground">Built with React + a tiny WebSocket relay. MIT Licensed.</footer>
       </div>
     </div>
   );
@@ -519,7 +600,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   return (
-    <div className="inline-block rounded-xl border bg-white p-2 shadow-sm">
+    <div className="inline-block rounded-xl border bg-card p-2 shadow-sm">
       <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 40px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
@@ -528,17 +609,25 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
           return (
             <div key={i} className={clsx(
-              "relative h-10 w-10 border border-slate-300 text-center align-middle select-none",
-              cell.block ? "bg-slate-900" : "bg-white",
-              inWord && !cell.block && "bg-amber-50",
+              "relative h-10 w-10 border border-border text-center align-middle select-none",
+              cell.block ? "bg-foreground dark:bg-muted-foreground" : "bg-background",
+              inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
               isSel && !cell.block && "ring-2 ring-amber-500",
             )} onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
-                  {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-slate-500">{cell.num}</span>)}
+                  {cell.num && (<span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-[10px] text-muted-foreground">{cell.num}</span>)}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx("absolute inset-0 h-full w-full bg-transparent text-center text-lg font-semibold tracking-wide focus:outline-none", wrong && "text-red-600")} maxLength={1} />
-                  {peersHere.map((u, index) => (<span key={`${u.id}-peer-${index}`} className="absolute -bottom-1 -right-1 rounded px-1 text-[10px]" style={{ background: u.color }}>{initials(u.name)}</span>))}
+                  {peersHere.map((u, index) => (
+                    <span 
+                      key={`${u.id}-peer-${index}`} 
+                      className="absolute -bottom-1 -right-1 rounded px-1 text-[10px] font-medium text-white shadow-sm" 
+                      style={{ backgroundColor: u.color }}
+                    >
+                      {initials(u.name)}
+                    </span>
+                  ))}
                 </>
               )}
             </div>
@@ -557,11 +646,11 @@ function ClueList({ puzzle, dir, sel, onJump, letters }:{ puzzle: Puzzle; dir: D
         const w = cellsForWord(puzzle, s.r, s.c, dir);
         const filled = w.every((cell) => (letters[`${cell.r},${cell.c}`] || "").length > 0);
         return (
-          <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-slate-50", isSameCell(sel, s) && "bg-slate-100")} onClick={() => onJump(s.r, s.c, dir)}>
+          <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
               <span className="flex-1">{(puzzle.clues as any)[dir][s.num]}</span>
-              <span className="text-xs text-slate-500">{w.length} letters</span>
+              <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
         );
