@@ -466,61 +466,51 @@ export default function App() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
           <Card>
-            <CardHeader className="flex flex-col gap-2">
-              {/* Top row: Navigation buttons, clue label, and stats */}
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="default"
-                          onClick={() => jumpNextClue(-1)}
-                          className="h-12 w-12 p-0 flex-shrink-0"
-                        >
-                          <ChevronLeft className="h-5 w-5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Previous clue</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="default"
-                          onClick={() => jumpNextClue(1)}
-                          className="h-12 w-12 p-0 flex-shrink-0"
-                        >
-                          <ChevronRight className="h-5 w-5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Next clue</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  
-                  <span className="font-bold text-lg">{curClue?.label ?? ""}</span>
-                </div>
+            <CardHeader className="flex flex-col gap-2 h-32 flex-shrink-0">
+              {/* Top row: Navigation buttons and clue label */}
+              <div className="flex items-center gap-4 flex-shrink-0">
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="default"
+                        onClick={() => jumpNextClue(-1)}
+                        className="h-12 w-12 p-0 flex-shrink-0"
+                      >
+                        <ChevronLeft className="h-5 w-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Previous clue</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
                 
-                <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                  <span><strong>{solvedPct.filled}</strong>/{solvedPct.total} filled</span>
-                  {checkLive && (
-                    <>
-                      <span className="hidden sm:inline">·</span>
-                      <span className="hidden sm:inline"><strong>{solvedPct.correct}</strong> correct</span>
-                    </>
-                  )}
-                </div>
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="default"
+                        onClick={() => jumpNextClue(1)}
+                        className="h-12 w-12 p-0 flex-shrink-0"
+                      >
+                        <ChevronRight className="h-5 w-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Next clue</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                
+                <span className="font-bold text-lg">{curClue?.label ?? ""}</span>
               </div>
               
-              {/* Clue text - separate row that can wrap */}
-              <div className="px-2">
-                <p className="text-muted-foreground text-sm leading-relaxed break-words">
-                  {curClue?.text ?? "Select a cell"}
-                </p>
+              {/* Clue text - fixed height scrollable area */}
+              <div className="px-2 pt-3 flex-1 min-h-0">
+                <ScrollArea className="h-full">
+                  <p className="text-muted-foreground text-base leading-relaxed break-words pr-4">
+                    {curClue?.text ?? "Select a cell"}
+                  </p>
+                </ScrollArea>
               </div>
             </CardHeader>
             <CardContent className="p-4">
