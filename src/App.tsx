@@ -717,11 +717,11 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
           
-          // Original direction-specific borders for selected cell (reverted)
+          // Enhanced direction-specific borders for selected cell with glow/pulse effect
           const directionBorders = isSel && !cell.block ? (
-            dir === "across" 
-              ? "border-t-4 border-b-4 border-t-amber-500 border-b-amber-500" 
-              : "border-l-4 border-r-4 border-l-amber-500 border-r-amber-500"
+            dir === "across"
+              ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] animate-pulse ring-1 ring-amber-300/30 ring-inset"
+              : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] animate-pulse ring-1 ring-amber-300/30 ring-inset"
           ) : "";
           
           return (
@@ -735,16 +735,10 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
-                  {cell.num && (
-                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground" 
-                          style={{ fontSize: `${Math.max(8, cellSize * 0.25)}px` }}>
-                      {cell.num}
-                    </span>
-                  )}
                   {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
-                           "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none",
+                           "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none z-10 pt-1",
                            "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
                            wrong && "text-red-600"
                          )} 
@@ -752,14 +746,22 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                          maxLength={1} />
                   {/* Mobile display div */}
                   <div className={clsx(
-                    "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center",
+                    "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
                   )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}>{ltr}</div>
+                  {/* Cell number - positioned tighter in corner with smaller size */}
+                  {cell.num && (
+                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
+                          style={{ fontSize: `${Math.max(7, cellSize * 0.2)}px`, lineHeight: '1' }}>
+                      {cell.num}
+                    </span>
+                  )}
+                  {/* Peer badges with proper z-order */}
                   {peersHere.map((u, index) => (
                     <span 
                       key={`${u.id}-peer-${index}`} 
-                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium" 
+                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium z-20" 
                       style={{ backgroundColor: u.color, fontSize: `${Math.max(6, cellSize * 0.2)}px` }}
                     >
                       {initials(u.name)}
