@@ -406,9 +406,34 @@ export default function App() {
   const move = useCallback((r: number, c: number) => { 
     setSel({ r, c }); 
     send({ type: "cursor", from: selfId, r, c, dir }); 
-    // Store own cursor position persistently
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir } }));
   }, [dir, selfId, send, setPersistentCursors]);
+  
+  const smartMove = useCallback((r: number, c: number) => { 
+    // If clicking on a cell that already has a letter, position at that cell
+    const currentLetter = get(r, c);
+    if (currentLetter) {
+      move(r, c);
+      return;
+    }
+    
+    // If clicking on a blank cell, find the next blank in the current word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const targetIndex = wordCells.findIndex(cell => cell.r === r && cell.c === c);
+    
+    // Look for the first blank cell from the clicked position onwards
+    for (let i = targetIndex; i < wordCells.length; i++) {
+      const cell = wordCells[i];
+      const key = `${cell.r},${cell.c}`;
+      if (!letters[key] || letters[key].trim() === '') {
+        move(cell.r, cell.c);
+        return;
+      }
+    }
+    
+    // If no blank found from clicked position onwards, just move to clicked cell
+    move(r, c);
+  }, [move, get, puzzle, dir, letters]);
   const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
 
   const jumpNextClue = useCallback((delta: 1 | -1) => {
@@ -429,8 +454,74 @@ export default function App() {
     const handler = (e: KeyboardEvent) => {
       if (!gridRef.current?.contains(document.activeElement)) return;
       const { r, c } = sel;
-      if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { onCellInput(r, c, e.key); const next = nextCoord(puzzle, r, c, dir, +1); move(next.r, next.c); e.preventDefault(); return; }
-      if (e.key === "Backspace") { const cur = get(r, c); if (cur) { onCellInput(r, c, ""); } else { const prev = nextCoord(puzzle, r, c, dir, -1); move(prev.r, prev.c); onCellInput(prev.r, prev.c, ""); } e.preventDefault(); return; }
+      if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
+        onCellInput(r, c, e.key); 
+        
+        // Check if word is now complete
+        if (isWordComplete(puzzle, { ...letters, [`${r},${c}`]: e.key.toUpperCase() }, r, c, dir)) {
+          // Find current clue number
+          const currentClue = clueFor(puzzle, r, c, dir);
+          if (currentClue) {
+            const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+            const nextBlank = findNextBlankClue(puzzle, { ...letters, [`${r},${c}`]: e.key.toUpperCase() }, currentClueNum, dir);
+            if (nextBlank) {
+              move(nextBlank.r, nextBlank.c);
+              e.preventDefault();
+              return;
+            }
+          }
+        }
+        
+        // Normal navigation: skip filled cells unless we're overwriting
+        const currentLetter = get(r, c);
+        let next = nextCoord(puzzle, r, c, dir, +1);
+        
+        // If we're not overwriting and the next cell has a letter, skip to next blank
+        if (!currentLetter) {
+          const wordCells = cellsForWord(puzzle, r, c, dir);
+          const currentIndex = wordCells.findIndex(cell => cell.r === r && cell.c === c);
+          
+          for (let i = currentIndex + 1; i < wordCells.length; i++) {
+            const cell = wordCells[i];
+            const key = `${cell.r},${cell.c}`;
+            if (!letters[key] || letters[key].trim() === '') {
+              next = cell;
+              break;
+            }
+          }
+        }
+        
+        move(next.r, next.c); 
+        e.preventDefault(); 
+        return; 
+      }
+      if (e.key === "Backspace") { 
+        // Always clear current cell first
+        onCellInput(r, c, "");
+        
+        // Check if we're at the beginning of a word
+        const wordCells = cellsForWord(puzzle, r, c, dir);
+        const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+        
+        if (isAtWordStart) {
+          // At word start: jump to final letter of previous clue
+          const currentClue = clueFor(puzzle, r, c, dir);
+          if (currentClue) {
+            const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+            const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+            if (prevClueEnd) {
+              move(prevClueEnd.r, prevClueEnd.c);
+            }
+          }
+        } else {
+          // Not at word start: move back one cell
+          const prev = nextCoord(puzzle, r, c, dir, -1);
+          move(prev.r, prev.c);
+        }
+        
+        e.preventDefault(); 
+        return; 
+      }
       if (e.key === " ") { toggleDir(); e.preventDefault(); return; }
       if (e.key === "Enter") { toggleDir(); e.preventDefault(); return; }
       if (e.key === "Tab") { jumpNextClue(e.shiftKey ? -1 : 1); e.preventDefault(); return; }
@@ -639,7 +730,7 @@ export default function App() {
                       color={color}
                       name={name}
                       persistentCursors={persistentCursors}
-                      onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
+                      onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
                       onType={onCellInput}
                     />
                 </div>
@@ -654,12 +745,12 @@ export default function App() {
                   </TabsList>
                   <TabsContent value="across" className="mt-2">
                     <ScrollArea className="h-[200px] rounded-lg border p-3">
-                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
                     </ScrollArea>
                   </TabsContent>
                   <TabsContent value="down" className="mt-2">
                     <ScrollArea className="h-[200px] rounded-lg border p-3">
-                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
                     </ScrollArea>
                   </TabsContent>
                 </Tabs>
@@ -682,10 +773,10 @@ export default function App() {
                       <TabsTrigger value="down">Down</TabsTrigger>
                     </TabsList>
                     <TabsContent value="across">
-                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
                     </TabsContent>
                     <TabsContent value="down">
-                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); move(r, c); }} />
+                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
                     </TabsContent>
                   </Tabs>
                 </ScrollArea>
@@ -788,18 +879,65 @@ export default function App() {
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           onCellInput(r, c, key);
-          const next = nextCoord(puzzle, r, c, dir, +1);
+          
+          // Check if word is now complete
+          if (isWordComplete(puzzle, { ...letters, [`${r},${c}`]: key.toUpperCase() }, r, c, dir)) {
+            // Find current clue number
+            const currentClue = clueFor(puzzle, r, c, dir);
+            if (currentClue) {
+              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+              const nextBlank = findNextBlankClue(puzzle, { ...letters, [`${r},${c}`]: key.toUpperCase() }, currentClueNum, dir);
+              if (nextBlank) {
+                move(nextBlank.r, nextBlank.c);
+                return;
+              }
+            }
+          }
+          
+          // Normal navigation: skip filled cells unless we're overwriting
+          const currentLetter = get(r, c);
+          let next = nextCoord(puzzle, r, c, dir, +1);
+          
+          // If we're not overwriting and the next cell has a letter, skip to next blank
+          if (!currentLetter) {
+            const wordCells = cellsForWord(puzzle, r, c, dir);
+            const currentIndex = wordCells.findIndex(cell => cell.r === r && cell.c === c);
+            
+            for (let i = currentIndex + 1; i < wordCells.length; i++) {
+              const cell = wordCells[i];
+              const key = `${cell.r},${cell.c}`;
+              if (!letters[key] || letters[key].trim() === '') {
+                next = cell;
+                break;
+              }
+            }
+          }
+          
           move(next.r, next.c);
         }}
         onBackspace={() => {
           const { r, c } = sel;
-          const cur = get(r, c);
-          if (cur) {
-            onCellInput(r, c, "");
+          // Always clear current cell first
+          onCellInput(r, c, "");
+          
+          // Check if we're at the beginning of a word
+          const wordCells = cellsForWord(puzzle, r, c, dir);
+          const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+          
+          if (isAtWordStart) {
+            // At word start: jump to final letter of previous clue
+            const currentClue = clueFor(puzzle, r, c, dir);
+            if (currentClue) {
+              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+              const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+              if (prevClueEnd) {
+                move(prevClueEnd.r, prevClueEnd.c);
+              }
+            }
           } else {
+            // Not at word start: move back one cell
             const prev = nextCoord(puzzle, r, c, dir, -1);
             move(prev.r, prev.c);
-            onCellInput(prev.r, prev.c, "");
           }
         }}
         onEnter={() => toggleDir()}
@@ -1027,6 +1165,53 @@ function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
 }
 
 function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { return a.r === b.r && a.c === b.c; }
+
+// Helper to find next blank cell in current word
+function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): { r: number; c: number } | null {
+  const wordCells = cellsForWord(p, r, c, dir);
+  for (const cell of wordCells) {
+    const key = `${cell.r},${cell.c}`;
+    if (!letters[key]) return cell;
+  }
+  return null;
+}
+
+// Helper to find next clue with blank cells
+function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
+  const starts = startsForDir(p, dir).sort((a, b) => a.num - b.num);
+  
+  // Find clues >= current clue number
+  const candidateClues = starts.filter(start => start.num >= currentClueNum);
+  
+  for (const start of candidateClues) {
+    const blank = findNextBlankInWord(p, letters, start.r, start.c, dir);
+    if (blank) return blank;
+  }
+  
+  return null;
+}
+
+// Helper to check if word is complete
+function isWordComplete(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): boolean {
+  const wordCells = cellsForWord(p, r, c, dir);
+  return wordCells.every(cell => {
+    const key = `${cell.r},${cell.c}`;
+    return letters[key] && letters[key].trim() !== '';
+  });
+}
+
+// Helper to find previous clue for backspace at word start
+function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
+  const starts = startsForDir(p, dir).sort((a, b) => b.num - a.num); // Sort descending
+  
+  // Find the largest clue number that's smaller than current
+  const prevClue = starts.find(start => start.num < currentClueNum);
+  if (!prevClue) return null;
+  
+  // Return the last cell of that word
+  const wordCells = cellsForWord(p, prevClue.r, prevClue.c, dir);
+  return wordCells[wordCells.length - 1] || null;
+}
 
 function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
 function randomName() { const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"], B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"]; return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`; }
