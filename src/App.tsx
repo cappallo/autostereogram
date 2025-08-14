@@ -605,16 +605,19 @@ export default function App() {
             <CardContent className="p-4 pt-0">
               <div className="flex justify-center">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
-                  <CrosswordGrid
-                    puzzle={puzzle}
-                    letters={letters}
-                    checkLive={checkLive}
-                    sel={sel}
-                    dir={dir}
-                    roster={roster}
-                    onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
-                    onType={onCellInput}
-                  />
+                  <CrosswordGrid 
+                      puzzle={puzzle}
+                      letters={letters}
+                      checkLive={checkLive}
+                      sel={sel}
+                      dir={dir}
+                      roster={roster}
+                      selfId={selfId}
+                      color={color}
+                      name={name}
+                      onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
+                      onType={onCellInput}
+                    />
                 </div>
               </div>
               
@@ -784,9 +787,10 @@ export default function App() {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster }:{
+function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name }:{
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
+  selfId: string; color: string; name: string;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -796,7 +800,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   const cellSize = Math.floor(maxGridWidth / cols);
   
   return (
-    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm relative z-0">
+    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm relative z-10">
       <div className="grid relative" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
@@ -804,11 +808,11 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
           
-          // Enhanced direction-specific borders for selected cell with glow/pulse effect
+          // Enhanced direction-specific borders for selected cell without animation to avoid z-index issues
           const directionBorders = isSel && !cell.block ? (
             dir === "across"
-              ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] animate-pulse ring-1 ring-amber-300/30 ring-inset"
-              : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] animate-pulse ring-1 ring-amber-300/30 ring-inset"
+              ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] ring-2 ring-amber-400/50 ring-inset"
+              : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] ring-2 ring-amber-400/50 ring-inset"
           ) : "";
           
           return (
@@ -848,14 +852,17 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                       {cell.num}
                     </span>
                   )}
-                  {/* Peer badges with proper z-order */}
+                  {/* Peer badges with highest z-order */}
                   {peersHere.map((u, index) => (
                     <span 
                       key={`${u.id}-peer-${index}`} 
-                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium z-20" 
-                      style={{ backgroundColor: u.color, fontSize: `${Math.max(6, cellSize * 0.2)}px` }}
+                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium z-50" 
+                      style={{ 
+                        backgroundColor: u.id === selfId ? color : u.color, 
+                        fontSize: `${Math.max(6, cellSize * 0.2)}px` 
+                      }}
                     >
-                      {initials(u.name)}
+                      {initials(u.id === selfId ? name : u.name)}
                     </span>
                   ))}
                 </>
