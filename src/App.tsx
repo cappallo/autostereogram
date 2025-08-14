@@ -771,8 +771,8 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   const cellSize = Math.floor(maxGridWidth / cols);
   
   return (
-    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm">
-      <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
+    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm relative z-0">
+      <div className="grid relative" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
