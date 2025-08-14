@@ -59,7 +59,7 @@ type Puzzle = {
 
 type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
 
-type WireState = { letters: Record<string, string>; check: boolean; puzzleKey: string };
+type WireState = { letters: Record<string, string>; puzzleKey: string; check?: boolean };
 
 type WSIncoming =
   | { type: "presence_state"; users: PresenceUser[] }
@@ -160,7 +160,7 @@ export default function App() {
   // Room + identity
   const room = useMemo(() => {
     const url = new URL(window.location.href); let r = url.searchParams.get("room");
-    if (!r) { r = Math.random().toString(36).slice(2, 8); url.searchParams.set("room", r); history.replaceState(null, "", url.toString()); }
+    if (!r) { r = "default"; url.searchParams.set("room", r); history.replaceState(null, "", url.toString()); }
     return r;
   }, []);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
@@ -175,7 +175,10 @@ export default function App() {
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
-  const [checkLive, setCheckLive] = useState(true);
+  const [checkLive, setCheckLive] = useState<boolean>(() => {
+    const v = localStorage.getItem("bossword-checkLive");
+    return v === null ? true : v === "true";
+  });
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
@@ -183,6 +186,11 @@ export default function App() {
   const gridRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Store checkLive setting locally only
+  useEffect(() => {
+    localStorage.setItem("bossword-checkLive", checkLive.toString());
+  }, [checkLive]);
 
   useEffect(() => { 
     localStorage.setItem("rcw_name", name);
@@ -283,13 +291,13 @@ export default function App() {
           else if (msg.type === "cursor") setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
           else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
           else if (msg.type === "state_request") {
-            // Respond with current state to help the requester sync
-            const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) };
+            // Respond with current state to help the requester sync (letters only; settings are local)
+            const state: WireState = { letters, puzzleKey: puzzleKey(puzzle) };
             ws.send(JSON.stringify({ type: "state_full", room, from: selfId, state }));
           }
           else if (msg.type === "state_full") { 
             const s = msg.state; 
-            // Merge received state with local state, prioritizing non-empty values
+            // Merge received letters only; ignore remote settings
             if (s.letters) {
               setLetters(prev => {
                 const merged = { ...prev };
@@ -299,7 +307,7 @@ export default function App() {
                 return merged;
               });
             }
-            if (s.check !== undefined) setCheckLive(!!s.check);
+            // Do not sync checkLive from remote peers
           }
           else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
@@ -396,7 +404,8 @@ export default function App() {
   }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
 
   // Broadcast when "check as you type" changes
-  useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
+  // useEffect removed: settings are local-only
+  // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -407,7 +416,7 @@ export default function App() {
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
   const copyLink = () => navigator.clipboard.writeText(window.location.href);
-  const resetBoard = () => { setLetters({}); send({ type: "state_full", from: selfId, state: { letters: {}, check: checkLive, puzzleKey: puzzleKey(puzzle) } }); };
+  const resetBoard = () => { setLetters({}); send({ type: "state_full", from: selfId, state: { letters: {}, puzzleKey: puzzleKey(puzzle) } }); };
   const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
 
   const onLoadPuz = async (file: File) => {
@@ -428,37 +437,50 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
-            <TooltipProvider>
-              <Tooltip open={showSettingsMenu} onOpenChange={setShowSettingsMenu}>
-                <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)}>
-                    <Settings className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="end" className="w-48 p-0" onClick={(e) => e.stopPropagation()}>
-                  <div className="py-1">
-                    <button
-                      className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                      onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
-                    >
-                      <Upload className="size-4 mr-2" />
-                      Load .puz
-                    </button>
-                    <button
-                      className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                      onClick={() => setCheckLive(!checkLive)}
-                    >
-                      <span>Autocheck</span>
-                      <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
-                    </button>
-                    <div className="flex items-center justify-between w-full px-3 py-2 text-sm">
-                      <span>Theme</span>
-                      <ThemeToggle />
+            {/* Settings dropdown (custom popover for better mobile support) */}
+            <div className="relative">
+              <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
+                <Settings className="size-4" />
+              </Button>
+              {showSettingsMenu && (
+                <>
+                  {/* Click-away overlay */}
+                  <div className="fixed inset-0 z-40" onClick={() => setShowSettingsMenu(false)} />
+                  <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
+                    <div className="py-1" role="menu">
+                      <div className="px-3 py-2 text-sm">
+                        <label className="block text-xs text-muted-foreground mb-1" htmlFor="player-name-input">Player name</label>
+                        <Input id="player-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+                      </div>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Upload className="size-4 mr-2" />
+                        Load .puz
+                      </button>
+                      {/* Do NOT wrap Switch (button) in a button to avoid nested buttons */}
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setCheckLive(!checkLive)}
+                        role="menuitemcheckbox"
+                        aria-checked={checkLive}
+                      >
+                        <span>Autocheck</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                        <span>Theme</span>
+                        <ThemeToggle />
+                      </div>
                     </div>
                   </div>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
