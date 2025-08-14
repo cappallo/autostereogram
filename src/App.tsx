@@ -146,9 +146,9 @@ function randomColor(seed: string, isDark: boolean = false) {
   let h = 0; 
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; 
   const hue = h % 360;
-  // Use darker colors with higher saturation in dark mode, lighter colors in light mode
-  const saturation = isDark ? 70 : 80;
-  const lightness = isDark ? 45 : 88;
+  // Always use dark background colors that work with white text in both light and dark modes
+  const saturation = 75;
+  const lightness = 35; // Dark enough for white text visibility
   return `hsl(${hue} ${saturation}% ${lightness}%)`; 
 }
 
@@ -170,13 +170,21 @@ export default function App() {
   // For this app, we intentionally keep one identity per browser (localStorage), which means two tabs are the same user.
   // If you want separate identities per tab, switch to sessionStorage instead of localStorage below.
   const [selfId] = useState(() => localStorage.getItem("rcw_id") || (() => { const id = nanoid(10); localStorage.setItem("rcw_id", id); return id; })());
-  const color = useMemo(() => randomColor(selfId, theme === "dark"), [selfId, theme]);
+  const color = useMemo(() => randomColor(selfId), [selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
   const [letters, setLetters] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem(`bossword-letters-${room}`) || "{}"));
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
+  // Store cursor positions locally to persist during disconnections
+  const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`bossword-cursors-${room}`) || '{}');
+    } catch {
+      return {};
+    }
+  });
   const [checkLive, setCheckLive] = useState<boolean>(() => {
     const v = localStorage.getItem("bossword-checkLive");
     return v === null ? false : v === "true";
@@ -198,6 +206,11 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(letters));
   }, [letters, room]);
+
+  // Store cursor positions to localStorage for persistence
+  useEffect(() => {
+    localStorage.setItem(`bossword-cursors-${room}`, JSON.stringify(persistentCursors));
+  }, [persistentCursors, room]);
 
   useEffect(() => { 
     localStorage.setItem("rcw_name", name);
@@ -305,7 +318,12 @@ export default function App() {
             // Name changes should only come from explicit user actions
           }
           else if (msg.type === "cell") setLetters((prev) => ({ ...prev, [keyOf(msg.r, msg.c)]: msg.val }));
-          else if (msg.type === "cursor") setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
+          else if (msg.type === "cursor") {
+            // Update both roster and persistent cursors
+            const cursorData = { r: msg.r, c: msg.c, dir: msg.dir };
+            setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: cursorData } : u));
+            setPersistentCursors((prev) => ({ ...prev, [msg.from]: cursorData }));
+          }
           else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
           else if (msg.type === "state_request") {
             // Respond with current state to help the requester sync (letters only; settings are local)
@@ -385,7 +403,12 @@ export default function App() {
     send({ type: "cell", from: selfId, r, c, val: letter });
   }, [selfId, send]);
 
-  const move = useCallback((r: number, c: number) => { setSel({ r, c }); send({ type: "cursor", from: selfId, r, c, dir }); }, [dir, selfId, send]);
+  const move = useCallback((r: number, c: number) => { 
+    setSel({ r, c }); 
+    send({ type: "cursor", from: selfId, r, c, dir }); 
+    // Store own cursor position persistently
+    setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir } }));
+  }, [dir, selfId, send, setPersistentCursors]);
   const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
 
   const jumpNextClue = useCallback((delta: 1 | -1) => {
@@ -615,6 +638,7 @@ export default function App() {
                       selfId={selfId}
                       color={color}
                       name={name}
+                      persistentCursors={persistentCursors}
                       onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); move(r, c); }}
                       onType={onCellInput}
                     />
@@ -787,10 +811,10 @@ export default function App() {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name }:{
+function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors }:{
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
-  selfId: string; color: string; name: string;
+  selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir }>;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -805,7 +829,18 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
-          const peersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
+          // Combine roster data with persistent cursors for badge persistence during disconnections
+          const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
+          const persistentPeersHere = Object.entries(persistentCursors)
+            .filter(([userId, cursor]) => cursor.r === cell.r && cursor.c === cell.c && !roster.find(u => u.id === userId))
+            .map(([userId, cursor]) => ({ 
+              id: userId, 
+              name: userId === selfId ? name : userId.slice(0, 8), // Use selfId name or truncated ID
+              color: userId === selfId ? color : randomColor(userId), 
+              ts: Date.now(), 
+              cursor 
+            }));
+          const peersHere = [...rosterPeersHere, ...persistentPeersHere];
           const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
           
           // Enhanced direction-specific borders for selected cell without animation to avoid z-index issues
