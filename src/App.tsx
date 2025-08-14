@@ -165,6 +165,7 @@ export default function App() {
   }, []);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
   const [tempName, setTempName] = useState(name);
+  const [isChangingName, setIsChangingName] = useState(false);
   // Important: avoid sharing the same id across tabs if you want per-tab presence.
   // For this app, we intentionally keep one identity per browser (localStorage), which means two tabs are the same user.
   // If you want separate identities per tab, switch to sessionStorage instead of localStorage below.
@@ -209,10 +210,12 @@ export default function App() {
     } catch {}
   }, [name, room, selfId, color]);
 
-  // Update tempName when name changes (for external updates)
+  // Update tempName when name changes (for external updates), but not when we're actively changing it
   useEffect(() => {
-    setTempName(name);
-  }, [name]);
+    if (!isChangingName) {
+      setTempName(name);
+    }
+  }, [name, isChangingName]);
 
   // Initialize roster with current user for offline mode - run only once on mount
   const rosterInitialized = useRef(false);
@@ -297,6 +300,9 @@ export default function App() {
             }, [] as PresenceUser[]);
             console.log('[DEBUG] After deduplication:', deduplicatedUsers);
             setRoster(deduplicatedUsers.sort((a, b) => a.name.localeCompare(b.name)));
+            
+            // Don't automatically sync name from server to prevent flickering
+            // Name changes should only come from explicit user actions
           }
           else if (msg.type === "cell") setLetters((prev) => ({ ...prev, [keyOf(msg.r, msg.c)]: msg.val }));
           else if (msg.type === "cursor") setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
@@ -434,6 +440,18 @@ export default function App() {
   };
   const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
 
+  const handleNameChange = () => {
+    const trimmedName = tempName.trim();
+    if (trimmedName && trimmedName !== name && trimmedName.length <= 50) {
+      setName(trimmedName);
+      setTempName(trimmedName);
+    } else {
+      // Revert to current name if invalid or unchanged
+      setTempName(name);
+    }
+    setIsChangingName(false);
+  };
+
   const onLoadPuz = async (file: File) => {
     try { const buf = await file.arrayBuffer(); const parsed = parsePuz(buf); setPuzzle(parsed); setLetters({}); send({ type: "puzzle", from: selfId, puzzle: parsed }); }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
@@ -465,7 +483,7 @@ export default function App() {
                 <>
                   {/* Click-away overlay */}
                   <div className="fixed inset-0 z-40" onClick={() => {
-                    setName(tempName);
+                    handleNameChange();
                     setShowSettingsMenu(false);
                   }} />
                   <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
@@ -476,10 +494,17 @@ export default function App() {
                           id="player-name-input" 
                           value={tempName} 
                           onChange={(e) => setTempName(e.target.value)}
-                          onBlur={() => setName(tempName)}
+                          onFocus={() => setIsChangingName(true)}
+                          onBlur={() => {
+                            handleNameChange();
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
-                              setName(tempName);
+                              handleNameChange();
+                              setShowSettingsMenu(false);
+                            } else if (e.key === 'Escape') {
+                              setTempName(name);
+                              setIsChangingName(false);
                               setShowSettingsMenu(false);
                             }
                           }}
@@ -652,10 +677,10 @@ export default function App() {
                   >
                     <Avatar className="h-5 w-5">
                       <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
-                        {initials(u.name)}
+                        {initials(u.id === selfId ? name : u.name)}
                       </AvatarFallback>
                     </Avatar>
-                    {u.name}{u.id === selfId ? " (you)" : ""}
+                    {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
                   </span>
                 ))}
                 {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -697,10 +722,10 @@ export default function App() {
                   >
                     <Avatar className="h-5 w-5">
                       <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
-                        {initials(u.name)}
+                        {initials(u.id === selfId ? name : u.name)}
                       </AvatarFallback>
                     </Avatar>
-                    {u.name}{u.id === selfId ? " (you)" : ""}
+                    {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
                   </span>
                 ))}
                 {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
