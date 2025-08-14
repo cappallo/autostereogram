@@ -332,15 +332,17 @@ export default function App() {
           }
           else if (msg.type === "state_full") { 
             const s = msg.state; 
-            // Merge received letters only; ignore remote settings
-            if (s.letters) {
-              setLetters(prev => {
-                const merged = { ...prev };
-                Object.entries(s.letters).forEach(([key, value]) => {
-                  if (value && value.trim()) merged[key] = value;
-                });
-                return merged;
-              });
+            // Replace letters entirely with received state (for reset/clear operations)
+            if (s.letters !== undefined) {
+              setLetters(s.letters);
+              // Update localStorage to match the received state
+              try {
+                if (Object.keys(s.letters).length === 0) {
+                  localStorage.removeItem(`crossword-letters-${room}`);
+                } else {
+                  localStorage.setItem(`crossword-letters-${room}`, JSON.stringify(s.letters));
+                }
+              } catch {}
             }
             // Do not sync checkLive from remote peers
           }
@@ -549,7 +551,10 @@ export default function App() {
   const resetBoard = () => { 
     const newLetters = {};
     setLetters(newLetters); 
-    localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(newLetters));
+    // Clear localStorage when resetting
+    try {
+      localStorage.removeItem(`crossword-letters-${room}`);
+    } catch {}
     send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(puzzle) } }); 
   };
   const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
@@ -567,7 +572,20 @@ export default function App() {
   };
 
   const onLoadPuz = async (file: File) => {
-    try { const buf = await file.arrayBuffer(); const parsed = parsePuz(buf); setPuzzle(parsed); setLetters({}); send({ type: "puzzle", from: selfId, puzzle: parsed }); }
+    try { 
+      const buf = await file.arrayBuffer(); 
+      const parsed = parsePuz(buf); 
+      setPuzzle(parsed); 
+      const newLetters = {};
+      setLetters(newLetters); 
+      // Clear localStorage when loading new puzzle
+      try {
+        localStorage.removeItem(`crossword-letters-${room}`);
+      } catch {}
+      // Send both puzzle and cleared state to ensure full synchronization
+      send({ type: "puzzle", from: selfId, puzzle: parsed });
+      send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(parsed) } });
+    }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
   };
 
@@ -1221,8 +1239,17 @@ function sanitizePuzzle(p: Puzzle): Puzzle { const numbered = numberGrid(p.grid,
 // .puz parser (minimal, checksum-agnostic)
 function parsePuz(buf: ArrayBuffer): Puzzle {
   const dv = new DataView(buf); const w = dv.getUint8(0x2c), h = dv.getUint8(0x2d); if (!(w >= 1 && h >= 1 && w <= 64 && h <= 64)) throw new Error("Invalid width/height in .puz header");
-  const clueCount = dv.getUint16(0x2e, true); let off = 0x34; const dec = new TextDecoder("latin1");
-  const sol = dec.decode(new Uint8Array(buf, off, w*h)); off += w*h; off += w*h; // ignore current fill
+  const clueCount = dv.getUint16(0x2e, true); let off = 0x34;
+  
+  // Try UTF-8 first, fallback to Latin-1 for solution string
+  let sol: string;
+  try {
+    sol = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(buf, off, w*h));
+  } catch {
+    sol = new TextDecoder("latin1").decode(new Uint8Array(buf, off, w*h));
+  }
+  off += w*h; off += w*h; // ignore current fill
+  
   const strings = readNullStrings(new Uint8Array(buf, off)); if (strings.length < 3) throw new Error(".puz missing title/author/copyright");
   const [title, author, copyright] = [strings[0] || "Untitled", strings[1] || "", strings[2] || ""];
   const cluesList = strings.slice(3, 3 + clueCount); const notes = strings.slice(3 + clueCount).join("\n");
@@ -1261,8 +1288,33 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
 
 function readNullStrings(bytes: Uint8Array): string[] {
   const out: string[] = []; let cur: number[] = [];
-  for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b === 0) { out.push(new TextDecoder("latin1").decode(new Uint8Array(cur))); cur = []; } else cur.push(b); }
-  if (cur.length) out.push(new TextDecoder("latin1").decode(new Uint8Array(cur))); return out;
+  for (let i = 0; i < bytes.length; i++) { 
+    const b = bytes[i]; 
+    if (b === 0) { 
+      // Try UTF-8 first, fallback to Latin-1 if it fails
+      let decoded: string;
+      try {
+        decoded = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(cur));
+      } catch {
+        decoded = new TextDecoder("latin1").decode(new Uint8Array(cur));
+      }
+      out.push(decoded); 
+      cur = []; 
+    } else {
+      cur.push(b); 
+    }
+  }
+  if (cur.length) {
+    // Try UTF-8 first, fallback to Latin-1 if it fails
+    let decoded: string;
+    try {
+      decoded = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(cur));
+    } catch {
+      decoded = new TextDecoder("latin1").decode(new Uint8Array(cur));
+    }
+    out.push(decoded);
+  }
+  return out;
 }
 
 function wordLen(grid: Cell[], r: number, c: number, cols: number, dir: Dir) { let n = 0; if (dir === "across") { for (let cc = c; cc < cols && !grid[idx(r, cc, cols)].block; cc++) n++; } else { for (let rr = r; grid[idx(rr, c, cols)] && !grid[idx(rr, c, cols)].block; rr++) n++; } return n; }
