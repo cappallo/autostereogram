@@ -789,11 +789,15 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           return (
             <div key={i} className={cn(
               "relative border border-border text-center align-middle select-none",
-              cell.block ? "bg-black" : "bg-background",
-              inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
+              cell.block ? "bg-black" : "",
+              inWord && !cell.block && "",
               directionBorders,
-            )} 
-            style={{ width: `${cellSize}px`, height: `${cellSize}px` }}
+            )}
+            style={{
+               width: `${cellSize}px`,
+               height: `${cellSize}px`,
+               backgroundColor: cell.block ? 'black' : (inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 'var(--color-cell-background)')
+             }}
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
