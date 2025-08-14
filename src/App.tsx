@@ -36,7 +36,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Copy, RefreshCw, Users, MessageSquare, Grid2x2, Upload, ChevronLeft, ChevronRight, Settings } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 
@@ -164,6 +164,7 @@ export default function App() {
     return r;
   }, []);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
+  const [tempName, setTempName] = useState(name);
   // Important: avoid sharing the same id across tabs if you want per-tab presence.
   // For this app, we intentionally keep one identity per browser (localStorage), which means two tabs are the same user.
   // If you want separate identities per tab, switch to sessionStorage instead of localStorage below.
@@ -177,7 +178,7 @@ export default function App() {
   const [roster, setRoster] = useState<PresenceUser[]>([]);
   const [checkLive, setCheckLive] = useState<boolean>(() => {
     const v = localStorage.getItem("bossword-checkLive");
-    return v === null ? true : v === "true";
+    return v === null ? false : v === "true";
   });
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
@@ -192,6 +193,11 @@ export default function App() {
     localStorage.setItem("bossword-checkLive", checkLive.toString());
   }, [checkLive]);
 
+  // Store letters to localStorage for persistence
+  useEffect(() => {
+    localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(letters));
+  }, [letters, room]);
+
   useEffect(() => { 
     localStorage.setItem("rcw_name", name);
     // send user_update to server to avoid reconnect-based presence spam
@@ -202,6 +208,11 @@ export default function App() {
       }
     } catch {}
   }, [name, room, selfId, color]);
+
+  // Update tempName when name changes (for external updates)
+  useEffect(() => {
+    setTempName(name);
+  }, [name]);
 
   // Initialize roster with current user for offline mode - run only once on mount
   const rosterInitialized = useRef(false);
@@ -407,16 +418,20 @@ export default function App() {
   // useEffect removed: settings are local-only
   // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
 
-  const solvedPct = useMemo(() => {
-    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
-    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
-    return { filled, total, correct };
-  }, [puzzle, letters]);
+  // const solvedPct = useMemo(() => {
+  //   const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
+  //   for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+  //   return { filled, total, correct };
+  // }, [puzzle, letters]);
 
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
-  const copyLink = () => navigator.clipboard.writeText(window.location.href);
-  const resetBoard = () => { setLetters({}); send({ type: "state_full", from: selfId, state: { letters: {}, puzzleKey: puzzleKey(puzzle) } }); };
+  const resetBoard = () => { 
+    const newLetters = {};
+    setLetters(newLetters); 
+    localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(newLetters));
+    send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(puzzle) } }); 
+  };
   const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
 
   const onLoadPuz = async (file: File) => {
@@ -430,27 +445,46 @@ export default function App() {
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight">Bossword</h1>
-            <span className="text-sm text-muted-foreground">Room: {room}</span>
             <TooltipProvider><Tooltip><TooltipTrigger asChild>
-              <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(window.location.href)}><Copy className="size-4"/></Button>
-            </TooltipTrigger><TooltipContent>Copy room URL</TooltipContent></Tooltip></TooltipProvider>
+              <button 
+                className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
+                onClick={() => navigator.clipboard.writeText(window.location.href)}
+              >
+                {room}
+              </button>
+            </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
           </div>
           <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
-            {/* Settings dropdown (custom popover for better mobile support) */}
+            {/* Hamburger menu (custom popover for better mobile support) */}
             <div className="relative">
               <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
-                <Settings className="size-4" />
+                <Menu className="size-4" />
               </Button>
               {showSettingsMenu && (
                 <>
                   {/* Click-away overlay */}
-                  <div className="fixed inset-0 z-40" onClick={() => setShowSettingsMenu(false)} />
+                  <div className="fixed inset-0 z-40" onClick={() => {
+                    setName(tempName);
+                    setShowSettingsMenu(false);
+                  }} />
                   <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
                     <div className="py-1" role="menu">
                       <div className="px-3 py-2 text-sm">
                         <label className="block text-xs text-muted-foreground mb-1" htmlFor="player-name-input">Player name</label>
-                        <Input id="player-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+                        <Input 
+                          id="player-name-input" 
+                          value={tempName} 
+                          onChange={(e) => setTempName(e.target.value)}
+                          onBlur={() => setName(tempName)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              setName(tempName);
+                              setShowSettingsMenu(false);
+                            }
+                          }}
+                          placeholder="Your name" 
+                        />
                       </div>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
@@ -459,6 +493,14 @@ export default function App() {
                       >
                         <Upload className="size-4 mr-2" />
                         Load .puz
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { resetBoard(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <RotateCcw className="size-4 mr-2" />
+                        Reset puzzle
                       </button>
                       {/* Do NOT wrap Switch (button) in a button to avoid nested buttons */}
                       <div
@@ -686,8 +728,6 @@ export default function App() {
             </Card>
           </div>
         </div>
-
-        <footer className="pt-6 text-center text-xs text-muted-foreground">Built with React + a tiny WebSocket relay. MIT Licensed.</footer>
       </div>
 
       {/* Mobile keyboard */}
@@ -723,7 +763,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
 }) {
-  const { cols, rows, grid } = puzzle;
+  const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   
   // Calculate responsive cell size based on screen width and grid dimensions
@@ -749,7 +789,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           return (
             <div key={i} className={cn(
               "relative border border-border text-center align-middle select-none",
-              cell.block ? "bg-foreground dark:bg-muted-foreground" : "bg-background",
+              cell.block ? "bg-black" : "bg-background",
               inWord && !cell.block && "bg-amber-50 dark:bg-amber-900/20",
               directionBorders,
             )} 
