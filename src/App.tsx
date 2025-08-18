@@ -1044,8 +1044,8 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           // Enhanced direction-specific borders for selected cell without animation to avoid z-index issues
           const directionBorders = isSel && !cell.block ? (
             dir === "across"
-              ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] ring-2 ring-amber-400/50 ring-inset"
-              : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] ring-2 ring-amber-400/50 ring-inset"
+            ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] ring-2 ring-amber-400/10 ring-inset"
+            : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] ring-2 ring-amber-400/10 ring-inset"
           ) : "";
           
           return (
