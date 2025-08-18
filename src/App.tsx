@@ -583,11 +583,39 @@ else if (msg.type === "puzzle") {
   // useEffect removed: settings are local-only
   // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
 
-  // const solvedPct = useMemo(() => {
-  //   const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
-  //   for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
-  //   return { filled, total, correct };
-  // }, [puzzle, letters]);
+  const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
+  const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
+
+  const solvedPct = useMemo(() => {
+    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
+    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+    return { filled, total, correct };
+  }, [puzzle, letters]);
+
+  // Check for grid completion and show feedback
+  useEffect(() => {
+    const currentLettersStr = JSON.stringify(letters);
+    if (currentLettersStr === lastCompletionCheck) return;
+    
+    const { filled, total, correct } = solvedPct;
+    
+    if (filled === total && total > 0) {
+      // Grid is completely filled
+      if (correct === total) {
+        // All correct - show success animation
+        setShowCompletionFeedback('correct');
+        setTimeout(() => setShowCompletionFeedback(null), 4000);
+      } else {
+        // Some incorrect - show subtle error feedback
+        setShowCompletionFeedback('incorrect');
+        setTimeout(() => setShowCompletionFeedback(null), 2000);
+      }
+    } else {
+      setShowCompletionFeedback(null);
+    }
+    
+    setLastCompletionCheck(currentLettersStr);
+  }, [solvedPct, letters, lastCompletionCheck]);
 
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
@@ -794,7 +822,7 @@ try {
               </div>
             </CardHeader>
             <CardContent className="p-4 pt-0">
-              <div className="flex justify-center">
+              <div className="flex justify-center relative">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
                   <CrosswordGrid 
                       puzzle={puzzle}
@@ -811,6 +839,62 @@ try {
                       onType={onCellInput}
                     />
                 </div>
+                
+                {/* Completion Feedback Overlay */}
+                {showCompletionFeedback && (
+                  <div className={cn(
+                    "absolute inset-0 flex items-center justify-center z-50 pointer-events-none",
+                    "transition-all duration-500 ease-in-out"
+                  )}>
+                    {/* Background overlay for correct completion */}
+                    {showCompletionFeedback === 'correct' && (
+                      <div className="absolute inset-0 bg-gradient-to-r from-green-400/20 via-blue-500/20 to-purple-600/20 animate-pulse" />
+                    )}
+                    
+                    {/* Floating celebration elements for correct completion */}
+                    {showCompletionFeedback === 'correct' && (
+                      <>
+                        <div className="absolute top-1/4 left-1/4 text-2xl animate-bounce" style={{ animationDelay: '0.1s' }}>⭐</div>
+                        <div className="absolute top-1/3 right-1/4 text-2xl animate-bounce" style={{ animationDelay: '0.3s' }}>✨</div>
+                        <div className="absolute bottom-1/3 left-1/3 text-2xl animate-bounce" style={{ animationDelay: '0.5s' }}>🌟</div>
+                        <div className="absolute bottom-1/4 right-1/3 text-2xl animate-bounce" style={{ animationDelay: '0.7s' }}>💫</div>
+                      </>
+                    )}
+                    
+                    <div className={cn(
+                      "rounded-lg p-6 shadow-2xl border-2 backdrop-blur-sm relative z-10",
+                      "transform transition-all duration-700 ease-out",
+                      "animate-in fade-in zoom-in-95 slide-in-from-bottom-4",
+                      showCompletionFeedback === 'correct' 
+                        ? "bg-green-50/95 border-green-200 text-green-800 dark:bg-green-950/95 dark:border-green-800 dark:text-green-200 animate-pulse" 
+                        : "bg-orange-50/95 border-orange-200 text-orange-800 dark:bg-orange-950/95 dark:border-orange-800 dark:text-orange-200"
+                    )}>
+                      {showCompletionFeedback === 'correct' ? (
+                        <div className="text-center space-y-3">
+                          <div className="text-5xl animate-bounce">🎉</div>
+                          <div className="font-bold text-2xl bg-gradient-to-r from-green-600 to-blue-600 bg-clip-text text-transparent dark:from-green-400 dark:to-blue-400">
+                            Congratulations!
+                          </div>
+                          <div className="text-base opacity-90 font-medium">You solved the puzzle perfectly!</div>
+                          <div className="flex justify-center space-x-2 text-lg">
+                            <span className="animate-bounce" style={{ animationDelay: '0.1s' }}>🎊</span>
+                            <span className="animate-bounce" style={{ animationDelay: '0.2s' }}>🎉</span>
+                            <span className="animate-bounce" style={{ animationDelay: '0.3s' }}>🎊</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={cn(
+                          "text-center space-y-2",
+                          "animate-in slide-in-from-left-1 duration-300"
+                        )}>
+                          <div className="text-3xl">🤔</div>
+                          <div className="font-semibold text-lg">Almost there!</div>
+                          <div className="text-sm opacity-80">Some answers need checking</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
               
               {/* Mobile clues - show below grid on smaller screens */}
