@@ -59,7 +59,7 @@ type Puzzle = {
 
 type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
 
-type WireState = { letters: Record<string, string>; puzzleKey: string; check?: boolean };
+// type WireState = { letters: Record<string, string>; puzzleKey: string; check?: boolean };
 
 type ChatWire = { id?: string; opId?: string; from: string; name?: string; text: string; at: number };
 
@@ -146,7 +146,7 @@ function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
   return { across, down };
 }
 
-function randomColor(seed: string, isDark: boolean = false) { 
+function randomColor(seed: string, _isDark: boolean = false) { 
   let h = 0; 
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; 
   const hue = h % 360;
@@ -160,7 +160,7 @@ function randomColor(seed: string, isDark: boolean = false) {
 // Main App
 
 export default function App() {
-  const { theme } = useTheme();
+  const { theme: _theme } = useTheme();
   // Room + identity
   const room = useMemo(() => {
     const url = new URL(window.location.href); let r = url.searchParams.get("room");
@@ -196,7 +196,7 @@ export default function App() {
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [stateLoaded, setStateLoaded] = useState(false);
+  const [_stateLoaded, setStateLoaded] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -1399,19 +1399,19 @@ function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: numb
 }
 
 // Helper to find next clue with blank cells
-function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
-  const starts = startsForDir(p, dir).sort((a, b) => a.num - b.num);
-  
-  // Find clues >= current clue number
-  const candidateClues = starts.filter(start => start.num >= currentClueNum);
-  
-  for (const start of candidateClues) {
-    const blank = findNextBlankInWord(p, letters, start.r, start.c, dir);
-    if (blank) return blank;
-  }
-  
-  return null;
-}
+// function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
+//   const starts = startsForDir(p, dir).sort((a, b) => a.num - b.num);
+//   
+//   // Find clues >= current clue number
+//   const candidateClues = starts.filter(start => start.num >= currentClueNum);
+//   
+//   for (const start of candidateClues) {
+//     const blank = findNextBlankInWord(p, letters, start.r, start.c, dir);
+//     if (blank) return blank;
+//   }
+//   
+//   return null;
+// }
 
 // Helper to find next empty cell globally across the entire puzzle
 function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR: number, currentC: number, currentDir: Dir): { r: number; c: number; dir: Dir } | null {
@@ -1463,13 +1463,13 @@ function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR:
 }
 
 // Helper to check if word is complete
-function isWordComplete(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): boolean {
-  const wordCells = cellsForWord(p, r, c, dir);
-  return wordCells.every(cell => {
-    const key = `${cell.r},${cell.c}`;
-    return letters[key] && letters[key].trim() !== '';
-  });
-}
+// function isWordComplete(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): boolean {
+//   const wordCells = cellsForWord(p, r, c, dir);
+//   return wordCells.every(cell => {
+//     const key = `${cell.r},${cell.c}`;
+//     return letters[key] && letters[key].trim() !== '';
+//   });
+// }
 
 // Helper to find previous clue for backspace at word start
 function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
@@ -1486,7 +1486,7 @@ function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: num
 
 function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
 function randomName() { const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"], B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"]; return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`; }
-function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
+// function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
 function sanitizePuzzle(p: Puzzle): Puzzle {
   const size = p.rows * p.cols;
   let grid = Array.isArray(p.grid) ? p.grid.slice() : [];
