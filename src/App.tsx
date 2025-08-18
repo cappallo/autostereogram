@@ -1224,6 +1224,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                          className={clsx(
                            "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none z-10 pt-1",
                            "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
+                           "caret-transparent",
                            wrong && "text-red-600"
                          )} 
                          style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}
