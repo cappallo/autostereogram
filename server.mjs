@@ -42,6 +42,27 @@ CREATE TABLE IF NOT EXISTS ops (
 const rooms = new Map(); // roomId -> Set<Client>
 function roomSet(id) { if (!rooms.has(id)) rooms.set(id, new Set()); return rooms.get(id); }
 
+function presenceList(roomId) {
+    return Array.from(roomSet(roomId)).map(c => ({
+        id: c.user?.id || c.id,
+        name: c.user?.name || 'Player',
+        color: c.user?.color || '#555',
+        ts: c.user?.ts || 0,
+    }));
+}
+
+function presenceState(roomId) {
+  const out = [];
+  for (const c of roomSet(roomId)) {
+    const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#64748b', ts: Date.now() };
+    out.push({ id: u.id, name: u.name, color: u.color, ts: Date.now() });
+  }
+  return out;
+}
+function pushPresence(roomId) {
+  broadcast(roomId, { type: 'presence_state', users: presenceState(roomId) });
+}
+
 function getRoomRow(roomId) {
     const row = db.prepare(`SELECT id, epoch, seq, puzzle_json FROM rooms WHERE id = ?`).get(roomId);
     return row || null;
@@ -51,14 +72,32 @@ function createRoomIfMissing(roomId) {
     const now = Date.now();
     let row = getRoomRow(roomId);
     if (!row) {
+        const rows = 9, cols = 10;
         const epoch = randomUUID();
-        const emptyPuzzle = { title: "Realtime Demo", author: "Bossword", rows: 9, cols: 10, grid: [], clues: { across: {}, down: {} } };
+
+        const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
+            r: Math.floor(i / cols),
+            c: i % cols,
+            block: false,   // all white to start
+        }));
+
+        const emptyPuzzle = {
+            title: "Realtime Demo",
+            author: "Bossword",
+            rows,
+            cols,
+            grid: emptyGrid,
+            clues: { across: {}, down: {} },
+        };
+
         db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at) VALUES (?, ?, 0, ?, ?)`)
             .run(roomId, epoch, JSON.stringify(emptyPuzzle), now);
+
         row = getRoomRow(roomId);
     }
     return row;
 }
+
 
 function lettersForRoom(roomId) {
     const rows = db.prepare(`SELECT r, c, val, updated_seq FROM cells WHERE room_id = ?`).all(roomId);
@@ -133,10 +172,12 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'hello') {
             const { room, user } = msg;
             client.room = room;
-            client.user = user || {};
+            client.user = { id: user?.id || client.id, name: user?.name || 'Player', color: user?.color, ts: Date.now() };
             roomSet(room).add(client);
             // authoritative snapshot
             ws.send(JSON.stringify(snapshot(room)));
+            // broadcast presence (incl. sender)
+            pushPresence(room);
             return;
         }
 
@@ -153,7 +194,7 @@ wss.on('connection', (ws, req) => {
             if (res.skipped) return;
             const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
             // broadcast to everyone (including sender, for ordered reconciliation)
-            broadcast(client.room, commit);
+            broadcast(client.room, commit, ws);
             ws.send(JSON.stringify(commit));
             return;
         }
@@ -162,7 +203,7 @@ wss.on('connection', (ws, req) => {
             const { opId, puzzle } = msg;
             const res = commitOp(client.room, 'load_puzzle', { puzzle }, client.user?.id, opId);
             const snap = snapshot(client.room); // picks up new epoch and seq, empty letters
-            broadcast(client.room, { type: 'epoch', ...snap });
+            broadcast(client.room, { type: 'epoch', ...snap }, ws);
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));
             return;
         }
@@ -173,17 +214,25 @@ wss.on('connection', (ws, req) => {
             return;
         }
 
-        if (msg.type === 'cursor' || msg.type === 'chat' || msg.type === 'user_update') {
-            // presence/chat are ephemeral
+        if (msg.type === 'cursor' || msg.type === 'chat') {
             msg.room = client.room;
             broadcast(client.room, msg, ws);
+            return;
+        }
+        if (msg.type === 'user_update') {
+            client.user = msg.user || client.user;    // keep latest on server
+            msg.room = client.room;
+            broadcast(client.room, msg, ws);          // tell others immediately
+            pushPresence(client.room);                 // refresh full roster (incl. sender)
             return;
         }
     });
 
     ws.on('close', () => {
         if (!client.room) return;
-        roomSet(client.room).delete(client);
-        if (roomSet(client.room).size === 0) rooms.delete(client.room);
+        const roomId = client.room;
+        roomSet(roomId).delete(client);
+        if (roomSet(roomId).size === 0) rooms.delete(roomId);
+        else pushPresence(roomId);
     });
 });

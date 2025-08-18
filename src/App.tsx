@@ -68,7 +68,8 @@ type WSIncoming =
   | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
   | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
-  | { type: "puzzle"; puzzle: Puzzle };
+  | { type: "puzzle"; puzzle: Puzzle }
+  | { type: "user_update"; user: PresenceUser };
 
 // Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
 
@@ -178,7 +179,7 @@ export default function App() {
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
   // Store cursor positions locally to persist during disconnections
-  const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir }>>(() => {
+  const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir; ts: number }>>(() => {
     try {
       return JSON.parse(localStorage.getItem(`bossword-cursors-${room}`) || '{}');
     } catch {
@@ -341,27 +342,35 @@ export default function App() {
           }
           // leave existing cursor/chat handling; just forward to broadcast
           else if (msg.type === "presence_state") {
-            console.log('[DEBUG] Received presence_state:', msg.users);
-            // Deduplicate users by ID, keeping the most recent timestamp
-            const deduplicatedUsers = msg.users.reduce((acc, user) => {
-              const existing = acc.find(u => u.id === user.id);
-              if (!existing) {
-                acc.push(user);
-              } else if (user.ts > existing.ts) {
-                // Replace with more recent entry
-                const index = acc.indexOf(existing);
-                acc[index] = user;
-              }
+            const dedup = msg.users.reduce((acc: PresenceUser[], u) => {
+              const i = acc.findIndex(x => x.id === u.id);
+              if (i === -1) acc.push(u);
+              else if (u.ts > acc[i].ts) acc[i] = u;
               return acc;
-            }, [] as PresenceUser[]);
-            console.log('[DEBUG] After deduplication:', deduplicatedUsers);
-            setRoster(deduplicatedUsers.sort((a, b) => a.name.localeCompare(b.name)));
+            }, []);
+            setRoster(prev => {
+              const prevMap = new Map(prev.map(u => [u.id, u]));
+              const next = dedup.map(u => ({
+                ...u,
+                cursor: prevMap.get(u.id)?.cursor || undefined,
+              }));
+              return next.sort((a, b) => a.name.localeCompare(b.name));
+            });
+          }
+          else if (msg.type === "user_update") {
+            const { user } = msg as any;
+            setRoster(prev => {
+              const i = prev.findIndex(u => u.id === user.id);
+              if (i === -1) return [...prev, user].sort((a,b)=>a.name.localeCompare(b.name));
+              const copy = prev.slice();
+              copy[i] = { ...copy[i], name: user.name, color: user.color, ts: user.ts };
+              return copy.sort((a,b)=>a.name.localeCompare(b.name));
+            });
           }
           else if (msg.type === "cursor") {
-            // Update both roster and persistent cursors
-            const cursorData = { r: msg.r, c: msg.c, dir: msg.dir };
-            setRoster((prev) => prev.map((u) => u.id === msg.from ? { ...u, cursor: cursorData } : u));
-            setPersistentCursors((prev) => ({ ...prev, [msg.from]: cursorData }));
+            const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
+            setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
+            setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
           }
           else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
           else if (msg.type === "puzzle") { 
@@ -428,7 +437,7 @@ export default function App() {
   const move = useCallback((r: number, c: number) => { 
     setSel({ r, c }); 
     send({ type: "cursor", from: selfId, r, c, dir }); 
-    setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir } }));
+    setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir, ts: Date.now() } }));
   }, [dir, selfId, send, setPersistentCursors]);
   
   const smartMove = useCallback((r: number, c: number) => { 
@@ -996,7 +1005,7 @@ export default function App() {
 function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors }:{
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
-  selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir }>;
+  selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -1013,13 +1022,20 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
           // Combine roster data with persistent cursors for badge persistence during disconnections
           const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
+          const TTL_MS = 10000; // 10 seconds
+          const now = Date.now();
           const persistentPeersHere = Object.entries(persistentCursors)
-            .filter(([userId, cursor]) => cursor.r === cell.r && cursor.c === cell.c && !roster.find(u => u.id === userId))
+            .filter(([userId, cursor]) => {
+              const isAtCell = cursor.r === cell.r && cursor.c === cell.c;
+              const notInRoster = !roster.find(u => u.id === userId);
+              const notExpired = (now - cursor.ts) < TTL_MS;
+              return isAtCell && notInRoster && notExpired;
+            })
             .map(([userId, cursor]) => ({ 
               id: userId, 
-              name: userId === selfId ? name : userId.slice(0, 8), // Use selfId name or truncated ID
+              name: userId === selfId ? name : userId.slice(0, 8),
               color: userId === selfId ? color : randomColor(userId), 
-              ts: Date.now(), 
+              ts: cursor.ts, 
               cursor 
             }));
           const peersHere = [...rosterPeersHere, ...persistentPeersHere];
@@ -1260,7 +1276,34 @@ function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: num
 function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
 function randomName() { const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"], B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"]; return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`; }
 function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
-function sanitizePuzzle(p: Puzzle): Puzzle { const numbered = numberGrid(p.grid, p.rows, p.cols); return { ...p, grid: numbered }; }
+function sanitizePuzzle(p: Puzzle): Puzzle {
+  const size = p.rows * p.cols;
+  let grid = Array.isArray(p.grid) ? p.grid.slice() : [];
+
+  if (grid.length !== size) {
+    // rebuild a blank grid if the server sent an empty/short grid
+    grid = Array.from({ length: size }, (_, i) => ({
+      r: Math.floor(i / p.cols),
+      c: i % p.cols,
+      block: false,
+    }));
+  } else {
+    // normalize shape
+    grid = grid.map((cell, i) => ({
+      r: cell?.r ?? Math.floor(i / p.cols),
+      c: cell?.c ?? (i % p.cols),
+      block: !!cell?.block,
+      sol: cell?.sol,
+      num: cell?.num,
+    }));
+  }
+
+  return {
+    ...p,
+    grid: numberGrid(grid, p.rows, p.cols),
+    clues: p.clues ?? { across: {}, down: {} },
+  };
+}
 
 // .puz parser (minimal, checksum-agnostic)
 function parsePuz(buf: ArrayBuffer): Puzzle {
