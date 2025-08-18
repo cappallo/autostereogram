@@ -568,27 +568,42 @@ else if (msg.type === "puzzle") {
         return; 
       }
       if (e.key === "Backspace") { 
-        // Always clear current cell first
-        onCellInput(r, c, "");
+        const currentLetter = get(r, c);
         
-        // Check if we're at the beginning of a word
-        const wordCells = cellsForWord(puzzle, r, c, dir);
-        const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
-        
-        if (isAtWordStart) {
-          // At word start: jump to final letter of previous clue
-          const currentClue = clueFor(puzzle, r, c, dir);
-          if (currentClue) {
-            const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-            const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
-            if (prevClueEnd) {
-              move(prevClueEnd.r, prevClueEnd.c);
+        if (currentLetter && currentLetter.trim() !== '') {
+          // If there's a letter in current cell, delete it and don't move cursor
+          onCellInput(r, c, "");
+        } else {
+          // If no letter in current cell, move to previous cell and delete its letter if any
+          // Check if we're at the beginning of a word
+          const wordCells = cellsForWord(puzzle, r, c, dir);
+          const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+          
+          if (isAtWordStart) {
+            // At word start: jump to final letter of previous clue
+            const currentClue = clueFor(puzzle, r, c, dir);
+            if (currentClue) {
+              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+              const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+              if (prevClueEnd) {
+                move(prevClueEnd.r, prevClueEnd.c);
+                // Delete the letter in the previous cell if any
+                const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
+                if (prevLetter && prevLetter.trim() !== '') {
+                  onCellInput(prevClueEnd.r, prevClueEnd.c, "");
+                }
+              }
+            }
+          } else {
+            // Not at word start: move back one cell
+            const prev = nextCoord(puzzle, r, c, dir, -1);
+            move(prev.r, prev.c);
+            // Delete the letter in the previous cell if any
+            const prevLetter = get(prev.r, prev.c);
+            if (prevLetter && prevLetter.trim() !== '') {
+              onCellInput(prev.r, prev.c, "");
             }
           }
-        } else {
-          // Not at word start: move back one cell
-          const prev = nextCoord(puzzle, r, c, dir, -1);
-          move(prev.r, prev.c);
         }
         
         e.preventDefault(); 
@@ -1107,27 +1122,42 @@ try {
         }}
         onBackspace={() => {
           const { r, c } = sel;
-          // Always clear current cell first
-          onCellInput(r, c, "");
+          const currentLetter = get(r, c);
           
-          // Check if we're at the beginning of a word
-          const wordCells = cellsForWord(puzzle, r, c, dir);
-          const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
-          
-          if (isAtWordStart) {
-            // At word start: jump to final letter of previous clue
-            const currentClue = clueFor(puzzle, r, c, dir);
-            if (currentClue) {
-              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-              const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
-              if (prevClueEnd) {
-                move(prevClueEnd.r, prevClueEnd.c);
+          if (currentLetter && currentLetter.trim() !== '') {
+            // If there's a letter in current cell, delete it and don't move cursor
+            onCellInput(r, c, "");
+          } else {
+            // If no letter in current cell, move to previous cell and delete its letter if any
+            // Check if we're at the beginning of a word
+            const wordCells = cellsForWord(puzzle, r, c, dir);
+            const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+            
+            if (isAtWordStart) {
+              // At word start: jump to final letter of previous clue
+              const currentClue = clueFor(puzzle, r, c, dir);
+              if (currentClue) {
+                const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+                const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+                if (prevClueEnd) {
+                  move(prevClueEnd.r, prevClueEnd.c);
+                  // Delete the letter in the previous cell if any
+                  const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
+                  if (prevLetter && prevLetter.trim() !== '') {
+                    onCellInput(prevClueEnd.r, prevClueEnd.c, "");
+                  }
+                }
+              }
+            } else {
+              // Not at word start: move back one cell
+              const prev = nextCoord(puzzle, r, c, dir, -1);
+              move(prev.r, prev.c);
+              // Delete the letter in the previous cell if any
+              const prevLetter = get(prev.r, prev.c);
+              if (prevLetter && prevLetter.trim() !== '') {
+                onCellInput(prev.r, prev.c, "");
               }
             }
-          } else {
-            // Not at word start: move back one cell
-            const prev = nextCoord(puzzle, r, c, dir, -1);
-            move(prev.r, prev.c);
           }
         }}
         onEnter={() => toggleDir()}
