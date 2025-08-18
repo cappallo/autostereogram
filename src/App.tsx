@@ -527,23 +527,36 @@ else if (msg.type === "puzzle") {
       if (!gridRef.current?.contains(document.activeElement)) return;
       const { r, c } = sel;
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
+        const currentLetter = get(r, c);
+        const isOverwriting = currentLetter && currentLetter.trim() !== '';
+        
         onCellInput(r, c, e.key); 
         
-        // Use the new comprehensive navigation logic
-        const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
-        const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+        // Check if we're at the last cell of the current word
+        const wordCells = cellsForWord(puzzle, r, c, dir);
+        const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
         
-        if (nextEmpty) {
-          // Update direction if it changed
-          if (nextEmpty.dir !== dir) {
-            setDir(nextEmpty.dir);
-          }
-          move(nextEmpty.r, nextEmpty.c);
-        } else {
-          // Fallback to simple next coordinate if no empty cell found
+        if (isOverwriting && !isLastCellOfWord) {
+          // If overwriting and not at the end of word, just move to next cell
           const next = nextCoord(puzzle, r, c, dir, +1);
           move(next.r, next.c);
-        } 
+        } else {
+          // Use comprehensive navigation logic for empty cells or last cell of word
+          const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
+          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+          
+          if (nextEmpty) {
+            // Update direction if it changed
+            if (nextEmpty.dir !== dir) {
+              setDir(nextEmpty.dir);
+            }
+            move(nextEmpty.r, nextEmpty.c);
+          } else {
+            // Fallback to simple next coordinate if no empty cell found
+            const next = nextCoord(puzzle, r, c, dir, +1);
+            move(next.r, next.c);
+          }
+        }
         e.preventDefault(); 
         return; 
       }
@@ -1063,22 +1076,35 @@ try {
         dir={dir}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
+          const currentLetter = get(r, c);
+          const isOverwriting = currentLetter && currentLetter.trim() !== '';
+          
           onCellInput(r, c, key);
           
-          // Use the new comprehensive navigation logic
-          const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
-          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+          // Check if we're at the last cell of the current word
+          const wordCells = cellsForWord(puzzle, r, c, dir);
+          const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
           
-          if (nextEmpty) {
-            // Update direction if it changed
-            if (nextEmpty.dir !== dir) {
-              setDir(nextEmpty.dir);
-            }
-            move(nextEmpty.r, nextEmpty.c);
-          } else {
-            // Fallback to simple next coordinate if no empty cell found
+          if (isOverwriting && !isLastCellOfWord) {
+            // If overwriting and not at the end of word, just move to next cell
             const next = nextCoord(puzzle, r, c, dir, +1);
             move(next.r, next.c);
+          } else {
+            // Use comprehensive navigation logic for empty cells or last cell of word
+            const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
+            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+            
+            if (nextEmpty) {
+              // Update direction if it changed
+              if (nextEmpty.dir !== dir) {
+                setDir(nextEmpty.dir);
+              }
+              move(nextEmpty.r, nextEmpty.c);
+            } else {
+              // Fallback to simple next coordinate if no empty cell found
+              const next = nextCoord(puzzle, r, c, dir, +1);
+              move(next.r, next.c);
+            }
           }
         }}
         onBackspace={() => {
