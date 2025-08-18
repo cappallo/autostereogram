@@ -529,41 +529,21 @@ else if (msg.type === "puzzle") {
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
         onCellInput(r, c, e.key); 
         
-        // Check if word is now complete
-        if (isWordComplete(puzzle, { ...letters, [`${r},${c}`]: e.key.toUpperCase() }, r, c, dir)) {
-          // Find current clue number
-          const currentClue = clueFor(puzzle, r, c, dir);
-          if (currentClue) {
-            const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-            const nextBlank = findNextBlankClue(puzzle, { ...letters, [`${r},${c}`]: e.key.toUpperCase() }, currentClueNum, dir);
-            if (nextBlank) {
-              move(nextBlank.r, nextBlank.c);
-              e.preventDefault();
-              return;
-            }
+        // Use the new comprehensive navigation logic
+        const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
+        const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+        
+        if (nextEmpty) {
+          // Update direction if it changed
+          if (nextEmpty.dir !== dir) {
+            setDir(nextEmpty.dir);
           }
-        }
-        
-        // Normal navigation: skip filled cells unless we're overwriting
-        const currentLetter = get(r, c);
-        let next = nextCoord(puzzle, r, c, dir, +1);
-        
-        // If we're not overwriting and the next cell has a letter, skip to next blank
-        if (!currentLetter) {
-          const wordCells = cellsForWord(puzzle, r, c, dir);
-          const currentIndex = wordCells.findIndex(cell => cell.r === r && cell.c === c);
-          
-          for (let i = currentIndex + 1; i < wordCells.length; i++) {
-            const cell = wordCells[i];
-            const key = `${cell.r},${cell.c}`;
-            if (!letters[key] || letters[key].trim() === '') {
-              next = cell;
-              break;
-            }
-          }
-        }
-        
-        move(next.r, next.c); 
+          move(nextEmpty.r, nextEmpty.c);
+        } else {
+          // Fallback to simple next coordinate if no empty cell found
+          const next = nextCoord(puzzle, r, c, dir, +1);
+          move(next.r, next.c);
+        } 
         e.preventDefault(); 
         return; 
       }
@@ -1085,40 +1065,21 @@ try {
           const { r, c } = sel;
           onCellInput(r, c, key);
           
-          // Check if word is now complete
-          if (isWordComplete(puzzle, { ...letters, [`${r},${c}`]: key.toUpperCase() }, r, c, dir)) {
-            // Find current clue number
-            const currentClue = clueFor(puzzle, r, c, dir);
-            if (currentClue) {
-              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-              const nextBlank = findNextBlankClue(puzzle, { ...letters, [`${r},${c}`]: key.toUpperCase() }, currentClueNum, dir);
-              if (nextBlank) {
-                move(nextBlank.r, nextBlank.c);
-                return;
-              }
+          // Use the new comprehensive navigation logic
+          const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
+          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+          
+          if (nextEmpty) {
+            // Update direction if it changed
+            if (nextEmpty.dir !== dir) {
+              setDir(nextEmpty.dir);
             }
+            move(nextEmpty.r, nextEmpty.c);
+          } else {
+            // Fallback to simple next coordinate if no empty cell found
+            const next = nextCoord(puzzle, r, c, dir, +1);
+            move(next.r, next.c);
           }
-          
-          // Normal navigation: skip filled cells unless we're overwriting
-          const currentLetter = get(r, c);
-          let next = nextCoord(puzzle, r, c, dir, +1);
-          
-          // If we're not overwriting and the next cell has a letter, skip to next blank
-          if (!currentLetter) {
-            const wordCells = cellsForWord(puzzle, r, c, dir);
-            const currentIndex = wordCells.findIndex(cell => cell.r === r && cell.c === c);
-            
-            for (let i = currentIndex + 1; i < wordCells.length; i++) {
-              const cell = wordCells[i];
-              const key = `${cell.r},${cell.c}`;
-              if (!letters[key] || letters[key].trim() === '') {
-                next = cell;
-                break;
-              }
-            }
-          }
-          
-          move(next.r, next.c);
         }}
         onBackspace={() => {
           const { r, c } = sel;
@@ -1418,6 +1379,55 @@ function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentCl
   }
   
   return null;
+}
+
+// Helper to find next empty cell globally across the entire puzzle
+function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR: number, currentC: number, currentDir: Dir): { r: number; c: number; dir: Dir } | null {
+  // First, try to find an empty cell in the current word from current position onwards
+  const currentWordCells = cellsForWord(p, currentR, currentC, currentDir);
+  const currentIndex = currentWordCells.findIndex(cell => cell.r === currentR && cell.c === currentC);
+  
+  for (let i = currentIndex + 1; i < currentWordCells.length; i++) {
+    const cell = currentWordCells[i];
+    const key = `${cell.r},${cell.c}`;
+    if (!letters[key] || letters[key].trim() === '') {
+      return { r: cell.r, c: cell.c, dir: currentDir };
+    }
+  }
+  
+  // If no empty cell in current word, search all clues in current direction starting from current clue
+  const currentClue = clueFor(p, currentR, currentC, currentDir);
+  if (currentClue) {
+    const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+    const starts = startsForDir(p, currentDir).sort((a, b) => a.num - b.num);
+    
+    // Search clues after current clue in same direction
+    const laterClues = starts.filter(start => start.num > currentClueNum);
+    for (const start of laterClues) {
+      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+      if (blank) return { r: blank.r, c: blank.c, dir: currentDir };
+    }
+  }
+  
+  // If no empty cells in current direction after current position, switch direction and search from beginning
+  const otherDir = currentDir === "across" ? "down" : "across";
+  const otherStarts = startsForDir(p, otherDir).sort((a, b) => a.num - b.num);
+  
+  for (const start of otherStarts) {
+    const blank = findNextBlankInWord(p, letters, start.r, start.c, otherDir);
+    if (blank) return { r: blank.r, c: blank.c, dir: otherDir };
+  }
+  
+  // If no empty cells in other direction, wrap back to beginning of current direction
+  const currentStarts = startsForDir(p, currentDir).sort((a, b) => a.num - b.num);
+  for (const start of currentStarts) {
+    const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+    if (blank) return { r: blank.r, c: blank.c, dir: currentDir };
+  }
+  
+  // If all cells are filled, just move to next cell in current direction
+  const nextCell = nextCoord(p, currentR, currentC, currentDir, 1);
+  return { r: nextCell.r, c: nextCell.c, dir: currentDir };
 }
 
 // Helper to check if word is complete
