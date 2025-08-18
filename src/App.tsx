@@ -40,7 +40,7 @@ import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCc
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 
-const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname || "localhost"}:8787`;
+const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 
 type Dir = "across" | "down";
 
