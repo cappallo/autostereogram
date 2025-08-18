@@ -23,3 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 Inside Jokes.puz
+bossword.db
+bossword.db-shm
+bossword.db-wal
+prompt.txt
+prompt.json

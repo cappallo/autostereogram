@@ -1,0 +1,53 @@
+prompt: |
+  I am trying to make a site that allows users to play crosswords in .puz format simultaneously. However, my current approach seems dogged by race conditions and syncing problems. I am looking for a way to make this work reliably, even if it means rethinking how thinks are essentially being handled. I would like you to take a look at the code and advise on an approach that should give me no problems in implementation, with solid syncing. It does not have to be heavy duty, but it does have to work, and be persistent.
+
+  All relevant code is below.
+
+#  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
+
+#  I'd like the ability to long-tap on a book on the BookList, and pop up a context menu. For now, the only option I need is to Delete book, which should remove the book epub file and cover, and move the book record in the books JSON object storage to a different archivedBooks object. How can I do this?
+
+#  I'd like to add the ability to tap on existing Annotations, and allow the user to delete them, change highlight color, or add/edit/delete a note for the Annotation.
+
+#  After that, I'll want to add the option to tap on an existing annotation and either delete it, change the color, add a note, or edit an existing note. That should also be persistent.
+
+#  After that, I'll want to sync the annotations to my flask backend.
+
+filenames:
+  - README.md
+  - index.html
+  - server.mjs
+  - vite.config.ts
+  - tsconfig.json
+  - package.json
+  - src/
+  #  - src/components/BookCover.tsx
+  #  - src/components/BookList.tsx
+  #  - src/components/ContextMenu.tsx
+  #  - src/components/NoteBox.tsx
+  #  - src/components/NotesComponent.tsx
+  #  - src/components/SettingsComponent.tsx
+  #  - src/components/TemporaryDrawer.tsx
+  #  - src/components/TocComponent.tsx
+  #  - src/components/TopStatusBar.tsx
+  #  - src/lib/ReactReader/style.ts
+  #  - src/lib/EpubView/EpubView.tsx
+  #  - src/lib/theme.tsx
+  #  - src/Reader.tsx
+  #  - src/App.tsx
+  #  - src/Styling.tsx
+  #  - src/main.tsx
+  #  - src/index.css
+  # - index.html
+  # - package.json
+  # - CHANGELOG.md
+  # - AUTO_CHANGELOG.md
+  # - src/
+  # - server/server/main.py
+  # - server/server/utils.py
+  # - vite.config.ts
+  # - .wereader.app.conf
+  #  - src/utils/books.ts
+  #  - src/types/book.ts
+  #  - src/utils/indexedDB.ts
+  # - node_modules/epubjs/documentation/md/API.md

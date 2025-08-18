@@ -1,106 +1,189 @@
-// server.mjs — ultra-small WebSocket relay for the crossword app
+// Authoritative Bossword server with SQLite op-log
 import { WebSocketServer } from 'ws';
+import Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 const wss = new WebSocketServer({ port: PORT });
 console.log(`[ws] listening on ws://localhost:${PORT}`);
 
+const db = new Database('bossword.db');
+db.pragma('journal_mode = wal');
+
+// Schema
+db.exec(`
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY,
+  epoch TEXT NOT NULL,
+  seq INTEGER NOT NULL DEFAULT 0,
+  puzzle_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cells (
+  room_id TEXT NOT NULL,
+  r INTEGER NOT NULL,
+  c INTEGER NOT NULL,
+  val TEXT NOT NULL,
+  updated_seq INTEGER NOT NULL,
+  PRIMARY KEY(room_id, r, c)
+);
+CREATE TABLE IF NOT EXISTS ops (
+  op_id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  user_id TEXT,
+  at INTEGER NOT NULL
+);
+`);
+
+// in-memory presence only
 const rooms = new Map(); // roomId -> Set<Client>
+function roomSet(id) { if (!rooms.has(id)) rooms.set(id, new Set()); return rooms.get(id); }
 
-function roomSet(id) {
-    if (!rooms.has(id)) rooms.set(id, new Set());
-    return rooms.get(id);
+function getRoomRow(roomId) {
+    const row = db.prepare(`SELECT id, epoch, seq, puzzle_json FROM rooms WHERE id = ?`).get(roomId);
+    return row || null;
 }
 
-function broadcast(room, obj, except) {
+function createRoomIfMissing(roomId) {
+    const now = Date.now();
+    let row = getRoomRow(roomId);
+    if (!row) {
+        const epoch = randomUUID();
+        const emptyPuzzle = { title: "Realtime Demo", author: "Bossword", rows: 9, cols: 10, grid: [], clues: { across: {}, down: {} } };
+        db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at) VALUES (?, ?, 0, ?, ?)`)
+            .run(roomId, epoch, JSON.stringify(emptyPuzzle), now);
+        row = getRoomRow(roomId);
+    }
+    return row;
+}
+
+function lettersForRoom(roomId) {
+    const rows = db.prepare(`SELECT r, c, val, updated_seq FROM cells WHERE room_id = ?`).all(roomId);
+    const letters = {};
+    for (const row of rows) letters[`${row.r},${row.c}`] = row.val;
+    return letters;
+}
+
+function snapshot(roomId) {
+    const roomRow = createRoomIfMissing(roomId);
+    return {
+        type: 'snapshot',
+        room: roomId,
+        epoch: roomRow.epoch,
+        seq: roomRow.seq,
+        puzzle: JSON.parse(roomRow.puzzle_json),
+        letters: lettersForRoom(roomId),
+    };
+}
+
+function broadcast(roomId, obj, exceptWs) {
     const payload = JSON.stringify(obj);
-    for (const c of room) {
-        if (c.ws !== except && c.ws.readyState === 1) c.ws.send(payload);
+    for (const c of roomSet(roomId)) {
+        if (c.ws !== exceptWs && c.ws.readyState === 1) c.ws.send(payload);
     }
 }
 
-function presenceSnapshot(room) {
-    // Deduplicate by user.id, keep the latest ts
-    const latestById = new Map();
-    for (const c of room) {
-        const u = c.user || {};
-        const prev = latestById.get(u.id);
-        if (!prev || (u.ts || 0) > (prev.ts || 0)) latestById.set(u.id, u);
-    }
-    return { type: 'presence_state', users: [...latestById.values()] };
+function commitOp(roomId, type, payload, userId, opId) {
+    const tx = db.transaction(() => {
+        // de-dup
+        const seen = db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
+        if (seen) return { skipped: true };
+
+        // bump seq
+        const row = db.prepare(`SELECT seq FROM rooms WHERE id = ?`).get(roomId);
+        const nextSeq = (row?.seq ?? 0) + 1;
+
+        // apply
+        if (type === 'set_cell') {
+            const { r, c, val } = payload;
+            db.prepare(`
+        INSERT INTO cells(room_id, r, c, val, updated_seq) VALUES(?,?,?,?,?)
+        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq
+      `).run(roomId, r, c, val, nextSeq);
+        } else if (type === 'load_puzzle') {
+            const { puzzle } = payload;
+            // new epoch, clear letters, write puzzle
+            const epoch = randomUUID();
+            db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ? WHERE id = ?`)
+                .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), roomId);
+            // record op
+            db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
+                .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
+            return { seq: nextSeq, epoch };
+        }
+
+        db.prepare(`UPDATE rooms SET seq = ?, updated_at = ? WHERE id = ?`).run(nextSeq, Date.now(), roomId);
+        db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
+            .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
+        return { seq: nextSeq };
+    });
+    return tx();
 }
 
 wss.on('connection', (ws, req) => {
-    console.log(`[ws] client connected from ${req?.socket?.remoteAddress || 'unknown'}`);
     const client = { id: randomUUID(), ws, room: null, user: null };
 
     ws.on('message', (data) => {
-        let msg;
-        try { msg = JSON.parse(data); } catch { return; }
-        const { type, room } = msg;
+        let msg; try { msg = JSON.parse(data) } catch { return; }
 
-        if (type === 'join') {
-            console.log(`[ws] join: room=${msg.room} user=${msg.user?.id || 'unknown'} name=${msg.user?.name || ''}`);
-            // place client in room
-            if (client.room) {
-                const prev = roomSet(client.room);
-                prev.delete(client);
-                broadcast(prev, presenceSnapshot(prev));
-            }
-            client.room = msg.room;
-            client.user = msg.user;
-            const set = roomSet(client.room);
-            set.add(client);
-            // announce full presence
-            broadcast(set, presenceSnapshot(set));
-            // also send snapshot to the joiner (so they see everyone)
-            ws.send(JSON.stringify(presenceSnapshot(set)));
+        if (msg.type === 'hello') {
+            const { room, user } = msg;
+            client.room = room;
+            client.user = user || {};
+            roomSet(room).add(client);
+            // authoritative snapshot
+            ws.send(JSON.stringify(snapshot(room)));
             return;
         }
 
-        // relay events to others in room
         if (!client.room) return;
-        const set = roomSet(client.room);
 
-        switch (type) {
-            case 'user_update':
-                // update current client's user info and broadcast new presence
-                client.user = { ...client.user, ...msg.user };
-                broadcast(set, presenceSnapshot(set));
-                break;
-            case 'state_request':
-            case 'state_full':
-            case 'cell':
-            case 'cursor':
-            case 'chat':
-            case 'puzzle':
-                // forward to everyone except sender
-                broadcast(set, msg, ws);
-                break;
-            default:
-                // ignore unknown
-                break;
+        if (msg.type === 'op:set_cell') {
+            const { opId, epoch, r, c, val } = msg;
+            const roomRow = getRoomRow(client.room);
+            if (!roomRow || roomRow.epoch !== epoch) {
+                ws.send(JSON.stringify(snapshot(client.room)));
+                return;
+            }
+            const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
+            if (res.skipped) return;
+            const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
+            // broadcast to everyone (including sender, for ordered reconciliation)
+            broadcast(client.room, commit);
+            ws.send(JSON.stringify(commit));
+            return;
+        }
+
+        if (msg.type === 'op:load_puzzle') {
+            const { opId, puzzle } = msg;
+            const res = commitOp(client.room, 'load_puzzle', { puzzle }, client.user?.id, opId);
+            const snap = snapshot(client.room); // picks up new epoch and seq, empty letters
+            broadcast(client.room, { type: 'epoch', ...snap });
+            ws.send(JSON.stringify({ type: 'epoch', ...snap }));
+            return;
+        }
+
+        if (msg.type === 'state') {
+            // client asked for a fresh snapshot (manual resync)
+            ws.send(JSON.stringify(snapshot(client.room)));
+            return;
+        }
+
+        if (msg.type === 'cursor' || msg.type === 'chat' || msg.type === 'user_update') {
+            // presence/chat are ephemeral
+            msg.room = client.room;
+            broadcast(client.room, msg, ws);
+            return;
         }
     });
 
     ws.on('close', () => {
         if (!client.room) return;
-        const set = roomSet(client.room);
-        set.delete(client);
-        broadcast(set, presenceSnapshot(set));
-        if (set.size === 0) rooms.delete(client.room);
+        roomSet(client.room).delete(client);
+        if (roomSet(client.room).size === 0) rooms.delete(client.room);
     });
-
-    // keep-alive (optional)
-    ws.on('pong', () => { client.alive = true; });
 });
-
-// heartbeat cleanup (optional)
-setInterval(() => {
-    wss.clients.forEach((ws) => {
-        if (ws.alive === false) return ws.terminate();
-        ws.alive = false;
-        ws.ping();
-    });
-}, 30000);

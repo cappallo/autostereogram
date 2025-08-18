@@ -63,12 +63,12 @@ type WireState = { letters: Record<string, string>; puzzleKey: string; check?: b
 
 type WSIncoming =
   | { type: "presence_state"; users: PresenceUser[] }
-  | { type: "cell"; from: string; r: number; c: number; val: string }
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | { type: "chat"; from: string; text: string; at: number }
-  | { type: "state_request"; from: string }
-  | { type: "state_full"; from: string; state: WireState }
-  | { type: "puzzle"; from: string; puzzle: Puzzle };
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
+  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
+  | { type: "puzzle"; puzzle: Puzzle };
 
 // Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
 
@@ -173,7 +173,7 @@ export default function App() {
   const color = useMemo(() => randomColor(selfId), [selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
-  const [letters, setLetters] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem(`bossword-letters-${room}`) || "{}"));
+  const [letters, setLetters] = useState<Record<string, string>>({});
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
@@ -191,21 +191,22 @@ export default function App() {
   });
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const epochRef = useRef<number | null>(null);
+  const seqRef = useRef<number | null>(null);
 
   // Store checkLive setting locally only
   useEffect(() => {
     localStorage.setItem("bossword-checkLive", checkLive.toString());
   }, [checkLive]);
 
-  // Store letters to localStorage for persistence
-  useEffect(() => {
-    localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(letters));
-  }, [letters, room]);
+  // Letters are now managed by server state only - no localStorage persistence needed
 
   // Store cursor positions to localStorage for persistence
   useEffect(() => {
@@ -271,33 +272,75 @@ export default function App() {
     loadDefaultPuzzle();
   }, []);
 
-  // WebSocket connect with reconnection logic
+  // Simplified WebSocket connection
   useEffect(() => {
-    let reconnectAttempts = 0;
-    const maxReconnectAttempts = 10;
-    const baseDelay = 1000;
+    console.log('[DEBUG] Setting up WebSocket connection');
+    
+    // Clean up any existing connection
+    if (wsRef.current) {
+      console.log('[DEBUG] Cleaning up existing WebSocket connection');
+      wsRef.current.close();
+      wsRef.current = null;
+    }
 
     const connect = () => {
       console.log('[DEBUG] Attempting to connect to WebSocket:', WS_URL);
       const ws = new WebSocket(WS_URL); 
       wsRef.current = ws;
       console.log('[DEBUG] WebSocket created, readyState:', ws.readyState);
+      
+      // Add immediate state logging
+      setTimeout(() => {
+        console.log('[DEBUG] WebSocket state after 100ms:', ws.readyState, 'Connected:', wsConnected);
+      }, 100);
 
       ws.addEventListener("open", () => {
         console.log("[DEBUG] WebSocket connected");
         setWsConnected(true);
-        reconnectAttempts = 0;
-        const user: PresenceUser = { id: selfId, name, color, ts: Date.now() };
-        ws.send(JSON.stringify({ type: "join", room, user }));
-        ws.send(JSON.stringify({ type: "state_request", room, from: selfId }));
-        // Don't clear roster here - let the server's presence_state message handle it
-        console.log('[DEBUG] WebSocket connected, waiting for presence_state from server');
+        setIsLoading(true);
+        setStateLoaded(false);
+        ws.send(JSON.stringify({
+          type: 'hello',
+          room,
+          user: { id: selfId, name, color }
+        }));
+        console.log('[DEBUG] WebSocket connected, sent hello message');
+
       });
 
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
-          if (msg.type === "presence_state") {
+          if (msg.type === "snapshot" || msg.type === "epoch") {
+            const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
+            setPuzzle(sanitizedPuzzle);
+            setLetters(msg.letters || {});
+            epochRef.current = msg.epoch;
+            seqRef.current = msg.seq;
+            // persist
+            localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
+            setStateLoaded(true);
+            setIsLoading(false);
+            return;
+          }
+          if (msg.type === "commit") {
+            // ordered reconciliation
+            if ((seqRef.current ?? 0) + 1 !== msg.seq) {
+              // fell behind: ask for a fresh snapshot
+              ws.send(JSON.stringify({ type: 'state' }));
+              return;
+            }
+            seqRef.current = msg.seq;
+            if (msg.op.type === 'set_cell') {
+              setLetters(prev => {
+                const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
+                localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(next));
+                return next;
+              });
+            }
+          }
+          // leave existing cursor/chat handling; just forward to broadcast
+          else if (msg.type === "presence_state") {
             console.log('[DEBUG] Received presence_state:', msg.users);
             // Deduplicate users by ID, keeping the most recent timestamp
             const deduplicatedUsers = msg.users.reduce((acc, user) => {
@@ -313,11 +356,7 @@ export default function App() {
             }, [] as PresenceUser[]);
             console.log('[DEBUG] After deduplication:', deduplicatedUsers);
             setRoster(deduplicatedUsers.sort((a, b) => a.name.localeCompare(b.name)));
-            
-            // Don't automatically sync name from server to prevent flickering
-            // Name changes should only come from explicit user actions
           }
-          else if (msg.type === "cell") setLetters((prev) => ({ ...prev, [keyOf(msg.r, msg.c)]: msg.val }));
           else if (msg.type === "cursor") {
             // Update both roster and persistent cursors
             const cursorData = { r: msg.r, c: msg.c, dir: msg.dir };
@@ -325,53 +364,27 @@ export default function App() {
             setPersistentCursors((prev) => ({ ...prev, [msg.from]: cursorData }));
           }
           else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
-          else if (msg.type === "state_request") {
-            // Respond with current state to help the requester sync (letters only; settings are local)
-            const state: WireState = { letters, puzzleKey: puzzleKey(puzzle) };
-            ws.send(JSON.stringify({ type: "state_full", room, from: selfId, state }));
-          }
-          else if (msg.type === "state_full") { 
-            const s = msg.state; 
-            // Replace letters entirely with received state (for reset/clear operations)
-            if (s.letters !== undefined) {
-              setLetters(s.letters);
-              // Update localStorage to match the received state
-              try {
-                if (Object.keys(s.letters).length === 0) {
-                  localStorage.removeItem(`crossword-letters-${room}`);
-                } else {
-                  localStorage.setItem(`crossword-letters-${room}`, JSON.stringify(s.letters));
-                }
-              } catch {}
-            }
-            // Do not sync checkLive from remote peers
-          }
           else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
+            console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
             setLetters({}); 
-            // Clear localStorage when new puzzle is loaded
-            try {
-              localStorage.removeItem(`crossword-letters-${room}`);
-            } catch {}
+            // Mark state as loaded when puzzle is received
+            setStateLoaded(true);
+            setIsLoading(false);
           }
         } catch {}
       });
 
-      ws.addEventListener("close", () => {
-        console.log("WebSocket disconnected");
+      ws.addEventListener("close", (event) => {
+        console.log("[DEBUG] WebSocket disconnected. Code:", event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
         setWsConnected(false);
         
-        if (reconnectAttempts < maxReconnectAttempts) {
-          const delay = Math.min(baseDelay * Math.pow(2, reconnectAttempts), 30000);
-          console.log(`Reconnecting in ${delay}ms... (attempt ${reconnectAttempts + 1}/${maxReconnectAttempts})`);
-          reconnectTimeoutRef.current = setTimeout(() => {
-            reconnectAttempts++;
-            connect();
-          }, delay);
-        } else {
-          console.log('[DEBUG] All reconnection attempts exhausted, staying in offline mode');
-        }
+        // Simple reconnection after 2 seconds
+        console.log('Reconnecting in 2 seconds...');
+        reconnectTimeoutRef.current = setTimeout(() => {
+          connect();
+        }, 2000);
       });
 
       ws.addEventListener("error", (error) => {
@@ -388,7 +401,7 @@ export default function App() {
       }
       wsRef.current?.close(); 
     };
-  }, [WS_URL, room, selfId, name, color]);
+  }, [WS_URL, room, selfId]);
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
@@ -399,10 +412,17 @@ export default function App() {
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
 
-  const onCellInput = useCallback((r: number, c: number, val: string) => {
-    const letter = (val || "").toUpperCase().replace(/[^A-Z]/g, "");
-    const k = keyOf(r, c); setLetters((prev) => ({ ...prev, [k]: letter }));
-    send({ type: "cell", from: selfId, r, c, val: letter });
+  const onCellInput = useCallback((r: number, c: number, raw: string) => {
+    const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
+    // opId ensures idempotency if we retry
+    const opId = nanoid();
+    wsRef.current?.send(JSON.stringify({
+      type: 'op:set_cell',
+      opId,
+      epoch: epochRef.current, // required; server will snapshot if stale
+      r, c, val,
+    }));
   }, [selfId, send]);
 
   const move = useCallback((r: number, c: number) => { 
@@ -551,10 +571,6 @@ export default function App() {
   const resetBoard = () => { 
     const newLetters = {};
     setLetters(newLetters); 
-    // Clear localStorage when resetting
-    try {
-      localStorage.removeItem(`crossword-letters-${room}`);
-    } catch {}
     send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(puzzle) } }); 
   };
   const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
@@ -575,19 +591,29 @@ export default function App() {
     try { 
       const buf = await file.arrayBuffer(); 
       const parsed = parsePuz(buf); 
-      setPuzzle(parsed); 
-      const newLetters = {};
-      setLetters(newLetters); 
-      // Clear localStorage when loading new puzzle
-      try {
-        localStorage.removeItem(`crossword-letters-${room}`);
-      } catch {}
-      // Send both puzzle and cleared state to ensure full synchronization
-      send({ type: "puzzle", from: selfId, puzzle: parsed });
-      send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(parsed) } });
+      // Send op:load_puzzle message with opId and current epoch
+      send({ 
+        type: "op:load_puzzle", 
+        opId: nanoid(), 
+        epoch: epochRef.current, 
+        puzzle: parsed 
+      });
     }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
   };
+
+  // Show loading spinner while waiting for server state
+  if (isLoading && wsConnected) {
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading game state from server...</p>
+          <p className="text-sm text-muted-foreground mt-2">Attempting to sync with other players</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-28 md:pb-0">
