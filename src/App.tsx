@@ -808,8 +808,9 @@ try {
         {/* Wide screen layout with permanent side panel */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
-          <Card>
-            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-card">
+          <div className="flex flex-col">
+            {/* Sticky clue header - full width */}
+            <div className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -855,7 +856,10 @@ try {
                   </p>
                 </ScrollArea>
               </div>
-            </CardHeader>
+            </div>
+            
+            {/* Card with crossword grid */}
+            <Card>
             <CardContent className="p-4 pt-0">
               <div className="flex justify-center relative">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
@@ -953,6 +957,7 @@ try {
               </div>
             </CardContent>
           </Card>
+          </div>
 
           {/* Permanent side panel for wide screens */}
           <div className="hidden lg:flex flex-col gap-4">
