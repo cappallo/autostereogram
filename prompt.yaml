@@ -1,8 +1,14 @@
   # I am trying to make a site that allows users to play crosswords in .puz format simultaneously. However, my current approach seems dogged by race conditions and syncing problems. I am looking for a way to make this work reliably, even if it means rethinking how thinks are essentially being handled. I would like you to take a look at the code and advise on an approach that should give me no problems in implementation, with solid syncing. It does not have to be heavy duty, but it does have to work, and be persistent.
 prompt: |
-  I had my IDE implement your suggestions. The changed code is below. Does everything look okay? Because it seems to be stuck forever at 'syncing with other players'.
-  
-  All relevant code is below.
+  Several issues:
+
+  1. When someone chats, it shows up twice on the other player's screen.
+  2. Chats should be persistent with the room.
+  3. When one player resets puzzle, it does not take effect for the other player.
+  4. When one player changes their name, it does not take effect for the other player (it does if they refresh after changing name).
+  5. Make the layout more mobile-friendly.
+
+  Most recent updates are included below.
 
 #  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
 

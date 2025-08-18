@@ -63,10 +63,16 @@ function presenceState(roomId) {
     const out = [];
     for (const c of roomSet(roomId)) {
         const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#64748b', ts: Date.now() };
-        out.push({ id: u.id, name: u.name, color: u.color, ts: Date.now() });
+        out.push({
+            id: u.id,
+            name: (u.name || '').trim() || u.id.slice(0, 8),
+            color: u.color || '#64748b',
+            ts: u.ts || Date.now(),
+        });
     }
     return out;
 }
+
 function pushPresence(roomId) {
     broadcast(roomId, { type: 'presence_state', users: presenceState(roomId) });
 }
@@ -195,7 +201,13 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'hello') {
             const { room, user } = msg;
             client.room = room;
-            client.user = { id: user?.id || client.id, name: user?.name || 'Player', color: user?.color, ts: Date.now() };
+            client.user = {
+                id: user?.id || client.id,
+                name: (user?.name || 'Player').toString().trim().slice(0, 50),
+                color: user?.color,
+                ts: Date.now()
+            };
+
             roomSet(room).add(client);
             // authoritative snapshot
             ws.send(JSON.stringify(snapshot(room)));

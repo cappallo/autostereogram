@@ -204,6 +204,16 @@ export default function App() {
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const epochRef = useRef<number | null>(null);
   const seqRef = useRef<number | null>(null);
+// Authoritative names we've seen per userId
+const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: (localStorage.getItem("rcw_name") || "").trim() || "" }));
+
+function canonicalName(id: string, incoming?: string) {
+  const clean = (incoming || "").trim();
+  // treat obvious defaults as unknown
+  const looksDefault = !clean || clean === "Player" || /^[A-Za-z0-9_-]{6,12}$/.test(clean);
+  return looksDefault ? (nameBook[id] || clean) : clean;
+}
+
 
   // Store checkLive setting locally only
   useEffect(() => {
@@ -226,6 +236,7 @@ export default function App() {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color, ts: Date.now() } }));
       }
     } catch {}
+    setNameBook(prev => ({ ...prev, [selfId]: name.trim() }));
   }, [name, room, selfId, color]);
 
   // Update tempName when name changes (for external updates), but not when we're actively changing it
@@ -234,29 +245,6 @@ export default function App() {
       setTempName(name);
     }
   }, [name, isChangingName]);
-
-  // Initialize roster with current user for offline mode - run only once on mount
-  const rosterInitialized = useRef(false);
-  useEffect(() => {
-    if (rosterInitialized.current) {
-      console.log('[DEBUG] Roster already initialized, skipping');
-      return;
-    }
-    
-    console.log('[DEBUG] Initial roster setup on component mount', { selfId, name, color });
-    const initialUser = { id: selfId, name, color, ts: Date.now() };
-    console.log('[DEBUG] Setting initial roster to:', [initialUser]);
-    setRoster([initialUser]);
-    rosterInitialized.current = true;
-  }, []); // Empty deps - run only once, color updates will be handled by separate effect
-  
-  // Update roster color when theme changes, but don't add duplicates
-  useEffect(() => {
-    if (rosterInitialized.current) {
-      console.log('[DEBUG] Updating roster color due to theme change');
-      setRoster(prev => prev.map(u => u.id === selfId ? { ...u, color } : u));
-    }
-  }, [color, selfId]);
 
   // Load default puzzle on startup
   useEffect(() => {
@@ -349,52 +337,57 @@ export default function App() {
               });
             }
           }
-          // leave existing cursor/chat handling; just forward to broadcast
-          else if (msg.type === "presence_state") {
-            const dedup = msg.users.reduce((acc: PresenceUser[], u) => {
-              const i = acc.findIndex(x => x.id === u.id);
-              if (i === -1) acc.push(u);
-              else if (u.ts > acc[i].ts) acc[i] = u;
-              return acc;
-            }, []);
-            setRoster(prev => {
-              const prevMap = new Map(prev.map(u => [u.id, u]));
-              const next = dedup.map(u => ({
-                ...u,
-                cursor: prevMap.get(u.id)?.cursor || undefined,
-              }));
-              return next.sort((a, b) => a.name.localeCompare(b.name));
-            });
-          }
-          else if (msg.type === "user_update") {
-            const { user } = msg as any;
-            setRoster(prev => {
-              const i = prev.findIndex(u => u.id === user.id);
-              if (i === -1) return [...prev, user].sort((a,b)=>a.name.localeCompare(b.name));
-              const copy = prev.slice();
-              copy[i] = { ...copy[i], name: user.name, color: user.color, ts: user.ts };
-              return copy.sort((a,b)=>a.name.localeCompare(b.name));
-            });
-          }
+else if (msg.type === "presence_state") {
+  // 1) update the nameBook first
+  setNameBook(prev => {
+    const next = { ...prev };
+    for (const u of msg.users) next[u.id] = canonicalName(u.id, u.name);
+    return next;
+  });
+
+  // 2) then update roster, preserving cursors and applying canonical names
+  setRoster(prev => {
+    const prevMap = new Map(prev.map(u => [u.id, u]));
+    const next = msg.users.map(u => ({
+      ...u,
+      name: canonicalName(u.id, u.name),
+      cursor: prevMap.get(u.id)?.cursor || undefined,
+    }));
+    return next.sort((a, b) => a.name.localeCompare(b.name));
+  });
+}
+
+else if (msg.type === "user_update") {
+  const { user } = msg as any;
+  const fixedName = canonicalName(user.id, user.name);
+  setNameBook(prev => ({ ...prev, [user.id]: fixedName }));
+  setRoster(prev => {
+    const i = prev.findIndex(u => u.id === user.id);
+    if (i === -1) return [...prev, { ...user, name: fixedName }].sort((a,b)=>a.name.localeCompare(b.name));
+    const copy = prev.slice();
+    copy[i] = { ...copy[i], name: fixedName, color: user.color, ts: user.ts };
+    return copy.sort((a,b)=>a.name.localeCompare(b.name));
+  });
+}
+
           else if (msg.type === "cursor") {
             const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
             setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
             setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
           }
-          else if (msg.type === "chat") {
+else if (msg.type === "chat") {
   const m = msg as ChatWire & { type: "chat" };
+  const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
   setChat(prev => {
-    const key = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
-    // simple de-dup key
-    if (prev.some(p => `${p.from}-${p.at}-${p.text}` === key)) return prev;
-    return [...prev, {
-      from: m.from,
-      name: m.name || roster.find(u => u.id === m.from)?.name || m.from,
-      text: m.text,
-      at: m.at
-    }];
+    if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
+    const nameResolved = canonicalName(m.from, m.name);
+    // cache it too
+    setNameBook(nb => (nb[m.from] === nameResolved ? nb : { ...nb, [m.from]: nameResolved }));
+    return [...prev, { from: m.from, name: nameResolved, text: m.text, at: m.at }];
   });
-} else if (msg.type === "puzzle") { 
+}
+
+else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
@@ -616,10 +609,12 @@ const resetBoard = () => {
       setTempName(name);
     }
     setIsChangingName(false);
-    try {
+const finalName = (tempName.trim() || name);
+setNameBook(prev => ({ ...prev, [selfId]: finalName }));
+try {
   const ws = wsRef.current;
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: tempName.trim() || name, color, ts: Date.now() } }));
+    ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: finalName, color, ts: Date.now() } }));
   }
 } catch {}
 
@@ -877,7 +872,8 @@ const resetBoard = () => {
                   >
                     <Avatar className="h-5 w-5">
                       <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
-                        {initials(u.id === selfId ? name : u.name)}
+                        {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
+
                       </AvatarFallback>
                     </Avatar>
                     {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
@@ -895,9 +891,9 @@ const resetBoard = () => {
                   <div className="space-y-3">
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
-                        <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
+                        <Avatar className="h-6 w-6"><AvatarFallback>{initials(nameBook[m.from] || m.name)}</AvatarFallback></Avatar>
                         <div>
-                          <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
+                          <div className="text-xs text-muted-foreground">{(nameBook[m.from] || m.name)} · {new Date(m.at).toLocaleTimeString()}</div>
                           <div className="text-sm">{m.text}</div>
                         </div>
                       </div>
@@ -922,7 +918,8 @@ const resetBoard = () => {
                   >
                     <Avatar className="h-5 w-5">
                       <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
-                        {initials(u.id === selfId ? name : u.name)}
+                        {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
+
                       </AvatarFallback>
                     </Avatar>
                     {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
