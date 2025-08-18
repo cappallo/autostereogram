@@ -482,44 +482,115 @@ else if (msg.type === "puzzle") {
   const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
 
   const jumpNextClue = useCallback((delta: 1 | -1) => {
-    const { rows, cols, grid } = puzzle; const starts: { r: number; c: number; num: number }[] = [];
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const i = idx(r, c, cols), cell = grid[i]; if (cell.block || !cell.num) continue;
-      const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
-      const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
-      if ((dir === "across" && startsAcross) || (dir === "down" && startsDown)) starts.push({ r, c, num: cell.num });
-    }
-    if (!starts.length) return;
-    const curIndex = starts.findIndex((s) => s.r === wordCells[0]?.r && s.c === wordCells[0]?.c);
+    const { r, c } = sel;
     
-    // Check if we're wrapping around (NYT-style behavior)
-    const nextIndex = (curIndex + delta + starts.length) % starts.length;
-    const isWrapping = (delta === 1 && curIndex === starts.length - 1) || (delta === -1 && curIndex === 0);
+    // Check if board is completely filled
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const key = `${cell.r},${cell.c}`;
+      return letters[key] && letters[key].trim() !== '';
+    });
     
-    if (isWrapping) {
-      // Toggle direction when wrapping
-      const newDir = dir === "across" ? "down" : "across";
-      setDir(newDir);
-      
-      // Find the first clue in the new direction
-      const newStarts: { r: number; c: number; num: number }[] = [];
+    if (allCellsFilled) {
+      // If board is full, fall back to clue navigation
+      const { rows, cols, grid } = puzzle; const starts: { r: number; c: number; num: number }[] = [];
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const i = idx(r, c, cols), cell = grid[i]; if (cell.block || !cell.num) continue;
         const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
         const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
-        if ((newDir === "across" && startsAcross) || (newDir === "down" && startsDown)) newStarts.push({ r, c, num: cell.num });
+        if ((dir === "across" && startsAcross) || (dir === "down" && startsDown)) starts.push({ r, c, num: cell.num });
       }
-      
-      if (newStarts.length > 0) {
-        const targetClue = delta === 1 ? newStarts[0] : newStarts[newStarts.length - 1];
-        move(targetClue.r, targetClue.c);
-      }
-    } else {
-      // Normal navigation within the same direction
+      if (!starts.length) return;
+      const curIndex = starts.findIndex((s) => s.r === wordCells[0]?.r && s.c === wordCells[0]?.c);
+      const nextIndex = (curIndex + delta + starts.length) % starts.length;
       const next = starts[nextIndex];
       move(next.r, next.c);
+      return;
     }
-  }, [puzzle, dir, wordCells, move, setDir]);
+    
+    // Navigate to next/previous clue with empty cells
+    const currentClue = clueFor(puzzle, r, c, dir);
+    if (!currentClue) return;
+    
+    const currentNum = parseInt(currentClue.label.split(" ")[0]);
+    const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
+    
+    // Find clues with empty cells
+    const cluesWithEmptyCells = starts.filter(start => {
+      const wordCells = cellsForWord(puzzle, start.r, start.c, dir);
+      return wordCells.some(cell => {
+        const key = `${cell.r},${cell.c}`;
+        return !letters[key] || letters[key].trim() === '';
+      });
+    });
+    
+    if (cluesWithEmptyCells.length === 0) return;
+    
+    const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
+    let nextIdx;
+    let shouldSwitchDirection = false;
+    
+    if (currentIdx === -1) {
+      // Current clue not in list, find closest
+      nextIdx = delta === 1 ? 0 : cluesWithEmptyCells.length - 1;
+    } else {
+      const newIdx = currentIdx + delta;
+      if (newIdx >= cluesWithEmptyCells.length) {
+        // Wrapping forward past the end - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = 0;
+      } else if (newIdx < 0) {
+        // Wrapping backward past the beginning - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = cluesWithEmptyCells.length - 1;
+      } else {
+        nextIdx = newIdx;
+      }
+    }
+    
+    let targetDir = dir;
+    let targetClues = cluesWithEmptyCells;
+    
+    if (shouldSwitchDirection) {
+      // Switch to the other direction
+      const otherDir = dir === "across" ? "down" : "across";
+      const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
+      const otherCluesWithEmptyCells = otherStarts.filter(start => {
+        const wordCells = cellsForWord(puzzle, start.r, start.c, otherDir);
+        return wordCells.some(cell => {
+          const key = `${cell.r},${cell.c}`;
+          return !letters[key] || letters[key].trim() === '';
+        });
+      });
+      
+      if (otherCluesWithEmptyCells.length > 0) {
+        targetDir = otherDir;
+        targetClues = otherCluesWithEmptyCells;
+        // When switching direction due to forward wrap, go to first clue
+        // When switching direction due to backward wrap, go to last clue
+        nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
+        setDir(otherDir);
+      } else {
+        // No empty cells in other direction, wrap within current direction
+        nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
+      }
+    }
+    
+    const nextClue = targetClues[nextIdx];
+    const wordCells = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
+    
+    // Find first empty cell in the clue
+    const firstEmptyCell = wordCells.find(cell => {
+      const key = `${cell.r},${cell.c}`;
+      return !letters[key] || letters[key].trim() === '';
+    });
+    
+    if (firstEmptyCell) {
+      move(firstEmptyCell.r, firstEmptyCell.c);
+    } else {
+      move(nextClue.r, nextClue.c);
+    }
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters]);
 
   // Keyboard handling
   useEffect(() => {
@@ -1079,6 +1150,8 @@ try {
       {/* Mobile keyboard */}
       <MobileKeyboard
         dir={dir}
+        onSwipeLeft={() => jumpNextClue(-1)}
+        onSwipeRight={() => jumpNextClue(1)}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           const currentLetter = get(r, c);
@@ -1270,11 +1343,13 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onEnter: () => void;
   dir: Dir;
+  onSwipeLeft?: () => void;
+  onSwipeRight?: () => void;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -1282,25 +1357,56 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir }: {
     ["Z", "X", "C", "V", "B", "N", "M"]
   ];
 
+  const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    setTouchStart({ x: touch.clientX, y: touch.clientY });
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+     if (!touchStart) return;
+     
+     const touch = e.changedTouches[0];
+     const deltaX = touch.clientX - touchStart.x;
+     const deltaY = touch.clientY - touchStart.y;
+     
+     // Only trigger swipe if horizontal movement is greater than vertical
+     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 50) {
+       if (deltaX > 0 && onSwipeRight) {
+         onSwipeRight();
+       } else if (deltaX < 0 && onSwipeLeft) {
+         onSwipeLeft();
+       }
+     }
+     
+     setTouchStart(null);
+   };
+
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
+    <div 
+      className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-3 z-40" 
+      style={{paddingBottom: 'env(safe-area-inset-bottom)'}}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       <div className="max-w-xs mx-auto">
         {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-stretch justify-center gap-0 mb-1">
+          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-2">
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-1 h-10 text-sm font-medium min-w-0"
+                className="flex-1 h-12 text-base font-medium min-w-0"
                 onClick={onEnter}
               >
-                <span className="w-4 text-center text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
+                <span className="w-4 text-center text-xl">{dir === "across" ? "⇆" : "⇅"}</span>
               </Button>
             )}
             {row.map((key) => (
               <Button
                 key={key}
                 variant="outline" 
-                className="flex-1 h-10 text-sm font-medium"
+                className="flex-1 h-12 text-base font-medium"
                 onClick={() => onKeyInput(key)}
               >
                 {key}
@@ -1309,7 +1415,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir }: {
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-1 h-10 text-sm font-medium"
+                className="flex-1 h-12 text-base font-medium"
                 onClick={onBackspace}
               >
                 ⌫
@@ -1398,6 +1504,9 @@ function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: numb
   return null;
 }
 
+// Helper to find last blank cell in current word (for backward navigation)
+
+
 // Helper to find next clue with blank cells
 // function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
 //   const starts = startsForDir(p, dir).sort((a, b) => a.num - b.num);
@@ -1461,6 +1570,8 @@ function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR:
   const nextCell = nextCoord(p, currentR, currentC, currentDir, 1);
   return { r: nextCell.r, c: nextCell.c, dir: currentDir };
 }
+
+
 
 // Helper to check if word is complete
 // function isWordComplete(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): boolean {
