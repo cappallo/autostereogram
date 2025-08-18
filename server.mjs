@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS ops (
   user_id TEXT,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chats (
+  chat_id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  user_id TEXT,
+  name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 `);
 
 // in-memory presence only
@@ -52,15 +60,15 @@ function presenceList(roomId) {
 }
 
 function presenceState(roomId) {
-  const out = [];
-  for (const c of roomSet(roomId)) {
-    const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#64748b', ts: Date.now() };
-    out.push({ id: u.id, name: u.name, color: u.color, ts: Date.now() });
-  }
-  return out;
+    const out = [];
+    for (const c of roomSet(roomId)) {
+        const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#64748b', ts: Date.now() };
+        out.push({ id: u.id, name: u.name, color: u.color, ts: Date.now() });
+    }
+    return out;
 }
 function pushPresence(roomId) {
-  broadcast(roomId, { type: 'presence_state', users: presenceState(roomId) });
+    broadcast(roomId, { type: 'presence_state', users: presenceState(roomId) });
 }
 
 function getRoomRow(roomId) {
@@ -106,6 +114,12 @@ function lettersForRoom(roomId) {
     return letters;
 }
 
+function chatsForRoom(roomId, limit = 200) {
+    return db.prepare(`SELECT chat_id as id, user_id as "from", name, text, at
+                     FROM chats WHERE room_id = ?
+                     ORDER BY at ASC LIMIT ?`).all(roomId, limit);
+}
+
 function snapshot(roomId) {
     const roomRow = createRoomIfMissing(roomId);
     return {
@@ -115,6 +129,7 @@ function snapshot(roomId) {
         seq: roomRow.seq,
         puzzle: JSON.parse(roomRow.puzzle_json),
         letters: lettersForRoom(roomId),
+        chats: chatsForRoom(roomId),
     };
 }
 
@@ -153,8 +168,16 @@ function commitOp(roomId, type, payload, userId, opId) {
             db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
                 .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
             return { seq: nextSeq, epoch };
+        } else if (type === 'reset_puzzle') {
+            const epoch = randomUUID();
+            db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, updated_at = ? WHERE id = ?`)
+                .run(epoch, nextSeq, Date.now(), roomId);
+            db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at)
+              VALUES(?,?,?,?,?,?,?)`)
+                .run(opId, roomId, nextSeq, type, JSON.stringify({}), userId || null, Date.now());
+            return { seq: nextSeq, epoch };
         }
-
         db.prepare(`UPDATE rooms SET seq = ?, updated_at = ? WHERE id = ?`).run(nextSeq, Date.now(), roomId);
         db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
             .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
@@ -207,6 +230,13 @@ wss.on('connection', (ws, req) => {
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));
             return;
         }
+        if (msg.type === 'op:reset_puzzle') {
+            const { opId } = msg;
+            const res = commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
+            const snap = snapshot(client.room); // new epoch + cleared letters
+            broadcast(client.room, { type: 'epoch', ...snap });
+            return;
+        }
 
         if (msg.type === 'state') {
             // client asked for a fresh snapshot (manual resync)
@@ -214,16 +244,40 @@ wss.on('connection', (ws, req) => {
             return;
         }
 
-        if (msg.type === 'cursor' || msg.type === 'chat') {
+        if (msg.type === 'cursor') {
             msg.room = client.room;
             broadcast(client.room, msg, ws);
             return;
         }
+
+        if (msg.type === 'chat') {
+            const chatId = msg.opId || randomUUID();
+            // dedup
+            const seen = db.prepare(`SELECT 1 FROM chats WHERE chat_id = ?`).get(chatId);
+            if (!seen) {
+                db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, name, text, at)
+                VALUES(?,?,?,?,?,?)`)
+                    .run(chatId, client.room, client.user?.id || null,
+                        client.user?.name || 'Player', String(msg.text || ''), Number(msg.at) || Date.now());
+            }
+            // broadcast to EVERYONE (incl. sender) with authoritative name
+            const payload = {
+                type: 'chat',
+                opId: chatId,
+                from: client.user?.id || client.id,
+                name: client.user?.name || 'Player',
+                text: String(msg.text || ''),
+                at: Number(msg.at) || Date.now()
+            };
+            broadcast(client.room, payload); // no exceptWs → includes sender
+            return;
+        }
+
         if (msg.type === 'user_update') {
-            client.user = msg.user || client.user;    // keep latest on server
-            msg.room = client.room;
-            broadcast(client.room, msg, ws);          // tell others immediately
-            pushPresence(client.room);                 // refresh full roster (incl. sender)
+            client.user = msg.user || client.user;
+            pushPresence(client.room);
+            // also tell others immediately
+            broadcast(client.room, { type: 'user_update', user: client.user }, ws);
             return;
         }
     });

@@ -61,15 +61,18 @@ type PresenceUser = { id: string; name: string; color: string; ts: number; curso
 
 type WireState = { letters: Record<string, string>; puzzleKey: string; check?: boolean };
 
+type ChatWire = { id?: string; opId?: string; from: string; name?: string; text: string; at: number };
+
 type WSIncoming =
   | { type: "presence_state"; users: PresenceUser[] }
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
-  | { type: "chat"; from: string; text: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number }
+  | ({ type: "chat" } & ChatWire)
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number; chats?: ChatWire[] }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number; chats?: ChatWire[] }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser };
+
 
 // Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
 
@@ -319,6 +322,12 @@ export default function App() {
             epochRef.current = msg.epoch;
             seqRef.current = msg.seq;
             // persist
+            setChat((msg.chats || []).map(ch => ({
+  from: ch.from,
+  name: ch.name || roster.find(u => u.id === ch.from)?.name || ch.from,
+  text: ch.text,
+  at: ch.at
+})));
             localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
             setStateLoaded(true);
             setIsLoading(false);
@@ -372,8 +381,20 @@ export default function App() {
             setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
             setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
           }
-          else if (msg.type === "chat") setChat((prev) => [...prev, { from: msg.from, name: roster.find((u) => u.id === msg.from)?.name || msg.from, text: msg.text, at: msg.at }]);
-          else if (msg.type === "puzzle") { 
+          else if (msg.type === "chat") {
+  const m = msg as ChatWire & { type: "chat" };
+  setChat(prev => {
+    const key = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
+    // simple de-dup key
+    if (prev.some(p => `${p.from}-${p.at}-${p.text}` === key)) return prev;
+    return [...prev, {
+      from: m.from,
+      name: m.name || roster.find(u => u.id === m.from)?.name || m.from,
+      text: m.text,
+      at: m.at
+    }];
+  });
+} else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
@@ -577,12 +598,13 @@ export default function App() {
 
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
-  const resetBoard = () => { 
-    const newLetters = {};
-    setLetters(newLetters); 
-    send({ type: "state_full", from: selfId, state: { letters: newLetters, puzzleKey: puzzleKey(puzzle) } }); 
-  };
-  const sendChat = (text: string) => send({ type: "chat", from: selfId, text, at: Date.now() });
+const resetBoard = () => {
+  send({ type: "op:reset_puzzle", opId: nanoid() });
+};
+
+  const sendChat = (text: string) =>
+  send({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
+
 
   const handleNameChange = () => {
     const trimmedName = tempName.trim();
@@ -594,6 +616,13 @@ export default function App() {
       setTempName(name);
     }
     setIsChangingName(false);
+    try {
+  const ws = wsRef.current;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: tempName.trim() || name, color, ts: Date.now() } }));
+  }
+} catch {}
+
   };
 
   const onLoadPuz = async (file: File) => {
@@ -1011,7 +1040,9 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   
   // Calculate responsive cell size based on screen width and grid dimensions
-  const maxGridWidth = typeof window !== 'undefined' ? Math.min(window.innerWidth - 32, 600) : 400;
+  const maxGridWidth = typeof window !== 'undefined'
+  ? Math.min(window.innerWidth - 16, 520)  // tighter margins, fits phones better
+  : 400;
   const cellSize = Math.floor(maxGridWidth / cols);
   
   return (
