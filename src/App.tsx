@@ -491,8 +491,35 @@ else if (msg.type === "puzzle") {
     }
     if (!starts.length) return;
     const curIndex = starts.findIndex((s) => s.r === wordCells[0]?.r && s.c === wordCells[0]?.c);
-    const next = starts[(curIndex + delta + starts.length) % starts.length]; move(next.r, next.c);
-  }, [puzzle, dir, wordCells, move]);
+    
+    // Check if we're wrapping around (NYT-style behavior)
+    const nextIndex = (curIndex + delta + starts.length) % starts.length;
+    const isWrapping = (delta === 1 && curIndex === starts.length - 1) || (delta === -1 && curIndex === 0);
+    
+    if (isWrapping) {
+      // Toggle direction when wrapping
+      const newDir = dir === "across" ? "down" : "across";
+      setDir(newDir);
+      
+      // Find the first clue in the new direction
+      const newStarts: { r: number; c: number; num: number }[] = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = idx(r, c, cols), cell = grid[i]; if (cell.block || !cell.num) continue;
+        const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
+        const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
+        if ((newDir === "across" && startsAcross) || (newDir === "down" && startsDown)) newStarts.push({ r, c, num: cell.num });
+      }
+      
+      if (newStarts.length > 0) {
+        const targetClue = delta === 1 ? newStarts[0] : newStarts[newStarts.length - 1];
+        move(targetClue.r, targetClue.c);
+      }
+    } else {
+      // Normal navigation within the same direction
+      const next = starts[nextIndex];
+      move(next.r, next.c);
+    }
+  }, [puzzle, dir, wordCells, move, setDir]);
 
   // Keyboard handling
   useEffect(() => {
@@ -774,7 +801,7 @@ try {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
           <Card>
-            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-10 bg-card">
+            <CardHeader className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-card">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -815,7 +842,7 @@ try {
               {/* Clue text - fixed height scrollable area */}
               <div className="px-2 pt-1 flex-1 min-h-0">
                 <ScrollArea className="h-full">
-                  <p className="text-muted-foreground text-base leading-relaxed break-words pr-4">
+                  <p className="text-muted-foreground text-lg leading-relaxed break-words pr-4">
                     {curClue?.text ?? "Select a cell"}
                   </p>
                 </ScrollArea>
