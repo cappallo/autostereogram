@@ -1385,28 +1385,28 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
 
   return (
     <div 
-      className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-3 z-40" 
+      className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" 
       style={{paddingBottom: 'env(safe-area-inset-bottom)'}}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      <div className="max-w-xs mx-auto">
+      <div className="max-w-sm mx-auto px-2">
         {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-2">
+          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-1.5">
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-1 h-12 text-base font-medium min-w-0"
+                className="w-12 h-10 text-sm font-medium min-w-0 flex-shrink-0"
                 onClick={onEnter}
               >
-                <span className="w-4 text-center text-xl">{dir === "across" ? "⇆" : "⇅"}</span>
+                <span className="text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
               </Button>
             )}
             {row.map((key) => (
               <Button
                 key={key}
                 variant="outline" 
-                className="flex-1 h-12 text-base font-medium"
+                className="flex-1 h-10 text-sm font-medium min-w-0 max-w-8"
                 onClick={() => onKeyInput(key)}
               >
                 {key}
@@ -1415,7 +1415,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
             {rowIndex === 2 && (
               <Button
                 variant="outline"
-                className="flex-1 h-12 text-base font-medium"
+                className="w-12 h-10 text-sm font-medium flex-shrink-0"
                 onClick={onBackspace}
               >
                 ⌫
