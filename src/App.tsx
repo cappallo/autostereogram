@@ -244,8 +244,8 @@ export default function App() {
   });
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [_stateLoaded, setStateLoaded] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
@@ -255,9 +255,12 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
   
-  // Timer state management
+  // Timer state management with persistence
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
-  const [timerElapsed, setTimerElapsed] = useState(0); // in seconds
+  const [timerElapsed, setTimerElapsed] = useState(() => {
+    const saved = localStorage.getItem(`bossword-timer-elapsed-${room}`);
+    return saved ? parseInt(saved, 10) : 0;
+  });
   const [timerIsRunning, setTimerIsRunning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -395,7 +398,7 @@ function canonicalName(id: string, incoming?: string) {
   at: ch.at
 })));
             localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
-            resetTimer(); // Reset timer when puzzle state is loaded from server
+            // Don't reset timer here - only reset on explicit user actions
             setStateLoaded(true);
             setIsLoading(false);
             return;
@@ -527,7 +530,8 @@ else if (msg.type === "puzzle") {
     setTimerStartTime(null);
     setTimerElapsed(0);
     setTimerIsRunning(false);
-  }, []);
+    localStorage.removeItem(`bossword-timer-elapsed-${room}`);
+  }, [room]);
 
   // Format timer display
   const formatTimer = useCallback((seconds: number) => {
@@ -540,6 +544,11 @@ else if (msg.type === "puzzle") {
     }
     return `${minutes}:${secs.toString().padStart(2, '0')}`;
   }, []);
+
+  // Persist timer elapsed time to localStorage
+  useEffect(() => {
+    localStorage.setItem(`bossword-timer-elapsed-${room}`, timerElapsed.toString());
+  }, [timerElapsed, room]);
 
   // Pause timer when all users leave the room
   useEffect(() => {
@@ -823,6 +832,23 @@ else if (msg.type === "puzzle") {
     for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
     return { filled, total, correct };
   }, [puzzle, letters]);
+
+  // Resume timer when users return to the room
+  useEffect(() => {
+    if (roster.length > 0 && !timerIsRunning && timerElapsed > 0) {
+      // Resume timer when users return, but only if:
+      // 1. There are users in the room
+      // 2. Timer is not currently running
+      // 3. There's elapsed time (meaning puzzle was started before)
+      // 4. Puzzle is not completed
+      const { filled, total, correct } = solvedPct;
+      const isCompleted = filled === total && correct === total && total > 0;
+      
+      if (!isCompleted) {
+        startTimer();
+      }
+    }
+  }, [roster.length, timerIsRunning, timerElapsed, startTimer, solvedPct]);
 
   // Check for grid completion and show feedback
   useEffect(() => {
@@ -1235,6 +1261,9 @@ try {
                             Congratulations!
                           </div>
                           <div className="text-base opacity-90 font-medium">You solved the puzzle perfectly!</div>
+                          <div className="text-lg font-semibold text-green-700 dark:text-green-300 mt-2">
+                            Time: {formatTimer(timerElapsed)}
+                          </div>
                           <div className="flex justify-center space-x-2 text-lg">
                             <span className="animate-bounce" style={{ animationDelay: '0.1s' }}>🎊</span>
                             <span className="animate-bounce" style={{ animationDelay: '0.2s' }}>🎉</span>
