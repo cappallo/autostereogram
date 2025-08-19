@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 // Haptic feedback utility
 const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
   if ('vibrate' in navigator) {
-    const duration = type === 'light' ? 10 : type === 'medium' ? 20 : 50;
+    const duration = type === 'light' ? 5 : type === 'medium' ? 15 : 30;
     navigator.vibrate(duration);
   }
 };
@@ -1152,7 +1152,7 @@ try {
           {/* Main crossword area */}
           <div className="flex flex-col">
             {/* Sticky clue header - full width, hidden on mobile */}
-            <div className="hidden lg:flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
+            <div className="hidden lg:flex flex-col gap-2 h-52 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -1787,7 +1787,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
-                          style={{ fontSize: `${Math.max(7, cellSize * 0.2)}px`, lineHeight: '1' }}>
+                          style={{ fontSize: `${Math.max(6, cellSize * (cols > 15 ? 0.15 : 0.2))}px`, lineHeight: '1' }}>
                       {cell.num}
                     </span>
                   )}
@@ -1878,7 +1878,6 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               variant="outline"
               size="sm"
               onClick={() => {
-                triggerHapticFeedback('light');
                 onPrevClue?.();
               }}
               className="h-12 w-12 p-0 flex-shrink-0"
@@ -1894,7 +1893,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
                 onToggleDir?.();
               }}
             >
-              <div className="text-base text-muted-foreground leading-tight line-clamp-2">
+              <div className="text-base text-muted-foreground leading-tight line-clamp-3">
                 {clue.text}
               </div>
             </div>
@@ -1904,7 +1903,6 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               variant="outline"
               size="sm"
               onClick={() => {
-                triggerHapticFeedback('light');
                 onNextClue?.();
               }}
               className="h-12 w-12 p-0 flex-shrink-0"
@@ -1917,8 +1915,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
       
       {/* Keyboard */}
       <div 
-        className="bg-background border-t p-2 pb-0" 
-        style={{paddingBottom: 'env(safe-area-inset-bottom)', touchAction: 'none'}}
+        className="bg-background border-t p-2" 
+        style={{paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom))', touchAction: 'none'}}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onTouchMove={(e) => {  e.stopPropagation(); }}
