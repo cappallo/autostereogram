@@ -245,7 +245,6 @@ export default function App() {
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [stateLoaded, setStateLoaded] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
@@ -371,7 +370,6 @@ function canonicalName(id: string, incoming?: string) {
         console.log("[DEBUG] WebSocket connected");
         setWsConnected(true);
         setIsLoading(true);
-        setStateLoaded(false);
         ws.send(JSON.stringify({
           type: 'hello',
           room,
@@ -399,7 +397,6 @@ function canonicalName(id: string, incoming?: string) {
 })));
             localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
             // Don't reset timer here - only reset on explicit user actions
-            setStateLoaded(true);
             setIsLoading(false);
             return;
           }
@@ -476,7 +473,6 @@ else if (msg.type === "puzzle") {
             setLetters({}); 
             resetTimer(); // Reset timer when new puzzle is received
             // Mark state as loaded when puzzle is received
-            setStateLoaded(true);
             setIsLoading(false);
           }
         } catch {}
@@ -1028,7 +1024,7 @@ try {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-28 md:pb-0">
+    <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0">
       <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
@@ -1155,8 +1151,8 @@ try {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
           {/* Main crossword area */}
           <div className="flex flex-col">
-            {/* Sticky clue header - full width */}
-            <div className="flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
+            {/* Sticky clue header - full width, hidden on mobile */}
+            <div className="hidden lg:flex flex-col gap-2 h-40 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
               {/* Top row: Navigation buttons and clue label */}
               <div className="flex items-center gap-4 flex-shrink-0">
                 <TooltipProvider>
@@ -1204,8 +1200,8 @@ try {
               </div>
             </div>
             
-            {/* Card with crossword grid */}
-            <Card>
+            {/* Card with crossword grid - hidden on mobile */}
+            <Card className="hidden lg:block">
             <CardContent className="p-4 pt-0">
               <div className="flex justify-center relative">
                 <div ref={gridRef} tabIndex={0} className="outline-none">
@@ -1292,27 +1288,94 @@ try {
                 )}
               </div>
               
-              {/* Mobile clues - show below grid on smaller screens */}
-              <div className="lg:hidden mt-6">
-                <Tabs value={dir} onValueChange={(value) => setDir(value as Dir)}>
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="across">Across</TabsTrigger>
-                    <TabsTrigger value="down">Down</TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="across" className="mt-2">
-                    <ScrollArea className="h-[200px] rounded-lg border p-3">
-                      <ClueList puzzle={puzzle} dir="across" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
-                    </ScrollArea>
-                  </TabsContent>
-                  <TabsContent value="down" className="mt-2">
-                    <ScrollArea className="h-[200px] rounded-lg border p-3">
-                      <ClueList puzzle={puzzle} dir="down" letters={letters} sel={sel} onJump={(r, c, d) => { setDir(d); smartMove(r, c); }} />
-                    </ScrollArea>
-                  </TabsContent>
-                </Tabs>
-              </div>
+
             </CardContent>
           </Card>
+          
+          {/* Mobile-only grid without Card wrapper */}
+          <div className="lg:hidden flex justify-center relative">
+            <div ref={gridRef} tabIndex={0} className="outline-none">
+              <CrosswordGrid 
+                  puzzle={puzzle}
+                  letters={letters}
+                  checkLive={checkLive}
+                  sel={sel}
+                  dir={dir}
+                  roster={roster}
+                  selfId={selfId}
+                  color={color}
+                  name={name}
+                  persistentCursors={persistentCursors}
+                  onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
+                  onType={onCellInput}
+                />
+            </div>
+            
+            {/* Completion Feedback Overlay */}
+            {showCompletionFeedback && (
+              <div className={cn(
+                "absolute inset-0 flex items-center justify-center z-50 pointer-events-none",
+                "transition-all duration-500 ease-in-out"
+              )}>
+                {/* Background overlay for correct completion */}
+                {showCompletionFeedback === 'correct' && (
+                  <div className="absolute inset-0 bg-gradient-to-r from-green-400/20 via-blue-500/20 to-purple-600/20 animate-pulse" />
+                )}
+                
+                {/* Floating celebration elements for correct completion */}
+                {showCompletionFeedback === 'correct' && (
+                  <>
+                    <div className="absolute top-1/4 left-1/4 text-2xl animate-bounce" style={{ animationDelay: '0.1s' }}>⭐</div>
+                    <div className="absolute top-1/3 right-1/4 text-2xl animate-bounce" style={{ animationDelay: '0.3s' }}>✨</div>
+                    <div className="absolute bottom-1/3 left-1/3 text-2xl animate-bounce" style={{ animationDelay: '0.5s' }}>🌟</div>
+                    <div className="absolute bottom-1/4 right-1/3 text-2xl animate-bounce" style={{ animationDelay: '0.7s' }}>💫</div>
+                  </>
+                )}
+                
+                {/* Central completion message */}
+                <div className={cn(
+                  "bg-background/95 backdrop-blur-sm rounded-lg p-6 border shadow-lg",
+                  "animate-in zoom-in-95 duration-300"
+                )}>
+                  {showCompletionFeedback === 'correct' ? (
+                    <div className={cn(
+                      "text-center space-y-3",
+                      "animate-in slide-in-from-bottom-2 duration-500"
+                    )}>
+                      <div className="text-4xl">🎉</div>
+                      <div className="font-bold text-xl text-green-700 dark:text-green-300">
+                        Puzzle Complete!
+                      </div>
+                      <div className="text-lg font-semibold text-green-700 dark:text-green-300 mt-2">
+                        Time: {formatTimer(timerElapsed)}
+                      </div>
+                      <div className="flex justify-center space-x-2 text-lg">
+                        <span className="animate-bounce" style={{ animationDelay: '0.1s' }}>🎊</span>
+                        <span className="animate-bounce" style={{ animationDelay: '0.2s' }}>🎉</span>
+                        <span className="animate-bounce" style={{ animationDelay: '0.3s' }}>🎊</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={cn(
+                      "text-center space-y-2",
+                      "animate-in slide-in-from-left-1 duration-300"
+                    )}>
+                      <div className="text-3xl">🤔</div>
+                      <div className="font-semibold text-lg">Almost there!</div>
+                      <div className="text-sm opacity-80">
+                        {(() => {
+                          const incorrectCount = solvedPct.filled - solvedPct.correct;
+                          return incorrectCount === 1 
+                            ? "1 cell needs checking" 
+                            : `${incorrectCount} cells need checking`;
+                        })()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           </div>
 
           {/* Permanent side panel for wide screens */}
@@ -1364,10 +1427,10 @@ try {
             </Card>
 
             {/* Chat panel */}
-            <Card className="flex-1">
-              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
-              <CardContent className="flex h-80 flex-col">
-                <ScrollArea className="flex-1 rounded-md border bg-card p-3">
+            <Card className="flex-1 flex flex-col">
+              <CardHeader className="pb-2 flex-shrink-0"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
+              <CardContent className="flex flex-col flex-1 min-h-0">
+                <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-80">
                   <div className="space-y-3">
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
@@ -1409,10 +1472,10 @@ try {
               </CardContent>
             </Card>
 
-            <Card className="flex-1">
-              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
-              <CardContent className="flex h-64 flex-col">
-                <ScrollArea className="flex-1 rounded-md border bg-card p-3">
+            <Card className="flex-1 flex flex-col">
+              <CardHeader className="pb-2 flex-shrink-0"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
+              <CardContent className="flex flex-col flex-1 min-h-0">
+                <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
                   <div className="space-y-3">
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
@@ -1435,9 +1498,13 @@ try {
       {/* Mobile keyboard */}
       <MobileKeyboard
         dir={dir}
+        clue={curClue}
+        onPrevClue={() => jumpNextClue(-1)}
+        onNextClue={() => jumpNextClue(1)}
         onSwipeLeft={() => jumpNextClue(-1)}
         onSwipeRight={() => jumpNextClue(1)}
         onSwipeVertical={() => toggleDir()}
+        onToggleDir={() => toggleDir()}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           const currentLetter = get(r, c);
@@ -1747,7 +1814,7 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight, onSwipeVertical }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight, onSwipeVertical, clue, onPrevClue, onNextClue, onToggleDir }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onEnter: () => void;
@@ -1755,6 +1822,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   onSwipeVertical?: () => void;
+  clue?: { label: string; text: string } | null;
+  onPrevClue?: () => void;
+  onNextClue?: () => void;
+  onToggleDir?: () => void;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -1797,55 +1868,104 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
    };
 
   return (
-    <div 
-      className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" 
-      style={{paddingBottom: 'env(safe-area-inset-bottom)', touchAction: 'none'}}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      onTouchMove={(e) => {  e.stopPropagation(); }}
-    >
-      <div className="max-w-sm mx-auto px-2">
-        {keys.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-stretch justify-center gap-1 mb-1.5">
-            {rowIndex === 2 && (
-              <Button
-                variant="outline"
-                className="w-12 h-10 text-sm font-medium min-w-0 flex-shrink-0"
-                onClick={() => {
-                  triggerHapticFeedback('light');
-                  onEnter();
-                }}
-              >
-                <span className="text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
-              </Button>
-            )}
-            {row.map((key) => (
-              <Button
-                key={key}
-                variant="outline" 
-                className="flex-1 h-10 text-sm font-medium min-w-0 max-w-8"
-                onClick={() => {
-                  triggerHapticFeedback('light');
-                  onKeyInput(key);
-                }}
-              >
-                {key}
-              </Button>
-            ))}
-            {rowIndex === 2 && (
-              <Button
-                variant="outline"
-                className="w-12 h-10 text-sm font-medium flex-shrink-0"
-                onClick={() => {
-                  triggerHapticFeedback('medium');
-                  onBackspace();
-                }}
-              >
-                ⌫
-              </Button>
-            )}
+    <div className="md:hidden fixed bottom-0 left-0 right-0 z-40">
+      {/* Clue panel above keyboard */}
+      {clue && (
+        <div className="bg-background border-t border-b px-4 py-3">
+          <div className="flex items-center gap-3">
+            {/* Previous clue button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                triggerHapticFeedback('light');
+                onPrevClue?.();
+              }}
+              className="h-12 w-12 p-0 flex-shrink-0"
+            >
+              <ChevronLeft className="h-12 w-12 font-bold" />
+            </Button>
+            
+            {/* Clue content */}
+            <div 
+              className="flex-1 min-w-0 cursor-pointer"
+              onClick={() => {
+                triggerHapticFeedback('light');
+                onToggleDir?.();
+              }}
+            >
+              <div className="text-base text-muted-foreground leading-tight line-clamp-2">
+                {clue.text}
+              </div>
+            </div>
+            
+            {/* Next clue button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                triggerHapticFeedback('light');
+                onNextClue?.();
+              }}
+              className="h-12 w-12 p-0 flex-shrink-0"
+            >
+              <ChevronRight className="h-12 w-12 font-bold" />
+            </Button>
           </div>
-        ))}
+        </div>
+      )}
+      
+      {/* Keyboard */}
+      <div 
+        className="bg-background border-t p-2 pb-0" 
+        style={{paddingBottom: 'env(safe-area-inset-bottom)', touchAction: 'none'}}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchMove={(e) => {  e.stopPropagation(); }}
+      >
+        <div className="max-w-sm mx-auto px-2">
+          {keys.map((row, rowIndex) => (
+              <div key={rowIndex} className={`flex items-stretch justify-center gap-1 ${rowIndex === keys.length - 1 ? '' : 'mb-2.5'}`}>
+                {rowIndex === 2 && (
+                  <Button
+                    variant="outline"
+                    className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0"
+                    onClick={() => {
+                      triggerHapticFeedback('light');
+                      onEnter();
+                    }}
+                  >
+                    <span className="text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
+                  </Button>
+                )}
+                {row.map((key) => (
+                  <Button
+                    key={key}
+                    variant="outline" 
+                    className="flex-1 h-14 text-base font-medium min-w-0 max-w-8"
+                    onClick={() => {
+                      triggerHapticFeedback('light');
+                      onKeyInput(key);
+                    }}
+                  >
+                    {key}
+                  </Button>
+                ))}
+                {rowIndex === 2 && (
+                  <Button
+                    variant="outline"
+                    className="w-12 h-14 text-base font-medium flex-shrink-0"
+                    onClick={() => {
+                      triggerHapticFeedback('medium');
+                      onBackspace();
+                    }}
+                  >
+                    ⌫
+                  </Button>
+                )}
+              </div>
+            ))}
+        </div>
       </div>
     </div>
   );
