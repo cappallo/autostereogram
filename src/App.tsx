@@ -26,6 +26,14 @@ import { nanoid } from "nanoid";
 import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
 
+// Haptic feedback utility
+const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
+  if ('vibrate' in navigator) {
+    const duration = type === 'light' ? 10 : type === 'medium' ? 20 : 50;
+    navigator.vibrate(duration);
+  }
+};
+
 // shadcn/ui (swap to plain HTML if not available in your stack)
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -717,6 +725,7 @@ else if (msg.type === "puzzle") {
         const currentLetter = get(r, c);
         const isOverwriting = currentLetter && currentLetter.trim() !== '';
         
+        triggerHapticFeedback('light');
         onCellInput(r, c, e.key); 
         
         // Check if we're at the last cell of the current word
@@ -750,6 +759,7 @@ else if (msg.type === "puzzle") {
       if (e.key === "Backspace") { 
         const currentLetter = get(r, c);
         
+        triggerHapticFeedback('medium');
         if (currentLetter && currentLetter.trim() !== '') {
           // If there's a letter in current cell, delete it and don't move cursor
           onCellInput(r, c, "");
@@ -1760,7 +1770,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               <Button
                 variant="outline"
                 className="w-12 h-10 text-sm font-medium min-w-0 flex-shrink-0"
-                onClick={onEnter}
+                onClick={() => {
+                  triggerHapticFeedback('light');
+                  onEnter();
+                }}
               >
                 <span className="text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
               </Button>
@@ -1770,7 +1783,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
                 key={key}
                 variant="outline" 
                 className="flex-1 h-10 text-sm font-medium min-w-0 max-w-8"
-                onClick={() => onKeyInput(key)}
+                onClick={() => {
+                  triggerHapticFeedback('light');
+                  onKeyInput(key);
+                }}
               >
                 {key}
               </Button>
@@ -1779,7 +1795,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               <Button
                 variant="outline"
                 className="w-12 h-10 text-sm font-medium flex-shrink-0"
-                onClick={onBackspace}
+                onClick={() => {
+                  triggerHapticFeedback('medium');
+                  onBackspace();
+                }}
               >
                 ⌫
               </Button>
