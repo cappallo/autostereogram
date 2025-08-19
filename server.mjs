@@ -2,10 +2,21 @@
 import { WebSocketServer } from 'ws';
 import Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
+import http from 'http';
+import url from 'url';
+import { spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
-const wss = new WebSocketServer({ port: PORT });
-console.log(`[ws] listening on ws://localhost:${PORT}`);
+
+// Create HTTP server
+const server = http.createServer();
+const wss = new WebSocketServer({ server });
+
+server.listen(PORT, () => {
+    console.log(`[server] listening on http://localhost:${PORT}`);
+});
 
 const db = new Database('bossword.db');
 db.pragma('journal_mode = wal');
@@ -191,6 +202,102 @@ function commitOp(roomId, type, payload, userId, opId) {
     });
     return tx();
 }
+
+// HTTP request handler
+server.on('request', async (req, res) => {
+    const parsedUrl = url.parse(req.url, true);
+
+    // Enable CORS
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end();
+        return;
+    }
+
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/download-puzzle') {
+        let body = '';
+        req.on('data', chunk => {
+            body += chunk.toString();
+        });
+
+        req.on('end', async () => {
+            try {
+                const { source, date } = JSON.parse(body);
+
+                // Execute xword-dl command
+                const child = spawn('xword-dl', [source, '--date', date], {
+                    stdio: ['pipe', 'pipe', 'pipe'],
+                    cwd: process.cwd()
+                });
+
+                let errorData = '';
+
+                child.stderr.on('data', (data) => {
+                    errorData += data.toString();
+                });
+
+                child.on('close', async (code) => {
+                    if (code === 0) {
+                        try {
+                            // Find the downloaded .puz file
+                            const files = fs.readdirSync('.');
+                            const puzzleFile = files.find(file => file.endsWith('.puz') && file.includes(date.replace(/-/g, '')));
+
+                            if (puzzleFile) {
+                                const puzzleData = fs.readFileSync(puzzleFile);
+
+                                res.writeHead(200, {
+                                    'Content-Type': 'application/octet-stream',
+                                    'Content-Length': puzzleData.length
+                                });
+                                res.end(puzzleData);
+
+                                // Clean up the downloaded file
+                                fs.unlinkSync(puzzleFile);
+                            } else {
+                                res.writeHead(500, { 'Content-Type': 'application/json' });
+                                res.end(JSON.stringify({
+                                    error: 'Puzzle file not found after download'
+                                }));
+                            }
+                        } catch (fileError) {
+                            res.writeHead(500, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({
+                                error: `Failed to read puzzle file: ${fileError.message}`
+                            }));
+                        }
+                    } else {
+                        res.writeHead(500, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({
+                            error: `Failed to download puzzle: ${errorData || 'Unknown error'}`
+                        }));
+                    }
+                });
+
+                child.on('error', (err) => {
+                    res.writeHead(500, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        error: `Failed to execute xword-dl: ${err.message}`
+                    }));
+                });
+
+            } catch (error) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Invalid request body' }));
+            }
+        });
+
+        return;
+    }
+
+    // Default 404 response
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not Found');
+});
 
 wss.on('connection', (ws, req) => {
     const client = { id: randomUUID(), ws, room: null, user: null };

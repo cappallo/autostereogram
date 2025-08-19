@@ -36,9 +36,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Download, Info } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 
@@ -156,6 +158,45 @@ function randomColor(seed: string, _isDark: boolean = false) {
   return `hsl(${hue} ${saturation}% ${lightness}%)`; 
 }
 
+// Free puzzle sources from xword-dl
+const PUZZLE_SOURCES = [
+  { value: "lat", label: "Los Angeles Times" },
+  { value: "latm", label: "Los Angeles Times Mini" },
+  { value: "uni", label: "Universal Crossword" },
+  { value: "usa", label: "USA Today" },
+  { value: "tny", label: "The New Yorker" },
+  { value: "pzm", label: "Puzzmo" },
+];
+
+// Parse room name to extract source and date (e.g., "lat20250528" -> { source: "lat", date: "2025-05-27" })
+function parseRoomName(roomName: string): { source: string; date: string } | null {
+  // Match pattern: source + YYYYMMDD
+  const match = roomName.match(/^([a-z]+)(\d{8})$/);
+  if (!match) return null;
+  
+  const [, source, dateStr] = match;
+  const year = dateStr.substring(0, 4);
+  const month = dateStr.substring(4, 6);
+  const day = dateStr.substring(6, 8);
+  
+  // Validate date components
+  const yearNum = parseInt(year);
+  const monthNum = parseInt(month);
+  const dayNum = parseInt(day);
+  
+  if (yearNum < 1900 || yearNum > 2100 || monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) {
+    return null;
+  }
+  
+  // Convert to the day before (as per user's example: lat20250528 -> 2025-05-27)
+  const date = new Date(yearNum, monthNum - 1, dayNum);
+  date.setDate(date.getDate() - 1);
+  
+  const formattedDate = date.toISOString().split('T')[0]; // YYYY-MM-DD format
+  
+  return { source, date: formattedDate };
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
@@ -198,6 +239,18 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [_stateLoaded, setStateLoaded] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
+  const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
+  const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
+  const [newRoomName, setNewRoomName] = useState("");
+  const [selectedSource, setSelectedSource] = useState("");
+  const [selectedDate, setSelectedDate] = useState("");
+  const [isDownloading, setIsDownloading] = useState(false);
+  
+  // Timer state management
+  const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
+  const [timerElapsed, setTimerElapsed] = useState(0); // in seconds
+  const [timerIsRunning, setTimerIsRunning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -226,6 +279,23 @@ function canonicalName(id: string, incoming?: string) {
   useEffect(() => {
     localStorage.setItem(`bossword-cursors-${room}`, JSON.stringify(persistentCursors));
   }, [persistentCursors, room]);
+
+  // Timer interval effect
+  useEffect(() => {
+    let interval: NodeJS.Timeout | null = null;
+    
+    if (timerIsRunning && timerStartTime) {
+      interval = setInterval(() => {
+        const now = Date.now();
+        const elapsed = Math.floor((now - timerStartTime) / 1000);
+        setTimerElapsed(elapsed);
+      }, 1000);
+    }
+    
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [timerIsRunning, timerStartTime]);
 
   useEffect(() => { 
     localStorage.setItem("rcw_name", name);
@@ -317,6 +387,7 @@ function canonicalName(id: string, incoming?: string) {
   at: ch.at
 })));
             localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
+            resetTimer(); // Reset timer when puzzle state is loaded from server
             setStateLoaded(true);
             setIsLoading(false);
             return;
@@ -392,6 +463,7 @@ else if (msg.type === "puzzle") {
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
             setLetters({}); 
+            resetTimer(); // Reset timer when new puzzle is received
             // Mark state as loaded when puzzle is received
             setStateLoaded(true);
             setIsLoading(false);
@@ -430,6 +502,44 @@ else if (msg.type === "puzzle") {
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
   const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
+  // Timer utility functions
+  const startTimer = useCallback(() => {
+    if (!timerIsRunning) {
+      const now = Date.now();
+      setTimerStartTime(now - (timerElapsed * 1000)); // Account for existing elapsed time
+      setTimerIsRunning(true);
+    }
+  }, [timerIsRunning, timerElapsed]);
+
+  const pauseTimer = useCallback(() => {
+    setTimerIsRunning(false);
+  }, []);
+
+  const resetTimer = useCallback(() => {
+    setTimerStartTime(null);
+    setTimerElapsed(0);
+    setTimerIsRunning(false);
+  }, []);
+
+  // Format timer display
+  const formatTimer = useCallback((seconds: number) => {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
+    return `${minutes}:${secs.toString().padStart(2, '0')}`;
+  }, []);
+
+  // Pause timer when all users leave the room
+  useEffect(() => {
+    if (roster.length === 0 && timerIsRunning) {
+      pauseTimer();
+    }
+  }, [roster.length, timerIsRunning, pauseTimer]);
+
   const send = useCallback((payload: any) => {
     const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
     payload.room = room; ws.send(JSON.stringify(payload));
@@ -437,6 +547,12 @@ else if (msg.type === "puzzle") {
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    
+    // Start timer when a letter is entered (not when deleting)
+    if (val && val.trim() !== '') {
+      startTimer();
+    }
+    
     setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
     // opId ensures idempotency if we retry
     const opId = nanoid();
@@ -446,7 +562,7 @@ else if (msg.type === "puzzle") {
       epoch: epochRef.current, // required; server will snapshot if stale
       r, c, val,
     }));
-  }, [selfId, send]);
+  }, [selfId, send, startTimer]);
 
   const move = useCallback((r: number, c: number) => { 
     setSel({ r, c }); 
@@ -708,8 +824,9 @@ else if (msg.type === "puzzle") {
     if (filled === total && total > 0) {
       // Grid is completely filled
       if (correct === total) {
-        // All correct - show success animation
+        // All correct - show success animation and pause timer
         setShowCompletionFeedback('correct');
+        pauseTimer(); // Pause timer when puzzle is successfully completed
         setTimeout(() => setShowCompletionFeedback(null), 4000);
       } else {
         // Some incorrect - show subtle error feedback
@@ -727,6 +844,7 @@ else if (msg.type === "puzzle") {
 
 const resetBoard = () => {
   send({ type: "op:reset_puzzle", opId: nanoid() });
+  resetTimer(); // Reset timer when puzzle is reset
 };
 
   const sendChat = (text: string) =>
@@ -765,8 +883,87 @@ try {
         epoch: epochRef.current, 
         puzzle: parsed 
       });
+      resetTimer(); // Reset timer when new puzzle is loaded
     }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
+  };
+
+  const handleChangeRoom = () => {
+    if (newRoomName.trim()) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("room", newRoomName.trim());
+      window.location.href = url.toString();
+    }
+  };
+
+  const handleFetchPuzzle = async () => {
+    setIsDownloading(true);
+    try {
+      // Try to parse the current room name first
+      const parsed = parseRoomName(room);
+      if (parsed) {
+        await downloadPuzzle(parsed.source, parsed.date);
+      } else {
+        // Show manual selection dialog
+        setShowFetchPuzzleDialog(true);
+      }
+    } catch (error) {
+      console.error("Error fetching puzzle:", error);
+      alert("Failed to fetch puzzle. Please try manual selection.");
+      setShowFetchPuzzleDialog(true);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const downloadPuzzle = async (source: string, date: string) => {
+    try {
+      const response = await fetch('/api/download-puzzle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, date })
+      });
+      
+      if (!response.ok) {
+        throw new Error(`Failed to download puzzle: ${response.statusText}`);
+      }
+      
+      const puzzleData = await response.arrayBuffer();
+      const parsed = parsePuz(puzzleData);
+      
+      // Send the puzzle to the server
+      send({ 
+        type: "op:load_puzzle", 
+        opId: nanoid(), 
+        epoch: epochRef.current, 
+        puzzle: parsed 
+      });
+      
+      resetTimer(); // Reset timer when new puzzle is downloaded
+      alert(`Successfully loaded ${source} puzzle for ${date}`);
+    } catch (error) {
+      console.error("Error downloading puzzle:", error);
+      throw error;
+    }
+  };
+
+  const handleManualFetchPuzzle = async () => {
+    if (!selectedSource || !selectedDate) {
+      alert("Please select both a source and date");
+      return;
+    }
+    
+    setIsDownloading(true);
+    try {
+      await downloadPuzzle(selectedSource, selectedDate);
+      setShowFetchPuzzleDialog(false);
+      setSelectedSource("");
+      setSelectedDate("");
+    } catch (error) {
+      alert("Failed to download puzzle. Please check your selection and try again.");
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   // Show loading spinner while waiting for server state
@@ -796,6 +993,11 @@ try {
                 {room}
               </button>
             </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
+            {/* Timer display */}
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span className="font-mono">{formatTimer(timerElapsed)}</span>
+              {timerIsRunning && <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />}
+            </div>
           </div>
           <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
@@ -851,6 +1053,31 @@ try {
                       >
                         <RotateCcw className="size-4 mr-2" />
                         Reset puzzle
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { setShowChangeRoomDialog(true); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Home className="size-4 mr-2" />
+                        Change room
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                        disabled={isDownloading}
+                      >
+                        <Download className="size-4 mr-2" />
+                        {isDownloading ? "Downloading..." : "Fetch puzzle"}
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { setShowAboutPuzzleDialog(true); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Info className="size-4 mr-2" />
+                        About puzzle
                       </button>
                       {/* Do NOT wrap Switch (button) in a button to avoid nested buttons */}
                       <div
@@ -999,7 +1226,14 @@ try {
                         )}>
                           <div className="text-3xl">🤔</div>
                           <div className="font-semibold text-lg">Almost there!</div>
-                          <div className="text-sm opacity-80">Some answers need checking</div>
+                          <div className="text-sm opacity-80">
+                            {(() => {
+                              const incorrectCount = solvedPct.filled - solvedPct.correct;
+                              return incorrectCount === 1 
+                                ? "1 cell needs checking" 
+                                : `${incorrectCount} cells need checking`;
+                            })()}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1228,6 +1462,124 @@ try {
         }}
         onEnter={() => toggleDir()}
       />
+
+      {/* Change Room Dialog */}
+      <Dialog open={showChangeRoomDialog} onOpenChange={setShowChangeRoomDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Change Room</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Input
+              value={newRoomName}
+              onChange={(e) => setNewRoomName(e.target.value)}
+              placeholder="Enter room name (e.g., lat20250528)"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleChangeRoom();
+                }
+              }}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowChangeRoomDialog(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleChangeRoom} disabled={!newRoomName.trim()}>
+              Change Room
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Manual Fetch Puzzle Dialog */}
+      <Dialog open={showFetchPuzzleDialog} onOpenChange={setShowFetchPuzzleDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Fetch Puzzle</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium">Source</label>
+              <Select value={selectedSource} onValueChange={setSelectedSource}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select a puzzle source" />
+                </SelectTrigger>
+                <SelectContent>
+                  {PUZZLE_SOURCES.map((source) => (
+                    <SelectItem key={source.value} value={source.value}>
+                      {source.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <label className="text-sm font-medium">Date</label>
+              <Input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowFetchPuzzleDialog(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleManualFetchPuzzle} 
+              disabled={!selectedSource || !selectedDate || isDownloading}
+            >
+              {isDownloading ? "Downloading..." : "Fetch Puzzle"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* About Puzzle Dialog */}
+      <Dialog open={showAboutPuzzleDialog} onOpenChange={setShowAboutPuzzleDialog}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>About Puzzle</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <h4 className="font-semibold text-sm text-muted-foreground mb-1">Title</h4>
+              <p className="text-sm">{puzzle.title || "Untitled"}</p>
+            </div>
+            {puzzle.author && (
+              <div>
+                <h4 className="font-semibold text-sm text-muted-foreground mb-1">Author</h4>
+                <p className="text-sm">{puzzle.author}</p>
+              </div>
+            )}
+            {puzzle.copyright && (
+              <div>
+                <h4 className="font-semibold text-sm text-muted-foreground mb-1">Copyright</h4>
+                <p className="text-sm">{puzzle.copyright}</p>
+              </div>
+            )}
+            <div>
+              <h4 className="font-semibold text-sm text-muted-foreground mb-1">Dimensions</h4>
+              <p className="text-sm">{puzzle.rows} × {puzzle.cols}</p>
+            </div>
+            {puzzle.notes && (
+              <div>
+                <h4 className="font-semibold text-sm text-muted-foreground mb-1">Notes</h4>
+                <ScrollArea className="max-h-32">
+                  <p className="text-sm whitespace-pre-wrap">{puzzle.notes}</p>
+                </ScrollArea>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setShowAboutPuzzleDialog(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
