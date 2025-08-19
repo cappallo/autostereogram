@@ -837,6 +837,18 @@ else if (msg.type === "puzzle") {
         // All correct - show success animation and pause timer
         setShowCompletionFeedback('correct');
         pauseTimer(); // Pause timer when puzzle is successfully completed
+        
+        // Play fanfare audio
+        try {
+          const audio = new Audio('/fanfare.mp3');
+          audio.volume = 0.7; // Set volume to 70%
+          audio.play().catch(err => {
+            console.log('Audio playback failed:', err);
+          });
+        } catch (err) {
+          console.log('Audio creation failed:', err);
+        }
+        
         setTimeout(() => setShowCompletionFeedback(null), 4000);
       } else {
         // Some incorrect - show subtle error feedback
