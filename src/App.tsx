@@ -1152,6 +1152,7 @@ try {
         dir={dir}
         onSwipeLeft={() => jumpNextClue(-1)}
         onSwipeRight={() => jumpNextClue(1)}
+        onSwipeVertical={() => toggleDir()}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           const currentLetter = get(r, c);
@@ -1343,13 +1344,14 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight, onSwipeVertical }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onEnter: () => void;
   dir: Dir;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
+  onSwipeVertical?: () => void;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -1360,23 +1362,31 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
 
   const handleTouchStart = (e: React.TouchEvent) => {
+    e.stopPropagation();
     const touch = e.touches[0];
     setTouchStart({ x: touch.clientX, y: touch.clientY });
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+     e.stopPropagation();
      if (!touchStart) return;
      
      const touch = e.changedTouches[0];
      const deltaX = touch.clientX - touchStart.x;
      const deltaY = touch.clientY - touchStart.y;
      
-     // Only trigger swipe if horizontal movement is greater than vertical
+     // Check for horizontal swipes
      if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 50) {
        if (deltaX > 0 && onSwipeRight) {
          onSwipeRight();
        } else if (deltaX < 0 && onSwipeLeft) {
          onSwipeLeft();
+       }
+     }
+     // Check for vertical swipes
+     else if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 50) {
+       if (onSwipeVertical) {
+         onSwipeVertical();
        }
      }
      
@@ -1386,9 +1396,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
   return (
     <div 
       className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t p-2 z-40" 
-      style={{paddingBottom: 'env(safe-area-inset-bottom)'}}
+      style={{paddingBottom: 'env(safe-area-inset-bottom)', touchAction: 'none'}}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
+      onTouchMove={(e) => {  e.stopPropagation(); }}
     >
       <div className="max-w-sm mx-auto px-2">
         {keys.map((row, rowIndex) => (
