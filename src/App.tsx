@@ -447,7 +447,8 @@ export default function App() {
   });
   const [timerIsRunning, setTimerIsRunning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
+  const gridRefDesktop = useRef<HTMLDivElement>(null);
+  const gridRefMobile = useRef<HTMLDivElement>(null);
   const chatScrollRefDesktop = useRef<HTMLDivElement>(null);
   const chatScrollRefMobile = useRef<HTMLDivElement>(null);
   // Sentinels that reliably autoscroll inside shadcn ScrollArea viewports
@@ -1120,7 +1121,7 @@ else if (msg.type === "puzzle") {
   // Keyboard handling
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (!gridRef.current?.contains(document.activeElement)) return;
+      if (!(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
         const currentLetter = get(r, c);
@@ -1702,7 +1703,7 @@ try {
             <Card className="hidden lg:block">
             <CardContent className="p-4 pt-0">
               <div className="flex justify-center relative">
-                <div ref={gridRef} tabIndex={0} className="outline-none">
+                <div ref={gridRefDesktop} tabIndex={0} className="outline-none">
                   <CrosswordGrid 
                       puzzle={puzzle}
                       letters={letters}
@@ -1814,7 +1815,7 @@ try {
           
           {/* Mobile-only grid without Card wrapper */}
           <div className="lg:hidden flex justify-center relative">
-            <div ref={gridRef} tabIndex={0} className="outline-none">
+            <div ref={gridRefMobile} tabIndex={0} className="outline-none">
               <CrosswordGrid 
                   puzzle={puzzle}
                   letters={letters}
