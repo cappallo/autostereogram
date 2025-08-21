@@ -1,4 +1,4 @@
-# Bossword - Collaborative Crossword Puzzle Solver
+# CrossOff - Collaborative Crossword Puzzle Solver
 
 A real-time collaborative crossword puzzle application built with React, TypeScript, and WebSockets. Load .puz files and solve crosswords together with friends!
 
@@ -23,7 +23,7 @@ A real-time collaborative crossword puzzle application built with React, TypeScr
 1. Clone the repository:
 ```bash
 git clone <repository-url>
-cd bossword
+cd crossoff
 ```
 
 2. Install dependencies:

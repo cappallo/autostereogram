@@ -260,10 +260,58 @@ function parseRoomName(roomName: string): { source: string; date: string } | nul
   return { source, date: formattedDate };
 }
 
+// Migration function to transfer localStorage from 'bossword-' to 'crossoff-'
+function migrateLocalStorage() {
+  // Check if migration has already been done
+  if (localStorage.getItem('crossoff-migration-done')) {
+    return;
+  }
+
+  // List of localStorage key patterns to migrate
+  const keysToMigrate = [
+    'bossword-last-room',
+    'bossword-last-source',
+    'bossword-last-date',
+    'bossword-puzzle-source',
+    'bossword-puzzle-date',
+    'bossword-checkLive'
+  ];
+
+  // Migrate simple keys
+  keysToMigrate.forEach(oldKey => {
+    const value = localStorage.getItem(oldKey);
+    if (value !== null) {
+      const newKey = oldKey.replace('bossword-', 'crossoff-');
+      localStorage.setItem(newKey, value);
+      localStorage.removeItem(oldKey);
+    }
+  });
+
+  // Migrate room-specific keys (these have dynamic room names)
+  const allKeys = Object.keys(localStorage);
+  allKeys.forEach(key => {
+    if (key.startsWith('bossword-timer-elapsed-') || 
+        key.startsWith('bossword-letters-') || 
+        key.startsWith('bossword-cursors-')) {
+      const value = localStorage.getItem(key);
+      if (value !== null) {
+        const newKey = key.replace('bossword-', 'crossoff-');
+        localStorage.setItem(newKey, value);
+        localStorage.removeItem(key);
+      }
+    }
+  });
+
+  // Mark migration as complete
+  localStorage.setItem('crossoff-migration-done', 'true');
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
 export default function App() {
+  // Run migration on app startup
+  migrateLocalStorage();
   const { theme: _theme } = useTheme();
   // Room + identity
   const [room, setRoom] = useState(() => {
@@ -271,12 +319,12 @@ export default function App() {
     let r = url.searchParams.get("room");
     if (!r) { 
       // Try to get last room from localStorage, default to 'default'
-      r = localStorage.getItem("bossword-last-room") || "default"; 
+      r = localStorage.getItem("crossoff-last-room") || "default"; 
       url.searchParams.set("room", r); 
       history.replaceState(null, "", url.toString()); 
     }
     // Save current room to localStorage
-    localStorage.setItem("bossword-last-room", r);
+    localStorage.setItem("crossoff-last-room", r);
     return r;
   });
 
@@ -285,22 +333,51 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.set("room", room);
     history.replaceState(null, "", url.toString());
-    localStorage.setItem("bossword-last-room", room);
+    localStorage.setItem("crossoff-last-room", room);
   }, [room]);
 
   // Reset state when room changes to avoid showing stale data
   useEffect(() => {
+    console.log(`[DEBUG] Room changed to: ${room}`);
+    console.log(`[DEBUG] Current letters before room change:`, letters);
+    
+    // Check what's in localStorage for this room
+    const savedLetters = localStorage.getItem(`crossoff-letters-${room}`);
+    console.log(`[DEBUG] Letters in localStorage for room ${room}:`, savedLetters);
+    
     // Don't reset letters - let the server snapshot provide the correct state
     setChat([]);
     setRoster([]);
     setPersistentCursors({});
     setIsLoading(true);
     // Reset timer for new room
-    const savedElapsed = localStorage.getItem(`bossword-timer-elapsed-${room}`);
+    const savedElapsed = localStorage.getItem(`crossoff-timer-elapsed-${room}`);
     setTimerElapsed(savedElapsed ? parseInt(savedElapsed) : 0);
     setTimerIsRunning(false);
     setTimerStartTime(null);
+    
+    console.log(`[DEBUG] Room change effect completed for room: ${room}`);
   }, [room]);
+
+  // // Load letters from localStorage when room changes
+  // useEffect(() => {
+  //   console.log(`[DEBUG] Loading letters from localStorage for room: ${room}`);
+  //   const savedLetters = localStorage.getItem(`crossoff-letters-${room}`);
+  //   if (savedLetters) {
+  //     try {
+  //       const parsed = JSON.parse(savedLetters);
+  //       console.log(`[DEBUG] Found saved letters for room ${room}:`, parsed);
+  //       setLetters(parsed);
+  //       console.log(`[DEBUG] Letters loaded from localStorage successfully`);
+  //     } catch (e) {
+  //       console.log(`[DEBUG] Error parsing saved letters for room ${room}:`, e);
+  //       setLetters({});
+  //     }
+  //   } else {
+  //     console.log(`[DEBUG] No saved letters found for room ${room}, starting with empty state`);
+  //     setLetters({});
+  //   }
+  // }, [room]);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
@@ -318,13 +395,13 @@ export default function App() {
   // Store cursor positions locally to persist during disconnections
   const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir; ts: number }>>(() => {
     try {
-      return JSON.parse(localStorage.getItem(`bossword-cursors-${room}`) || '{}');
+      return JSON.parse(localStorage.getItem(`crossoff-cursors-${room}`) || '{}');
     } catch {
       return {};
     }
   });
   const [checkLive, setCheckLive] = useState<boolean>(() => {
-    const v = localStorage.getItem("bossword-checkLive");
+    const v = localStorage.getItem("crossoff-checkLive");
     return v === null ? false : v === "true";
   });
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
@@ -347,7 +424,7 @@ export default function App() {
   // Timer state management with persistence
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
   const [timerElapsed, setTimerElapsed] = useState(() => {
-    const saved = localStorage.getItem(`bossword-timer-elapsed-${room}`);
+    const saved = localStorage.getItem(`crossoff-timer-elapsed-${room}`);
     return saved ? parseInt(saved, 10) : 0;
   });
   const [timerIsRunning, setTimerIsRunning] = useState(false);
@@ -366,19 +443,19 @@ export default function App() {
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: (localStorage.getItem("rcw_name") || "").trim() || "" }));
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
+  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
   const month = mon ?? monthForCalendar;
   const set = await getFetchDots(source, month);
   setFetchedDatesForMonth(set);
 }, [selectedSource, monthForCalendar]);
 const refreshStartedDatesForMe = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
+  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
   const month = mon ?? monthForCalendar;
   const set = await getStartedDates(selfId, source, month);
   setStartedDatesForMe(set);
 }, [selfId, selectedSource, monthForCalendar]);
 const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
+  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
   const month = mon ?? monthForCalendar;
   const map = await getSolvedDatesForMe(selfId, source, month);
   setSolvedDatesForMe(map);
@@ -394,14 +471,14 @@ function canonicalName(id: string, incoming?: string) {
 
   // Store checkLive setting locally only
   useEffect(() => {
-    localStorage.setItem("bossword-checkLive", checkLive.toString());
+    localStorage.setItem("crossoff-checkLive", checkLive.toString());
   }, [checkLive]);
 
   // Letters are managed by server state only
 
   // Store cursor positions to localStorage for persistence
   useEffect(() => {
-    localStorage.setItem(`bossword-cursors-${room}`, JSON.stringify(persistentCursors));
+    localStorage.setItem(`crossoff-cursors-${room}`, JSON.stringify(persistentCursors));
   }, [persistentCursors, room]);
 
   // Timer interval effect
@@ -442,23 +519,26 @@ function canonicalName(id: string, incoming?: string) {
     }
   }, [name, isChangingName]);
 
-  // Load default puzzle on startup
+  // Load default puzzle on startup only once
   useEffect(() => {
     const loadDefaultPuzzle = async () => {
-      try {
-        const response = await fetch('/Inside Jokes.puz');
-        if (response.ok) {
-          const buf = await response.arrayBuffer();
-          const parsed = parsePuz(buf);
-          setPuzzle(parsed);
-          setLetters({});
+      // Only load default puzzle if we don't have one yet
+      if (puzzle.title === "Sample Puzzle") {
+        try {
+          const response = await fetch('/Inside Jokes.puz');
+          if (response.ok) {
+            const buf = await response.arrayBuffer();
+            const parsed = parsePuz(buf);
+            setPuzzle(parsed);
+            setLetters({});
+          }
+        } catch (e) {
+          console.log("Default puzzle not found, using sample puzzle");
         }
-      } catch (e) {
-        console.log("Default puzzle not found, using sample puzzle");
       }
     };
     loadDefaultPuzzle();
-  }, []);
+  }, []); // Remove puzzle.title dependency to prevent re-triggering
 
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
@@ -506,20 +586,26 @@ function canonicalName(id: string, incoming?: string) {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
           if (msg.type === "snapshot" || msg.type === "epoch") {
+             console.log(`[DEBUG] Received ${msg.type} message for room ${room}`);
+             console.log(`[DEBUG] Server letters:`, msg.letters);
+             console.log(`[DEBUG] Current client letters before update:`, letters);
+             
              const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
              setCellOwners({}); // Reset cell ownership when receiving new puzzle state
              epochRef.current = msg.epoch;
              seqRef.current = msg.seq;
+             
+             console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
              // Check if puzzle already has letters to determine if user has input
              const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
              setHasUserInput(hasExistingLetters);
              
              // Record puzzle as started if this user hasn't started it yet and there are existing letters
              if (hasExistingLetters) {
-               const puzzleSource = localStorage.getItem('bossword-puzzle-source');
-               const puzzleDate = localStorage.getItem('bossword-puzzle-date');
+               const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
+               const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
                if (puzzleSource && puzzleDate) {
                  void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
                }
@@ -528,14 +614,14 @@ function canonicalName(id: string, incoming?: string) {
              // Set puzzle metadata for started tracking
              const parsedRoom = parseRoomName(room);
              if (parsedRoom) {
-               localStorage.setItem('bossword-puzzle-source', parsedRoom.source);
-               localStorage.setItem('bossword-puzzle-date', parsedRoom.date);
+               localStorage.setItem('crossoff-puzzle-source', parsedRoom.source);
+               localStorage.setItem('crossoff-puzzle-date', parsedRoom.date);
              } else {
                // Fallback to last known source/date if room name doesn't parse
-               const lastSource = localStorage.getItem('bossword-last-source');
-               const lastDate = localStorage.getItem('bossword-last-date');
-               if (lastSource) localStorage.setItem('bossword-puzzle-source', lastSource);
-               if (lastDate) localStorage.setItem('bossword-puzzle-date', lastDate);
+               const lastSource = localStorage.getItem('crossoff-last-source');
+               const lastDate = localStorage.getItem('crossoff-last-date');
+               if (lastSource) localStorage.setItem('crossoff-puzzle-source', lastSource);
+               if (lastDate) localStorage.setItem('crossoff-puzzle-date', lastDate);
              }
             // persist
             const snapshotChats = (msg.chats || []).map(ch => ({
@@ -548,7 +634,9 @@ function canonicalName(id: string, incoming?: string) {
             // mark last seen so we don't toast the backlog
             const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
             lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
-            localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
+            console.log(`[DEBUG] Saving letters to localStorage for room ${room}:`, msg.letters || {});
+            localStorage.setItem(`crossoff-letters-${room}`, JSON.stringify(msg.letters || {}));
+            console.log(`[DEBUG] Letters saved to localStorage successfully`);
             // Don't reset timer here - only reset on explicit user actions
             setIsLoading(false);
             return;
@@ -562,9 +650,14 @@ function canonicalName(id: string, incoming?: string) {
             }
             seqRef.current = msg.seq;
             if (msg.op.type === 'set_cell') {
+              console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' in room ${room}`);
               setLetters(prev => {
+                console.log(`[DEBUG] Previous letters state:`, prev);
                 const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
-                localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(next));
+                console.log(`[DEBUG] New letters state:`, next);
+                console.log(`[DEBUG] Saving updated letters to localStorage for room ${room}`);
+                localStorage.setItem(`crossoff-letters-${room}`, JSON.stringify(next));
+                console.log(`[DEBUG] Letters saved to localStorage after commit`);
                 return next;
               });
             }
@@ -690,7 +783,7 @@ else if (msg.type === "puzzle") {
     setTimerStartTime(null);
     setTimerElapsed(0);
     setTimerIsRunning(false);
-    localStorage.removeItem(`bossword-timer-elapsed-${room}`);
+    localStorage.removeItem(`crossoff-timer-elapsed-${room}`);
   }, [room]);
 
   // Global activity tracking & visibility pause
@@ -749,7 +842,7 @@ else if (msg.type === "puzzle") {
 
   // Persist timer elapsed time to localStorage
   useEffect(() => {
-    localStorage.setItem(`bossword-timer-elapsed-${room}`, timerElapsed.toString());
+    localStorage.setItem(`crossoff-timer-elapsed-${room}`, timerElapsed.toString());
   }, [timerElapsed, room]);
 
   // Pause timer when all users leave the room
@@ -957,8 +1050,8 @@ else if (msg.type === "puzzle") {
       // Record puzzle as started if this is the first letter entered
       const isFirstLetter = !hasUserInput;
       if (isFirstLetter) {
-        const puzzleSource = localStorage.getItem('bossword-puzzle-source');
-        const puzzleDate = localStorage.getItem('bossword-puzzle-date');
+        const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
+        const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
         if (puzzleSource && puzzleDate) {
           void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
         }
@@ -966,7 +1059,13 @@ else if (msg.type === "puzzle") {
     }
     lastActivityRef.current = Date.now();
     
-    setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
+    console.log(`[DEBUG] User input: setting cell (${r},${c}) = '${val}' in room ${room}`);
+    console.log(`[DEBUG] Current letters before user input:`, letters);
+    setLetters(prev => {
+      const next = { ...prev, [`${r},${c}`]: val };
+      console.log(`[DEBUG] Optimistic letters update:`, next);
+      return next;
+    }); // optimistic
     
     // Track which user filled this cell (only if adding a letter, not deleting)
     if (val && val.trim() !== '') {
@@ -1118,8 +1217,8 @@ else if (msg.type === "puzzle") {
         if (hasUserInput) {
           // Get puzzle date for both logging and fanfare selection
           const parsedRoom = parseRoomName(room);
-          const source = parsedRoom?.source || (localStorage.getItem('bossword-last-source') || 'unknown');
-          const date = parsedRoom?.date || (localStorage.getItem('bossword-last-date') || new Date().toISOString().slice(0,10));
+          const source = parsedRoom?.source || (localStorage.getItem('crossoff-last-source') || 'unknown');
+          const date = parsedRoom?.date || (localStorage.getItem('crossoff-last-date') || new Date().toISOString().slice(0,10));
           
           try {
             const epoch = epochRef.current ? String(epochRef.current) : '';
@@ -1276,7 +1375,7 @@ try {
         await downloadPuzzle(parsed.source, parsed.date);
        } else {
          // Show manual selection dialog
-        const lastSrc = localStorage.getItem('bossword-last-source') || 'lat';
+        const lastSrc = localStorage.getItem('crossoff-last-source') || 'lat';
         const today = new Date().toISOString().slice(0,10);
         setSelectedSource(lastSrc);
         setSelectedDate(today);
@@ -1286,7 +1385,7 @@ try {
      } catch (error) {
        console.error("Error fetching puzzle:", error);
        alert("Failed to fetch puzzle. Please try manual selection.");
-      const lastSrc = localStorage.getItem('bossword-last-source') || 'lat';
+      const lastSrc = localStorage.getItem('crossoff-last-source') || 'lat';
       const today = new Date().toISOString().slice(0,10);
       setSelectedSource(lastSrc);
       setSelectedDate(today);
@@ -1324,11 +1423,11 @@ try {
       setHasUserInput(false); // Reset user input flag for new puzzle
       // Open About puzzle dialog instead of showing alert
       setShowAboutPuzzleDialog(true);
-      localStorage.setItem('bossword-last-source', source);
-      localStorage.setItem('bossword-last-date', date);
+      localStorage.setItem('crossoff-last-source', source);
+      localStorage.setItem('crossoff-last-date', date);
       // Also set puzzle-specific keys for started tracking
-      localStorage.setItem('bossword-puzzle-source', source);
-      localStorage.setItem('bossword-puzzle-date', date);
+      localStorage.setItem('crossoff-puzzle-source', source);
+      localStorage.setItem('crossoff-puzzle-date', date);
       setFetchedDatesForMonth(prev => {
         const next = new Set(prev);
         if (date.startsWith(monthForCalendar)) next.add(date);
@@ -1377,7 +1476,7 @@ try {
       <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight">Bossword</h1>
+            <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
             <TooltipProvider><Tooltip><TooltipTrigger asChild>
               <button 
                 className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
@@ -2044,7 +2143,7 @@ try {
       <Dialog open={showFetchPuzzleDialog} onOpenChange={(o) => {
         setShowFetchPuzzleDialog(o);
         if (o) {
-          const currentSource = selectedSource || localStorage.getItem('bossword-last-source') || 'lat';
+          const currentSource = selectedSource || localStorage.getItem('crossoff-last-source') || 'lat';
           void refreshCalendarDots(currentSource, monthForCalendar);
           void refreshStartedDatesForMe(currentSource, monthForCalendar);
           void refreshMySolvesForMonth(currentSource, monthForCalendar);
@@ -2057,7 +2156,7 @@ try {
           <div className="space-y-4">
             <div>
               <label className="text-sm font-medium">Source</label>
-              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('bossword-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); }}>
+              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('crossoff-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); }}>
                 <SelectTrigger>
                   <span className="text-left">
                     {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
@@ -2081,14 +2180,14 @@ try {
               />
               <CalendarMini
                 month={monthForCalendar}
-                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); }}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); }}
                 onPickDate={(d) => { setSelectedDate(d); }}
                 fetchedDates={fetchedDatesForMonth}
                 startedDatesForMe={startedDatesForMe}
                 solvedDatesForMe={solvedDatesForMe}
                 currentPuzzleDate={(() => {
-                  const puzzleDate = localStorage.getItem('bossword-puzzle-date');
-                  const puzzleSource = localStorage.getItem('bossword-puzzle-source');
+                  const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
+                  const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
                   return puzzleDate && puzzleSource === selectedSource ? puzzleDate : undefined;
                 })()}
                 selectedDate={selectedDate}
@@ -2137,8 +2236,8 @@ try {
               <p className="text-sm">{puzzle.rows} × {puzzle.cols}</p>
             </div>
             {(() => {
-              const puzzleDate = localStorage.getItem('bossword-last-date');
-              const puzzleSource = localStorage.getItem('bossword-last-source');
+              const puzzleDate = localStorage.getItem('crossoff-last-date');
+              const puzzleSource = localStorage.getItem('crossoff-last-source');
               if (puzzleDate && puzzleSource) {
                 const date = new Date(puzzleDate + 'T00:00:00');
                 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

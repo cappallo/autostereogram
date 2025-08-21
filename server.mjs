@@ -183,22 +183,29 @@ function broadcast(roomId, obj, exceptWs) {
 }
 
 function commitOp(roomId, type, payload, userId, opId) {
+    console.log(`[DEBUG] commitOp called: roomId=${roomId}, type=${type}, payload=${JSON.stringify(payload)}, userId=${userId}, opId=${opId}`);
     const tx = db.transaction(() => {
         // de-dup
         const seen = db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
-        if (seen) return { skipped: true };
+        if (seen) {
+            console.log(`[DEBUG] Operation ${opId} already seen, skipping`);
+            return { skipped: true };
+        }
 
         // bump seq
         const row = db.prepare(`SELECT seq FROM rooms WHERE id = ?`).get(roomId);
         const nextSeq = (row?.seq ?? 0) + 1;
+        console.log(`[DEBUG] Room ${roomId} current seq: ${row?.seq ?? 0}, next seq: ${nextSeq}`);
 
         // apply
         if (type === 'set_cell') {
             const { r, c, val } = payload;
-            db.prepare(`
+            console.log(`[DEBUG] Saving cell to database: room=${roomId}, r=${r}, c=${c}, val='${val}', seq=${nextSeq}`);
+            const result = db.prepare(`
         INSERT INTO cells(room_id, r, c, val, updated_seq) VALUES(?,?,?,?,?)
         ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq
       `).run(roomId, r, c, val, nextSeq);
+            console.log(`[DEBUG] Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle } = payload;
             // new epoch, clear letters, write puzzle
@@ -466,14 +473,19 @@ wss.on('connection', (ws, req) => {
 
         if (msg.type === 'op:set_cell') {
             const { opId, epoch, r, c, val } = msg;
+            console.log(`[DEBUG] Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', room=${client.room}`);
             const roomRow = getRoomRow(client.room);
+            console.log(`[DEBUG] Room row for ${client.room}:`, roomRow);
             if (!roomRow || roomRow.epoch !== epoch) {
+                console.log(`[DEBUG] Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
                 ws.send(JSON.stringify(snapshot(client.room)));
                 return;
             }
             const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
+            console.log(`[DEBUG] commitOp result:`, res);
             if (res.skipped) return;
             const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
+            console.log(`[DEBUG] Broadcasting commit message:`, commit);
             // broadcast to everyone (including sender, for ordered reconciliation)
             broadcast(client.room, commit, ws);
             ws.send(JSON.stringify(commit));

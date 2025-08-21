@@ -3,14 +3,9 @@ prompt: |
   I am making an app for multi-user crossword solving. The code is all included below. I'd like you to implement the following things:
 
   1. The chat should a) scroll to the bottom when new messages are received, and b) new chats should also appear in a little box overlaying things at the top of the screen, like a notification popup sort of thing.
-  2. The timer seems to still run usually even when I minimize/close the app. It needs to pause when the user isn't actively doing anything. As a backup, it certainly should stop counting if more than a minute or so has passed without the user tapping anywhere / changing anything.
-  3. I want records of solves available for each player. In particular, it should log the following:
-    a. The player's name
-    b. The puzzle's source
-    c. The puzzle's date
-    d. The time it took to solve
-  4. You should be able to select a Stats option from the menu, which shows numbers of solves, average times, etc., on pretty graphs, and breaks things down by source and/or day-of-week.
-  5. The selection dialog for fetch should default to either the current puzzle's source/date (if previously fetched), else the current date and last used source. Ideally, the calendar view would also indicate those puzzles' status, i.e., never-fetched, vs. fetched, vs. solved by you.
+  2. There's a critical bug with how state is being handled or persisted or something. Changing rooms seems to cause lots of problems, including erasing timer / letters, while a simple reload does not. Please take a look at how all the logic and state flows work, and resolve this robustly.
+
+  Provide a Unified Diff format for all the changes you make, so I can easily apply them with git apply.
 
 #  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
 
@@ -29,34 +24,5 @@ filenames:
   - vite.config.ts
   - tsconfig.json
   - package.json
+  - public/manifest.json
   - src/
-  #  - src/components/BookCover.tsx
-  #  - src/components/BookList.tsx
-  #  - src/components/ContextMenu.tsx
-  #  - src/components/NoteBox.tsx
-  #  - src/components/NotesComponent.tsx
-  #  - src/components/SettingsComponent.tsx
-  #  - src/components/TemporaryDrawer.tsx
-  #  - src/components/TocComponent.tsx
-  #  - src/components/TopStatusBar.tsx
-  #  - src/lib/ReactReader/style.ts
-  #  - src/lib/EpubView/EpubView.tsx
-  #  - src/lib/theme.tsx
-  #  - src/Reader.tsx
-  #  - src/App.tsx
-  #  - src/Styling.tsx
-  #  - src/main.tsx
-  #  - src/index.css
-  # - index.html
-  # - package.json
-  # - CHANGELOG.md
-  # - AUTO_CHANGELOG.md
-  # - src/
-  # - server/server/main.py
-  # - server/server/utils.py
-  # - vite.config.ts
-  # - .wereader.app.conf
-  #  - src/utils/books.ts
-  #  - src/types/book.ts
-  #  - src/utils/indexedDB.ts
-  # - node_modules/epubjs/documentation/md/API.md

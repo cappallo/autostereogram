@@ -1,0 +1,28 @@
+{
+  "name": "CrossOff",
+  "short_name": "CrossOff",
+  "description": "Collaborative Crossword Puzzle Solver",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/bossword.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/bossword.jpg",
+      "sizes": "any",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ],
+  "categories": ["games", "entertainment", "puzzle"],
+  "lang": "en",
+  "dir": "ltr"
+}
