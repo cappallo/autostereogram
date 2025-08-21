@@ -48,7 +48,7 @@ import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCc
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 
@@ -404,6 +404,12 @@ function canonicalName(id: string, incoming?: string) {
     loadDefaultPuzzle();
   }, []);
 
+  // Load calendar data on mount and when month/source changes
+  useEffect(() => {
+    refreshCalendarDots();
+    refreshMySolvesForMonth();
+  }, [refreshCalendarDots, refreshMySolvesForMonth]);
+
   // Simplified WebSocket connection
   useEffect(() => {
     console.log('[DEBUG] Setting up WebSocket connection');
@@ -690,30 +696,7 @@ else if (msg.type === "puzzle") {
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
 
-  const onCellInput = useCallback((r: number, c: number, raw: string) => {
-    const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
-    
-    // Start timer when a letter is entered (not when deleting) and puzzle is not already solved
-    if (val && val.trim() !== '') {
-      const { filled, total, correct } = solvedPct;
-      const isAlreadySolved = filled === total && correct === total && total > 0;
-      if (!isAlreadySolved) {
-        startTimer();
-      }
-      setHasUserInput(true);
-    }
-    lastActivityRef.current = Date.now();
-    
-    setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
-    // opId ensures idempotency if we retry
-    const opId = nanoid();
-    wsRef.current?.send(JSON.stringify({
-      type: 'op:set_cell',
-      opId,
-      epoch: epochRef.current, // required; server will snapshot if stale
-      r, c, val,
-    }));
-  }, [selfId, send, startTimer]);
+  // onCellInput moved after solvedPct definition to fix dependency order
 
   const move = useCallback((r: number, c: number) => { 
     setSel({ r, c }); 
@@ -859,6 +842,47 @@ else if (msg.type === "puzzle") {
     }
   }, [puzzle, dir, wordCells, move, setDir, sel, letters]);
 
+
+
+  // Broadcast when "check as you type" changes
+  // useEffect removed: settings are local-only
+  // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
+
+  const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
+  const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
+  const [hasUserInput, setHasUserInput] = useState(false);
+
+  const solvedPct = useMemo(() => {
+    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
+    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+    return { filled, total, correct };
+  }, [puzzle, letters]);
+
+  const onCellInput = useCallback((r: number, c: number, raw: string) => {
+    const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    
+    // Start timer when a letter is entered (not when deleting) and puzzle is not already solved
+    if (val && val.trim() !== '') {
+      const { filled, total, correct } = solvedPct;
+      const isAlreadySolved = filled === total && correct === total && total > 0;
+      if (!isAlreadySolved) {
+        startTimer();
+      }
+      setHasUserInput(true);
+    }
+    lastActivityRef.current = Date.now();
+    
+    setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
+    // opId ensures idempotency if we retry
+    const opId = nanoid();
+    wsRef.current?.send(JSON.stringify({
+      type: 'op:set_cell',
+      opId,
+      epoch: epochRef.current, // required; server will snapshot if stale
+      r, c, val,
+    }));
+  }, [selfId, send, startTimer, solvedPct]);
+
   // Keyboard handling
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -953,20 +977,6 @@ else if (msg.type === "puzzle") {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
-
-  // Broadcast when "check as you type" changes
-  // useEffect removed: settings are local-only
-  // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
-
-  const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
-  const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
-  const [hasUserInput, setHasUserInput] = useState(false);
-
-  const solvedPct = useMemo(() => {
-    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
-    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
-    return { filled, total, correct };
-  }, [puzzle, letters]);
 
   // Resume timer when users return to the room
   useEffect(() => {
@@ -2487,6 +2497,8 @@ function CalendarMini({
 
 function StatsDialog({ open, onOpenChange }:{ open: boolean; onOpenChange: (o:boolean)=>void; selfId: string }) {
   const [rows, setRows] = useState<Array<{source:string; date:string; seconds:number; name:string}>>([]);
+  const [selectedSource, setSelectedSource] = useState<string>('all');
+  
   useEffect(() => {
     if (!open) return;
     (async () => {
@@ -2499,60 +2511,115 @@ function StatsDialog({ open, onOpenChange }:{ open: boolean; onOpenChange: (o:bo
     })();
   }, [open]);
 
-  const bySource = useMemo(() => {
-    const map: Record<string,{count:number; total:number}> = {};
-    for (const r of rows) {
-      const k = r.source || 'unknown';
-      map[k] ??= { count:0, total:0 };
-      map[k].count++; map[k].total += r.seconds||0;
-    }
-    return Object.entries(map).map(([k,v]) => ({ source:k, count:v.count, avg: v.count ? v.total/v.count : 0 }));
-  }, [rows]);
+  // Filter rows based on selected source
+  const filteredRows = useMemo(() => {
+    if (selectedSource === 'all') return rows;
+    return rows.filter(r => r.source === selectedSource);
+  }, [rows, selectedSource]);
+
 
   const byDow = useMemo(() => {
-    const map: Record<number,{count:number; total:number}> = {};
-    for (const r of rows) {
+    const map: Record<number,{count:number; total:number; best:number}> = {};
+    for (const r of filteredRows) {
       if (!r.date) continue;
       const [Y,M,D] = r.date.split('-').map(Number);
       const dow = new Date(Y, M-1, D).getDay(); // 0=Sun
-      map[dow] ??= { count:0, total:0 };
-      map[dow].count++; map[dow].total += r.seconds||0;
+      map[dow] ??= { count:0, total:0, best:Infinity };
+      map[dow].count++; 
+      map[dow].total += r.seconds||0;
+      map[dow].best = Math.min(map[dow].best, r.seconds||Infinity);
     }
-    return [0,1,2,3,4,5,6].map(dow => {
-      const v = map[dow] || {count:0,total:0};
-      return { dow, count: v.count, avg: v.count? v.total/v.count: 0 };
+    // Return Monday-Sunday order (1,2,3,4,5,6,0)
+    return [1,2,3,4,5,6,0].map(dow => {
+      const v = map[dow] || {count:0,total:0,best:Infinity};
+      return { 
+        dow, 
+        count: v.count, 
+        avg: v.count? v.total/v.count: 0,
+        best: v.best === Infinity ? 0 : v.best
+      };
     });
+  }, [filteredRows]);
+
+  // Get source options with pretty names
+  const sourceOptions = useMemo(() => {
+    const uniqueSources = [...new Set(rows.map(r => r.source))];
+    return [
+      { value: 'all', label: 'All Sources' },
+      ...uniqueSources.map(source => {
+        const prettyName = PUZZLE_SOURCES.find(ps => ps.value === source)?.label || source;
+        return { value: source, label: prettyName };
+      })
+    ];
   }, [rows]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Stats</DialogTitle>
+          <DialogTitle className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+            📈 My Stats
+          </DialogTitle>
         </DialogHeader>
-        <div className="grid md:grid-cols-2 gap-6">
-          <div>
-            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Solves by Source (count)</h4>
-            <BarChart data={bySource.map(r=>({label:r.source, value:r.count}))} unit="" />
-          </div>
-          <div>
-            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Average Time by Source</h4>
-            <BarChart data={bySource.map(r=>({label:r.source, value:r.avg/60}))} unit="min" />
-          </div>
-          <div className="md:col-span-2">
-            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Solves by Day of Week</h4>
-            <BarChart data={byDow.map(r=>({label:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][r.dow], value:r.count}))} unit="" />
-          </div>
+        
+        {/* Source Filter */}
+        <div className="mb-6">
+          <label className="text-sm font-medium mb-2 block">Filter by Source</label>
+          <Select value={selectedSource} onValueChange={setSelectedSource}>
+            <SelectTrigger className="w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {sourceOptions.map(option => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg flex items-center gap-2">
+                📅 <span>Average Time by Day of Week</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <BarChart 
+                data={byDow.map(r=>({label:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][r.dow === 0 ? 6 : r.dow - 1], value:r.avg/60}))} 
+                unit="min" 
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg flex items-center gap-2">
+                🏆 <span>Best Time by Day of Week</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <BarChart 
+                data={byDow.map(r=>({label:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][r.dow === 0 ? 6 : r.dow - 1], value:r.best === 0 ? 0 : r.best/60}))} 
+                unit="min" 
+              />
+            </CardContent>
+          </Card>
+        </div>
+
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>Close</Button>
+          <Button onClick={() => onOpenChange(false)} className="bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700">
+            Close
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function BarChart({ data, unit }:{ data: Array<{label:string; value:number}>, unit: string }) {
+function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:string; value:number}>, unit: string, color?: string }) {
   const max = Math.max(1, ...data.map(d => d.value));
   const W = 480, H = 180, pad = 24;
   const barW = (W - pad*2) / Math.max(1, data.length);
@@ -2565,7 +2632,7 @@ function BarChart({ data, unit }:{ data: Array<{label:string; value:number}>, un
         const y = (H - pad) - h;
         return (
           <g key={i}>
-            <rect x={x} y={y} width={barW-8} height={h} rx="4" ry="4" fill="currentColor" opacity="0.25" />
+            <rect x={x} y={y} width={barW-8} height={h} rx="4" ry="4" fill={color} opacity="0.7" />
             <text x={x + (barW-8)/2} y={H - pad + 14} textAnchor="middle" fontSize="10">{d.label}</text>
             <text x={x + (barW-8)/2} y={y - 4} textAnchor="middle" fontSize="10">{d.value.toFixed(unit ? 1 : 0)}{unit && ` ${unit}`}</text>
           </g>
