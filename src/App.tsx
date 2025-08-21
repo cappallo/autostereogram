@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 // Haptic feedback utility
 const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
   if ('vibrate' in navigator) {
-    const duration = type === 'light' ? 2 : type === 'medium' ? 5 : 10;
+    const duration = type === 'light' ? 1 : type === 'medium' ? 2 : 5;
     navigator.vibrate(duration);
   }
 };

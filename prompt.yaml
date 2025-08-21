@@ -1,14 +1,16 @@
   # I am trying to make a site that allows users to play crosswords in .puz format simultaneously. However, my current approach seems dogged by race conditions and syncing problems. I am looking for a way to make this work reliably, even if it means rethinking how thinks are essentially being handled. I would like you to take a look at the code and advise on an approach that should give me no problems in implementation, with solid syncing. It does not have to be heavy duty, but it does have to work, and be persistent.
 prompt: |
-  Several issues:
+  I am making an app for multi-user crossword solving. The code is all included below. I'd like you to implement the following things:
 
-  1. When someone chats, it shows up twice on the other player's screen.
-  2. Chats should be persistent with the room.
-  3. When one player resets puzzle, it does not take effect for the other player.
-  4. When one player changes their name, it does not take effect for the other player (it does if they refresh after changing name).
-  5. Make the layout more mobile-friendly.
-
-  Most recent updates are included below.
+  1. The chat should a) scroll to the bottom when new messages are received, and b) new chats should also appear in a little box overlaying things at the top of the screen, like a notification popup sort of thing.
+  2. The timer seems to still run usually even when I minimize/close the app. It needs to pause when the user isn't actively doing anything. As a backup, it certainly should stop counting if more than a minute or so has passed without the user tapping anywhere / changing anything.
+  3. I want records of solves available for each player. In particular, it should log the following:
+    a. The player's name
+    b. The puzzle's source
+    c. The puzzle's date
+    d. The time it took to solve
+  4. You should be able to select a Stats option from the menu, which shows numbers of solves, average times, etc., on pretty graphs, and breaks things down by source and/or day-of-week.
+  5. The selection dialog for fetch should default to either the current puzzle's source/date (if previously fetched), else the current date and last used source. Ideally, the calendar view would also indicate those puzzles' status, i.e., never-fetched, vs. fetched, vs. solved by you.
 
 #  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
 
