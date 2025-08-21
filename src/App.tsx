@@ -698,22 +698,7 @@ else if (msg.type === "puzzle") {
     const markActive = () => { lastActivityRef.current = Date.now(); };
     const resumeOnIntent = () => {
       lastActivityRef.current = Date.now();
-      if (!timerIsRunning && timerElapsed > 0 && document.visibilityState === 'visible') {
-        // Don't resume timer if puzzle is already solved
-        const total = puzzle.grid.filter((c) => !c.block).length;
-        let filled = 0, correct = 0;
-        for (const cell of puzzle.grid) {
-          if (cell.block) continue;
-          const k = keyOf(cell.r, cell.c);
-          const l = letters[k];
-          if (l && l !== " ") filled++;
-          if (l && cell.sol && l === cell.sol) correct++;
-        }
-        const isAlreadySolved = filled === total && correct === total && total > 0;
-        if (!isAlreadySolved) {
-          startTimer();
-        }
-      }
+      // Timer resumption removed - only manual toggle or cell entry should start timer
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') pauseTimer();
@@ -1098,23 +1083,6 @@ else if (msg.type === "puzzle") {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
-
-  // Resume timer when users return to the room
-  useEffect(() => {
-    if (roster.length > 0 && !timerIsRunning && timerElapsed > 0) {
-      // Resume timer when users return, but only if:
-      // 1. There are users in the room
-      // 2. Timer is not currently running
-      // 3. There's elapsed time (meaning puzzle was started before)
-      // 4. Puzzle is not completed
-      const { filled, total, correct } = solvedPct;
-      const isCompleted = filled === total && correct === total && total > 0;
-      
-      if (!isCompleted) {
-        startTimer();
-      }
-    }
-  }, [roster.length, timerIsRunning, timerElapsed, startTimer, solvedPct]);
 
   // Check for grid completion and show feedback
   useEffect(() => {
@@ -2118,6 +2086,12 @@ try {
                 fetchedDates={fetchedDatesForMonth}
                 startedDatesForMe={startedDatesForMe}
                 solvedDatesForMe={solvedDatesForMe}
+                currentPuzzleDate={(() => {
+                  const puzzleDate = localStorage.getItem('bossword-puzzle-date');
+                  const puzzleSource = localStorage.getItem('bossword-puzzle-source');
+                  return puzzleDate && puzzleSource === selectedSource ? puzzleDate : undefined;
+                })()}
+                selectedDate={selectedDate}
               />
             </div>
           </div>
@@ -2669,7 +2643,7 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
 }
 
 function CalendarMini({
-  month, onMonthChange, onPickDate, fetchedDates, startedDatesForMe, solvedDatesForMe
+  month, onMonthChange, onPickDate, fetchedDates, startedDatesForMe, solvedDatesForMe, currentPuzzleDate, selectedDate
 }:{
   month: string;
   onMonthChange: (m: string)=>void;
@@ -2677,6 +2651,8 @@ function CalendarMini({
   fetchedDates: Set<string>;
   startedDatesForMe: Set<string>;
   solvedDatesForMe: Map<string, 'solo' | 'friends'>;
+  currentPuzzleDate?: string;
+  selectedDate?: string;
 }) {
   const [y, m] = month.split('-').map(Number);
   const first = new Date(y, m-1, 1);
@@ -2719,6 +2695,8 @@ function CalendarMini({
           const solveType = d ? solvedDatesForMe.get(dateStr) : null;
           const today = new Date().toISOString().slice(0, 10);
           const isFuture = d && dateStr > today;
+          const isCurrentPuzzle = d && currentPuzzleDate && dateStr === currentPuzzleDate;
+          const isSelected = d && selectedDate && dateStr === selectedDate;
           
           // Determine dot color based on status (priority: solved > started > fetched)
           let dotColor = "bg-border"; // default (no status)
@@ -2741,6 +2719,8 @@ function CalendarMini({
                 "h-8 rounded border text-sm flex items-center justify-center relative",
                 !d ? "bg-muted/40 opacity-50 cursor-default" :
                 isFuture ? "bg-muted/60 opacity-40 cursor-not-allowed text-muted-foreground" :
+                isCurrentPuzzle ? "bg-primary text-primary-foreground border-primary border-2 shadow-lg" :
+                isSelected ? "border-blue-500 border-2 shadow-[0_0_0_2px_rgba(59,130,246,0.5)] animate-pulse" :
                 "bg-card hover:bg-accent"
               )}
               title={d ? dateStr : ''}
