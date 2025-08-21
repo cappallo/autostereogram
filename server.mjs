@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS fetches (
   date TEXT NOT NULL,        -- YYYY-MM-DD
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS started (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,        -- YYYY-MM-DD
+  at INTEGER NOT NULL,
+  UNIQUE(user_id, source, date)
+);
 `);
 
 // in-memory presence only
@@ -360,6 +368,65 @@ server.on('request', async (req, res) => {
             const rows = db.prepare(sql).all(...params);
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ fetches: rows }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
+    // ---- Started markers for calendar dots ----
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/started') {
+        try {
+            const { user_id, source, month } = parsedUrl.query || {};
+            const where = [];
+            const params = [];
+            if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
+            if (source) { where.push(`source = ?`); params.push(String(source)); }
+            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
+            const sql = `
+              SELECT user_id, source, date, at
+              FROM started
+              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+              ORDER BY date DESC
+              LIMIT 1000`;
+            const rows = db.prepare(sql).all(...params);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ started: rows }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
+    // ---- Record when user starts a puzzle ----
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/started') {
+        try {
+            let body = '';
+            req.on('data', chunk => { body += chunk; });
+            req.on('end', () => {
+                try {
+                    const { user_id, source, date } = JSON.parse(body);
+                    if (!user_id || !source || !date) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ error: 'Missing required fields' }));
+                        return;
+                    }
+                    
+                    // Insert or ignore if already exists
+                    const id = randomUUID();
+                    db.prepare(`INSERT OR IGNORE INTO started(id, user_id, source, date, at)
+                               VALUES(?,?,?,?,?)`)
+                        .run(id, String(user_id), String(source), String(date), Date.now());
+                    
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: true }));
+                } catch (parseError) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Invalid JSON' }));
+                }
+            });
         } catch (e) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: String(e?.message || e) }));

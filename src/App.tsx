@@ -192,16 +192,42 @@ async function getFetchDots(source: string, month: string): Promise<Set<string>>
   }
 }
 
-async function getSolvedDatesForMe(userId: string, month: string): Promise<Set<string>> {
+async function getStartedDates(userId: string, source: string, month: string): Promise<Set<string>> {
   try {
-    const j = await fetchJSON(`/api/solves?user_id=${encodeURIComponent(userId)}`);
-    const set = new Set<string>();
-    for (const s of (j.solves || [])) {
-      if (s.date && s.date.startsWith(month)) set.add(s.date);
-    }
-    return set;
+    const j = await fetchJSON(`/api/started?user_id=${encodeURIComponent(userId)}&source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
+    return new Set((j.started || []).map((s: any) => s.date));
   } catch {
     return new Set<string>();
+  }
+}
+
+async function recordPuzzleStarted(userId: string, source: string, date: string): Promise<void> {
+  try {
+    await fetch('/api/started', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, source, date })
+    });
+  } catch (error) {
+    console.error('Failed to record puzzle started:', error);
+  }
+}
+
+async function getSolvedDatesForMe(userId: string, source: string, month: string): Promise<Map<string, 'solo' | 'friends'>> {
+  try {
+    const j = await fetchJSON(`/api/solves?user_id=${encodeURIComponent(userId)}`);
+    const map = new Map<string, 'solo' | 'friends'>();
+    for (const s of (j.solves || [])) {
+      if (s.date && s.date.startsWith(month) && s.source === source) {
+        // Determine if solved solo or with friends based on participants
+        const participantCount = s.participants ? s.participants.length : 1;
+        const solveType = participantCount > 1 ? 'friends' : 'solo';
+        map.set(s.date, solveType);
+      }
+    }
+    return map;
+  } catch {
+    return new Map<string, 'solo' | 'friends'>();
   }
 }
 
@@ -240,7 +266,7 @@ function parseRoomName(roomName: string): { source: string; date: string } | nul
 export default function App() {
   const { theme: _theme } = useTheme();
   // Room + identity
-  const room = useMemo(() => {
+  const [room, setRoom] = useState(() => {
     const url = new URL(window.location.href); 
     let r = url.searchParams.get("room");
     if (!r) { 
@@ -252,7 +278,29 @@ export default function App() {
     // Save current room to localStorage
     localStorage.setItem("bossword-last-room", r);
     return r;
-  }, []);
+  });
+
+  // Update URL when room changes
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("room", room);
+    history.replaceState(null, "", url.toString());
+    localStorage.setItem("bossword-last-room", room);
+  }, [room]);
+
+  // Reset state when room changes to avoid showing stale data
+  useEffect(() => {
+    // Don't reset letters - let the server snapshot provide the correct state
+    setChat([]);
+    setRoster([]);
+    setPersistentCursors({});
+    setIsLoading(true);
+    // Reset timer for new room
+    const savedElapsed = localStorage.getItem(`bossword-timer-elapsed-${room}`);
+    setTimerElapsed(savedElapsed ? parseInt(savedElapsed) : 0);
+    setTimerIsRunning(false);
+    setTimerStartTime(null);
+  }, [room]);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
@@ -293,7 +341,8 @@ export default function App() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0,7)); // YYYY-MM
   const [fetchedDatesForMonth, setFetchedDatesForMonth] = useState<Set<string>>(new Set());
-  const [solvedDatesForMe, setSolvedDatesForMe] = useState<Set<string>>(new Set());
+  const [startedDatesForMe, setStartedDatesForMe] = useState<Set<string>>(new Set());
+  const [solvedDatesForMe, setSolvedDatesForMe] = useState<Map<string, 'solo' | 'friends'>>(new Map());
   
   // Timer state management with persistence
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
@@ -322,11 +371,18 @@ const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const set = await getFetchDots(source, month);
   setFetchedDatesForMonth(set);
 }, [selectedSource, monthForCalendar]);
-const refreshMySolvesForMonth = useCallback(async (mon?: string) => {
+const refreshStartedDatesForMe = useCallback(async (src?: string, mon?: string) => {
+  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
   const month = mon ?? monthForCalendar;
-  const set = await getSolvedDatesForMe(selfId, month);
-  setSolvedDatesForMe(set);
-}, [selfId, monthForCalendar]);
+  const set = await getStartedDates(selfId, source, month);
+  setStartedDatesForMe(set);
+}, [selfId, selectedSource, monthForCalendar]);
+const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) => {
+  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
+  const month = mon ?? monthForCalendar;
+  const map = await getSolvedDatesForMe(selfId, source, month);
+  setSolvedDatesForMe(map);
+}, [selfId, selectedSource, monthForCalendar]);
 
 function canonicalName(id: string, incoming?: string) {
   const clean = (incoming || "").trim();
@@ -341,7 +397,7 @@ function canonicalName(id: string, incoming?: string) {
     localStorage.setItem("bossword-checkLive", checkLive.toString());
   }, [checkLive]);
 
-  // Letters are now managed by server state only - no localStorage persistence needed
+  // Letters are managed by server state only
 
   // Store cursor positions to localStorage for persistence
   useEffect(() => {
@@ -406,9 +462,10 @@ function canonicalName(id: string, incoming?: string) {
 
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
-    refreshCalendarDots();
-    refreshMySolvesForMonth();
-  }, [refreshCalendarDots, refreshMySolvesForMonth]);
+  refreshCalendarDots(selectedSource, monthForCalendar);
+  refreshStartedDatesForMe(selectedSource, monthForCalendar);
+  refreshMySolvesForMonth(selectedSource, monthForCalendar);
+}, [refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth, selectedSource, monthForCalendar]);
 
   // Simplified WebSocket connection
   useEffect(() => {
@@ -452,9 +509,34 @@ function canonicalName(id: string, incoming?: string) {
              const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
+             setCellOwners({}); // Reset cell ownership when receiving new puzzle state
              epochRef.current = msg.epoch;
              seqRef.current = msg.seq;
-             setHasUserInput(false); // Reset user input flag for new puzzle
+             // Check if puzzle already has letters to determine if user has input
+             const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
+             setHasUserInput(hasExistingLetters);
+             
+             // Record puzzle as started if this user hasn't started it yet and there are existing letters
+             if (hasExistingLetters) {
+               const puzzleSource = localStorage.getItem('bossword-puzzle-source');
+               const puzzleDate = localStorage.getItem('bossword-puzzle-date');
+               if (puzzleSource && puzzleDate) {
+                 void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
+               }
+             }
+             
+             // Set puzzle metadata for started tracking
+             const parsedRoom = parseRoomName(room);
+             if (parsedRoom) {
+               localStorage.setItem('bossword-puzzle-source', parsedRoom.source);
+               localStorage.setItem('bossword-puzzle-date', parsedRoom.date);
+             } else {
+               // Fallback to last known source/date if room name doesn't parse
+               const lastSource = localStorage.getItem('bossword-last-source');
+               const lastDate = localStorage.getItem('bossword-last-date');
+               if (lastSource) localStorage.setItem('bossword-puzzle-source', lastSource);
+               if (lastDate) localStorage.setItem('bossword-puzzle-date', lastDate);
+             }
             // persist
             const snapshotChats = (msg.chats || []).map(ch => ({
               from: ch.from,
@@ -551,6 +633,7 @@ else if (msg.type === "puzzle") {
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
             setLetters({}); 
+            setCellOwners({}); // Reset cell ownership when new puzzle is received
             resetTimer(); // Reset timer when new puzzle is received
             solveLoggedRef.current = null;
             // Mark state as loaded when puzzle is received
@@ -851,6 +934,8 @@ else if (msg.type === "puzzle") {
   const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
   const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
   const [hasUserInput, setHasUserInput] = useState(false);
+  const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
+  const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number}>>([]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -869,10 +954,32 @@ else if (msg.type === "puzzle") {
         startTimer();
       }
       setHasUserInput(true);
+      
+      // Record puzzle as started if this is the first letter entered
+      const isFirstLetter = !hasUserInput;
+      if (isFirstLetter) {
+        const puzzleSource = localStorage.getItem('bossword-puzzle-source');
+        const puzzleDate = localStorage.getItem('bossword-puzzle-date');
+        if (puzzleSource && puzzleDate) {
+          void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
+        }
+      }
     }
     lastActivityRef.current = Date.now();
     
     setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
+    
+    // Track which user filled this cell (only if adding a letter, not deleting)
+    if (val && val.trim() !== '') {
+      setCellOwners(prev => ({ ...prev, [`${r},${c}`]: selfId }));
+    } else {
+      // Remove ownership when cell is cleared
+      setCellOwners(prev => {
+        const next = { ...prev };
+        delete next[`${r},${c}`];
+        return next;
+      });
+    }
     // opId ensures idempotency if we retry
     const opId = nanoid();
     wsRef.current?.send(JSON.stringify({
@@ -881,7 +988,7 @@ else if (msg.type === "puzzle") {
       epoch: epochRef.current, // required; server will snapshot if stale
       r, c, val,
     }));
-  }, [selfId, send, startTimer, solvedPct]);
+  }, [selfId, send, startTimer, solvedPct, hasUserInput]);
 
   // Keyboard handling
   useEffect(() => {
@@ -1005,22 +1112,48 @@ else if (msg.type === "puzzle") {
     if (filled === total && total > 0) {
       // Grid is completely filled
       if (correct === total) {
-        // All correct - show success animation and pause timer only if user has just entered input
+        // All correct - calculate player contributions and show success animation
         if (hasUserInput) {
+          // Calculate player contributions
+          const contributions = new Map<string, number>();
+          Object.values(cellOwners).forEach(userId => {
+            contributions.set(userId, (contributions.get(userId) || 0) + 1);
+          });
+          
+          // Convert to array with names and sort by contribution count
+          const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
+            const user = roster.find(u => u.id === userId);
+            const userName = user ? canonicalName(userId, user.name) : (userId === selfId ? name : userId);
+            return { id: userId, name: userName, count };
+          }).sort((a, b) => b.count - a.count);
+          
+          setPlayerContributions(contributionsList);
           setShowCompletionFeedback('correct');
         }
         pauseTimer(); // Pause timer when puzzle is successfully completed
         
         // Log solve exactly once per epoch and play fanfare only if user has just entered input
         if (hasUserInput) {
+          // Get puzzle date for both logging and fanfare selection
+          const parsedRoom = parseRoomName(room);
+          const source = parsedRoom?.source || (localStorage.getItem('bossword-last-source') || 'unknown');
+          const date = parsedRoom?.date || (localStorage.getItem('bossword-last-date') || new Date().toISOString().slice(0,10));
+          
           try {
             const epoch = epochRef.current ? String(epochRef.current) : '';
             if (epoch && solveLoggedRef.current !== epoch) {
-              const parsedRoom = parseRoomName(room);
-              const source = parsedRoom?.source || (localStorage.getItem('bossword-last-source') || 'unknown');
-              const date = parsedRoom?.date || (localStorage.getItem('bossword-last-date') || new Date().toISOString().slice(0,10));
               // Generate deterministic solve ID based on user, epoch, source, and date to prevent duplicates
               const solveId = `${selfId}-${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
+              // Include all participants who were present during the solve
+              const participants = roster.map(user => ({
+                id: user.id,
+                name: canonicalName(user.id, user.name)
+              }));
+              // Ensure the current user is included in participants
+              const currentUserInRoster = participants.find(p => p.id === selfId);
+              if (!currentUserInRoster) {
+                participants.push({ id: selfId, name });
+              }
               wsRef.current?.send(JSON.stringify({
                 type: 'solved',
                 solveId,
@@ -1028,35 +1161,59 @@ else if (msg.type === "puzzle") {
                 source,
                 date,
                 seconds: timerElapsed,
-                name
+                name,
+                participants
               }));
-              setSolvedDatesForMe(prev => new Set(prev).add(date));
+              setSolvedDatesForMe(prev => {
+                const newMap = new Map(prev);
+                const solveType = participants.length > 1 ? 'friends' : 'solo';
+                newMap.set(date, solveType);
+                return newMap;
+              });
               solveLoggedRef.current = epoch;
             }
           } catch (err) {
             console.error('Failed to log solve:', err);
           }
           
-          // Play fanfare audio
+          // Play fanfare audio based on day of week
           try {
-            const audio = new Audio('/fanfare.mp3');
+            let fanfareFile = '/fanfare.mp3'; // default fallback
+            
+            // Try to determine day of week from puzzle date
+            if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
+              const puzzleDate = new Date(date + 'T00:00:00');
+              if (!isNaN(puzzleDate.getTime())) {
+                const dayOfWeek = puzzleDate.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+                // Map to fanfare files: Monday=1, Tuesday=2, ..., Sunday=7
+                const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
+                fanfareFile = `/fanfare${fanfareNumber}.mp3`;
+              }
+            }
+            
+            const audio = new Audio(fanfareFile);
             audio.volume = 0.7; // Set volume to 70%
             audio.play().catch(err => {
               console.log('Audio playback failed:', err);
+              // Fallback to default fanfare if specific one fails
+              if (fanfareFile !== '/fanfare.mp3') {
+                try {
+                  const fallbackAudio = new Audio('/fanfare.mp3');
+                  fallbackAudio.volume = 0.7;
+                  fallbackAudio.play().catch(() => {});
+                } catch {}
+              }
             });
           } catch (err) {
             console.log('Audio creation failed:', err);
           }
         }
         
-        setTimeout(() => {
-          setShowCompletionFeedback(null);
-          setHasUserInput(false); // Reset for next puzzle
-        }, 4000);
+        // Win message will stay open until user taps it (no auto-close timer)
       } else {
         // Some incorrect - show subtle error feedback
         setShowCompletionFeedback('incorrect');
-        setTimeout(() => setShowCompletionFeedback(null), 2000);
+        setTimeout(() => setShowCompletionFeedback(null), 1000);
       }
     } else {
       setShowCompletionFeedback(null);
@@ -1118,9 +1275,9 @@ try {
 
   const handleChangeRoom = () => {
     if (newRoomName.trim()) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("room", newRoomName.trim());
-      window.location.href = url.toString();
+      setRoom(newRoomName.trim());
+      setShowChangeRoomDialog(false);
+      setNewRoomName("");
     }
   };
 
@@ -1183,9 +1340,13 @@ try {
       
       resetTimer(); // Reset timer when new puzzle is downloaded
       setHasUserInput(false); // Reset user input flag for new puzzle
-      alert(`Successfully loaded ${source} puzzle for ${date}`);
+      // Open About puzzle dialog instead of showing alert
+      setShowAboutPuzzleDialog(true);
       localStorage.setItem('bossword-last-source', source);
       localStorage.setItem('bossword-last-date', date);
+      // Also set puzzle-specific keys for started tracking
+      localStorage.setItem('bossword-puzzle-source', source);
+      localStorage.setItem('bossword-puzzle-date', date);
       setFetchedDatesForMonth(prev => {
         const next = new Set(prev);
         if (date.startsWith(monthForCalendar)) next.add(date);
@@ -1437,10 +1598,19 @@ try {
                 
                 {/* Completion Feedback Overlay */}
                 {showCompletionFeedback && (
-                  <div className={cn(
-                    "absolute inset-0 flex items-center justify-center z-50 pointer-events-none",
-                    "transition-all duration-500 ease-in-out"
-                  )}>
+                  <div 
+                    className={cn(
+                      "absolute inset-0 flex items-center justify-center z-50",
+                      "transition-all duration-500 ease-in-out",
+                      showCompletionFeedback === 'correct' ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                    )}
+                    onClick={() => {
+                      if (showCompletionFeedback === 'correct') {
+                        setShowCompletionFeedback(null);
+                        setHasUserInput(false); // Reset for next puzzle
+                      }
+                    }}
+                  >
                     {/* Background overlay for correct completion */}
                     {showCompletionFeedback === 'correct' && (
                       <div className="absolute inset-0 bg-gradient-to-r from-green-400/20 via-blue-500/20 to-purple-600/20 animate-pulse" />
@@ -1474,6 +1644,19 @@ try {
                           <div className="text-lg font-semibold text-green-700 dark:text-green-300 mt-2">
                             Time: {formatTimer(timerElapsed)}
                           </div>
+                          {playerContributions.length > 1 && (
+                            <div className="mt-4 p-3 bg-green-100/50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-700">
+                              <div className="text-sm font-medium text-green-800 dark:text-green-200 mb-2">Team Effort!</div>
+                              <div className="space-y-1">
+                                {playerContributions.map((player, _index) => (
+                                  <div key={player.id} className="flex justify-between items-center text-sm">
+                                    <span className="text-green-700 dark:text-green-300">{player.name}</span>
+                                    <span className="font-medium text-green-800 dark:text-green-200">{player.count} cells</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <div className="flex justify-center space-x-2 text-lg">
                             <span className="animate-bounce" style={{ animationDelay: '0.1s' }}>🎊</span>
                             <span className="animate-bounce" style={{ animationDelay: '0.2s' }}>🎉</span>
@@ -1527,10 +1710,19 @@ try {
             
             {/* Completion Feedback Overlay */}
             {showCompletionFeedback && (
-              <div className={cn(
-                "absolute inset-0 flex items-center justify-center z-50 pointer-events-none",
-                "transition-all duration-500 ease-in-out"
-              )}>
+              <div 
+                className={cn(
+                  "absolute inset-0 flex items-center justify-center z-50",
+                  "transition-all duration-500 ease-in-out",
+                  showCompletionFeedback === 'correct' ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                )}
+                onClick={() => {
+                  if (showCompletionFeedback === 'correct') {
+                    setShowCompletionFeedback(null);
+                    setHasUserInput(false); // Reset for next puzzle
+                  }
+                }}
+              >
                 {/* Background overlay for correct completion */}
                 {showCompletionFeedback === 'correct' && (
                   <div className="absolute inset-0 bg-gradient-to-r from-green-400/20 via-blue-500/20 to-purple-600/20 animate-pulse" />
@@ -1563,6 +1755,19 @@ try {
                       <div className="text-lg font-semibold text-green-700 dark:text-green-300 mt-2">
                         Time: {formatTimer(timerElapsed)}
                       </div>
+                      {playerContributions.length > 1 && (
+                        <div className="mt-4 p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
+                          <div className="text-sm font-semibold text-green-800 dark:text-green-200 mb-2">Team Effort!</div>
+                          <div className="space-y-1">
+                            {playerContributions.map((player, index) => (
+                              <div key={index} className="text-xs text-green-700 dark:text-green-300 flex justify-between">
+                                <span>{player.name}</span>
+                                <span>{player.count} cells</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <div className="flex justify-center space-x-2 text-lg">
                         <span className="animate-bounce" style={{ animationDelay: '0.1s' }}>🎊</span>
                         <span className="animate-bounce" style={{ animationDelay: '0.2s' }}>🎉</span>
@@ -1842,8 +2047,10 @@ try {
       <Dialog open={showFetchPuzzleDialog} onOpenChange={(o) => {
         setShowFetchPuzzleDialog(o);
         if (o) {
-          void refreshCalendarDots();
-          void refreshMySolvesForMonth();
+          const currentSource = selectedSource || localStorage.getItem('bossword-last-source') || 'lat';
+          void refreshCalendarDots(currentSource, monthForCalendar);
+          void refreshStartedDatesForMe(currentSource, monthForCalendar);
+          void refreshMySolvesForMonth(currentSource, monthForCalendar);
         }
       }}>
         <DialogContent>
@@ -1853,7 +2060,7 @@ try {
           <div className="space-y-4">
             <div>
               <label className="text-sm font-medium">Source</label>
-              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('bossword-last-source', v); void refreshCalendarDots(v, monthForCalendar); }}>
+              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('bossword-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); }}>
                 <SelectTrigger>
                   <span className="text-left">
                     {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
@@ -1877,9 +2084,10 @@ try {
               />
               <CalendarMini
                 month={monthForCalendar}
-                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); }}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); }}
                 onPickDate={(d) => { setSelectedDate(d); }}
                 fetchedDates={fetchedDatesForMonth}
+                startedDatesForMe={startedDatesForMe}
                 solvedDatesForMe={solvedDatesForMe}
               />
             </div>
@@ -1925,6 +2133,23 @@ try {
               <h4 className="font-semibold text-sm text-muted-foreground mb-1">Dimensions</h4>
               <p className="text-sm">{puzzle.rows} × {puzzle.cols}</p>
             </div>
+            {(() => {
+              const puzzleDate = localStorage.getItem('bossword-last-date');
+              const puzzleSource = localStorage.getItem('bossword-last-source');
+              if (puzzleDate && puzzleSource) {
+                const date = new Date(puzzleDate + 'T00:00:00');
+                const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const dayOfWeek = !isNaN(date.getTime()) ? dayNames[date.getDay()] : 'Unknown';
+                const sourceName = PUZZLE_SOURCES.find(s => s.value === puzzleSource)?.label || puzzleSource;
+                return (
+                  <div>
+                    <h4 className="font-semibold text-sm text-muted-foreground mb-1">Publication</h4>
+                    <p className="text-sm">{sourceName} - {puzzleDate} ({dayOfWeek})</p>
+                  </div>
+                );
+              }
+              return null;
+            })()}
             {puzzle.notes && (
               <div>
                 <h4 className="font-semibold text-sm text-muted-foreground mb-1">Notes</h4>
@@ -2415,13 +2640,14 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
 }
 
 function CalendarMini({
-  month, onMonthChange, onPickDate, fetchedDates, solvedDatesForMe
+  month, onMonthChange, onPickDate, fetchedDates, startedDatesForMe, solvedDatesForMe
 }:{
   month: string;
   onMonthChange: (m: string)=>void;
   onPickDate: (d: string)=>void;
   fetchedDates: Set<string>;
-  solvedDatesForMe: Set<string>;
+  startedDatesForMe: Set<string>;
+  solvedDatesForMe: Map<string, 'solo' | 'friends'>;
 }) {
   const [y, m] = month.split('-').map(Number);
   const first = new Date(y, m-1, 1);
@@ -2460,9 +2686,23 @@ function CalendarMini({
         {weeks.flat().map((d, i) => {
           const dateStr = d ? `${month}-${String(d).padStart(2,'0')}` : '';
           const fetched = d ? fetchedDates.has(dateStr) : false;
-          const solved = d ? solvedDatesForMe.has(dateStr) : false;
+          const started = d ? startedDatesForMe.has(dateStr) : false;
+          const solveType = d ? solvedDatesForMe.get(dateStr) : null;
           const today = new Date().toISOString().slice(0, 10);
           const isFuture = d && dateStr > today;
+          
+          // Determine dot color based on status (priority: solved > started > fetched)
+          let dotColor = "bg-border"; // default (no status)
+          if (solveType === 'solo') {
+            dotColor = "bg-blue-500"; // solved
+          } else if (solveType === 'friends') {
+            dotColor = "bg-green-500"; // solved w/ friends
+          } else if (started) {
+            dotColor = "bg-red-500"; // started (user input)
+          } else if (fetched) {
+            dotColor = "bg-orange-500"; // fetched only
+          }
+          
           return (
             <button
               key={i}
@@ -2478,9 +2718,8 @@ function CalendarMini({
             >
               {d ?? ''}
               {d && (
-                <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center gap-1">
-                  <span className={cn("w-1.5 h-1.5 rounded-full", fetched ? "bg-blue-500" : "bg-border")} />
-                  <span className={cn("w-1.5 h-1.5 rounded-full", solved ? "bg-green-500" : "bg-border")} />
+                <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center">
+                  <span className={cn("w-1.5 h-1.5 rounded-full", dotColor)} />
                 </span>
               )}
             </button>
@@ -2488,8 +2727,9 @@ function CalendarMini({
         })}
       </div>
       <div className="flex items-center gap-3 px-3 pb-3 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> started</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> solved by you</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500 inline-block" /> started</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> solved</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> solved w/ friends</span>
       </div>
     </div>
   );
