@@ -80,6 +80,15 @@ CREATE TABLE IF NOT EXISTS started (
   at INTEGER NOT NULL,
   UNIQUE(user_id, source, date)
 );
+CREATE TABLE IF NOT EXISTS user_puzzle_states (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  puzzle_id TEXT NOT NULL,
+  cells_json TEXT NOT NULL,  -- JSON array of cell states
+  timer_seconds INTEGER DEFAULT 0,
+  last_updated INTEGER NOT NULL,
+  UNIQUE(user_id, puzzle_id)
+);
 `);
 
 // in-memory presence only
@@ -110,7 +119,7 @@ function presenceState(roomId) {
 }
 
 function pushPresence(roomId) {
-    broadcast(roomId, { type: 'presence_state', users: presenceState(roomId) });
+    broadcast(roomId, { type: 'presence_state', room: roomId, users: presenceState(roomId) });
 }
 
 function getRoomRow(roomId) {
@@ -162,16 +171,78 @@ function chatsForRoom(roomId, limit = 200) {
                      ORDER BY at ASC LIMIT ?`).all(roomId, limit);
 }
 
-function snapshot(roomId) {
+// Generate unique puzzle identifier from puzzle metadata
+function getPuzzleId(puzzle) {
+    const title = puzzle.title || 'untitled';
+    const author = puzzle.author || 'unknown';
+    const copyright = puzzle.copyright || '';
+    // Create a stable hash-like identifier
+    return `${title}|${author}|${copyright}`.toLowerCase().replace(/[^a-z0-9|]/g, '_');
+}
+
+// Save current user's puzzle state
+function saveUserPuzzleState(userId, puzzleId, cells, timerSeconds = 0) {
+    if (!userId || !puzzleId) return;
+    
+    const cellsJson = JSON.stringify(cells || []);
+    const stateId = randomUUID();
+    
+    db.prepare(`
+        INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, timer_seconds, last_updated)
+        VALUES(?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+            cells_json = excluded.cells_json,
+            timer_seconds = excluded.timer_seconds,
+            last_updated = excluded.last_updated
+    `).run(stateId, userId, puzzleId, cellsJson, timerSeconds, Date.now());
+}
+
+// Load user's saved puzzle state
+function loadUserPuzzleState(userId, puzzleId) {
+    if (!userId || !puzzleId) return null;
+    
+    const state = db.prepare(`
+        SELECT cells_json, timer_seconds FROM user_puzzle_states
+        WHERE user_id = ? AND puzzle_id = ?
+    `).get(userId, puzzleId);
+    
+    if (!state) return null;
+    
+    try {
+        return {
+            cells: JSON.parse(state.cells_json),
+            timerSeconds: state.timer_seconds || 0
+        };
+    } catch (e) {
+        console.error('Error parsing saved puzzle state:', e);
+        return null;
+    }
+}
+
+function snapshot(roomId, userId = null) {
     const roomRow = createRoomIfMissing(roomId);
+    const puzzle = JSON.parse(roomRow.puzzle_json);
+    
+    let timerSeconds = 0;
+    
+    // If user is provided, try to get their saved timer state for this puzzle
+    if (userId) {
+        const puzzleId = getPuzzleId(puzzle);
+        const savedState = loadUserPuzzleState(userId, puzzleId);
+        if (savedState) {
+            timerSeconds = savedState.timerSeconds || 0;
+        }
+    }
+    
     return {
         type: 'snapshot',
         room: roomId,
         epoch: roomRow.epoch,
         seq: roomRow.seq,
-        puzzle: JSON.parse(roomRow.puzzle_json),
+        puzzle: puzzle,
         letters: lettersForRoom(roomId),
         chats: chatsForRoom(roomId),
+        timerSeconds: timerSeconds,
     };
 }
 
@@ -208,11 +279,52 @@ function commitOp(roomId, type, payload, userId, opId) {
             console.log(`[DEBUG] Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle } = payload;
+            
+            // Save current user's puzzle state before loading new puzzle
+            if (userId) {
+                const currentRoom = getRoomRow(roomId);
+                if (currentRoom && currentRoom.puzzle_json) {
+                    try {
+                        const currentPuzzle = JSON.parse(currentRoom.puzzle_json);
+                        const currentPuzzleId = getPuzzleId(currentPuzzle);
+                        const currentCells = lettersForRoom(roomId);
+                        
+                        // Get timer from payload if provided, otherwise default to 0
+                        const timerSeconds = payload.timerSeconds || 0;
+                        
+                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, timerSeconds);
+                    } catch (e) {
+                        console.error('Error saving current puzzle state:', e);
+                    }
+                }
+            }
+            
             // new epoch, clear letters, write puzzle
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ? WHERE id = ?`)
                 .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), roomId);
+            
+            // Try to restore user's saved state for this puzzle
+            if (userId) {
+                const newPuzzleId = getPuzzleId(puzzle);
+                const savedState = loadUserPuzzleState(userId, newPuzzleId);
+                
+                if (savedState && savedState.cells) {
+                    // Restore saved cell values
+                    // savedState.cells is an object with "r,c" keys mapping to values
+                    for (const [key, val] of Object.entries(savedState.cells)) {
+                        if (val && val.trim()) {
+                            const [r, c] = key.split(',').map(Number);
+                            db.prepare(`
+                                INSERT INTO cells(room_id, r, c, val, updated_seq) 
+                                VALUES(?,?,?,?,?)
+                            `).run(roomId, r, c, val, nextSeq);
+                        }
+                    }
+                }
+            }
+            
             // record op
             db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
                 .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
@@ -463,7 +575,7 @@ wss.on('connection', (ws, req) => {
 
             roomSet(room).add(client);
             // authoritative snapshot
-            ws.send(JSON.stringify(snapshot(room)));
+            ws.send(JSON.stringify(snapshot(room, client.user?.id)));
             // broadcast presence (incl. sender)
             pushPresence(room);
             return;
@@ -478,7 +590,7 @@ wss.on('connection', (ws, req) => {
             console.log(`[DEBUG] Room row for ${client.room}:`, roomRow);
             if (!roomRow || roomRow.epoch !== epoch) {
                 console.log(`[DEBUG] Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
-                ws.send(JSON.stringify(snapshot(client.room)));
+                ws.send(JSON.stringify(snapshot(client.room, client.user?.id)));
                 return;
             }
             const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
@@ -495,7 +607,7 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'op:load_puzzle') {
             const { opId, puzzle } = msg;
             const res = commitOp(client.room, 'load_puzzle', { puzzle }, client.user?.id, opId);
-            const snap = snapshot(client.room); // picks up new epoch and seq, empty letters
+            const snap = snapshot(client.room, client.user?.id); // picks up new epoch and seq, restored letters
             broadcast(client.room, { type: 'epoch', ...snap }, ws);
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));
             return;
@@ -503,14 +615,14 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'op:reset_puzzle') {
             const { opId } = msg;
             const res = commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
-            const snap = snapshot(client.room); // new epoch + cleared letters
+            const snap = snapshot(client.room, client.user?.id); // new epoch + cleared letters
             broadcast(client.room, { type: 'epoch', ...snap });
             return;
         }
 
         if (msg.type === 'state') {
             // client asked for a fresh snapshot (manual resync)
-            ws.send(JSON.stringify(snapshot(client.room)));
+            ws.send(JSON.stringify(snapshot(client.room, client.user?.id)));
             return;
         }
 
@@ -533,6 +645,7 @@ wss.on('connection', (ws, req) => {
             // broadcast to EVERYONE (incl. sender) with authoritative name
             const payload = {
                 type: 'chat',
+                room: client.room,
                 opId: chatId,
                 from: client.user?.id || client.id,
                 name: client.user?.name || 'Player',
@@ -568,11 +681,31 @@ wss.on('connection', (ws, req) => {
             return;
         }
 
+        if (msg.type === 'timer_update') {
+            // Save timer state for current user and puzzle
+            if (client.user?.id && client.room) {
+                const roomRow = getRoomRow(client.room);
+                if (roomRow && roomRow.puzzle_json) {
+                    try {
+                        const puzzle = JSON.parse(roomRow.puzzle_json);
+                        const puzzleId = getPuzzleId(puzzle);
+                        const currentCells = lettersForRoom(client.room);
+                        const timerSeconds = Math.max(0, Number(msg.seconds || 0));
+                        
+                        saveUserPuzzleState(client.user.id, puzzleId, currentCells, timerSeconds);
+                    } catch (e) {
+                        console.error('Error saving timer state:', e);
+                    }
+                }
+            }
+            return;
+        }
+
         if (msg.type === 'user_update') {
             client.user = msg.user || client.user;
             pushPresence(client.room);
             // also tell others immediately
-            broadcast(client.room, { type: 'user_update', user: client.user }, ws);
+            broadcast(client.room, { type: 'user_update', room: client.room, user: client.user }, ws);
             return;
         }
     });

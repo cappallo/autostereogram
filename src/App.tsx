@@ -77,8 +77,8 @@ type WSIncoming =
   | { type: "presence_state"; users: PresenceUser[] }
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number; chats?: ChatWire[] }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: number; seq: number; chats?: ChatWire[] }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser };
@@ -336,6 +336,24 @@ export default function App() {
     localStorage.setItem("crossoff-last-room", room);
   }, [room]);
 
+  // Persist the PREVIOUS room's timer (letters are server-authoritative only)
+  const prevRoomRef = useRef(room);
+  useEffect(() => {
+    const prev = prevRoomRef.current;
+    if (prev !== room) {
+      // finalize and store previous room timer
+      try {
+        const finalized =
+          timerIsRunning && timerStartTime != null
+            ? Math.floor((Date.now() - timerStartTime) / 1000)
+            : timerElapsed;
+        localStorage.setItem(`crossoff-timer-elapsed-${prev}`, String(Math.max(0, finalized | 0)));
+      } catch {}
+      prevRoomRef.current = room;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room]);
+
   // Reset state when room changes to avoid showing stale data
   useEffect(() => {
     console.log(`[DEBUG] Room changed to: ${room}`);
@@ -432,14 +450,20 @@ export default function App() {
   const gridRef = useRef<HTMLDivElement>(null);
   const chatScrollRefDesktop = useRef<HTMLDivElement>(null);
   const chatScrollRefMobile = useRef<HTMLDivElement>(null);
+  // Sentinels that reliably autoscroll inside shadcn ScrollArea viewports
+  const chatEndDesktopRef = useRef<HTMLDivElement>(null);
+  const chatEndMobileRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const epochRef = useRef<number | null>(null);
+  const epochRef = useRef<string | null>(null);
   const seqRef = useRef<number | null>(null);
   const lastSeenChatAtRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(Date.now());
   const solveLoggedRef = useRef<string | null>(null); // keyed by epoch
   const [chatToasts, setChatToasts] = useState<{ id: string; name: string; text: string }[]>([]);
+  // Track the "current room" for message gating
+  const roomRef = useRef(room);
+  useEffect(() => { roomRef.current = room; }, [room]);
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: (localStorage.getItem("rcw_name") || "").trim() || "" }));
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
@@ -585,6 +609,12 @@ function canonicalName(id: string, incoming?: string) {
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
+          
+          // Gate incoming messages by current socket instance and room to prevent handling stale packets after a room switch
+          if (ws !== wsRef.current || roomRef.current !== room) {
+            console.log('[DEBUG] Ignoring stale message from previous socket/room');
+            return;
+          }
           if (msg.type === "snapshot" || msg.type === "epoch") {
              console.log(`[DEBUG] Received ${msg.type} message for room ${room}`);
              console.log(`[DEBUG] Server letters:`, msg.letters);
@@ -634,9 +664,7 @@ function canonicalName(id: string, incoming?: string) {
             // mark last seen so we don't toast the backlog
             const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
             lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
-            console.log(`[DEBUG] Saving letters to localStorage for room ${room}:`, msg.letters || {});
-            localStorage.setItem(`crossoff-letters-${room}`, JSON.stringify(msg.letters || {}));
-            console.log(`[DEBUG] Letters saved to localStorage successfully`);
+
             // Don't reset timer here - only reset on explicit user actions
             setIsLoading(false);
             return;
@@ -655,9 +683,6 @@ function canonicalName(id: string, incoming?: string) {
                 console.log(`[DEBUG] Previous letters state:`, prev);
                 const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
                 console.log(`[DEBUG] New letters state:`, next);
-                console.log(`[DEBUG] Saving updated letters to localStorage for room ${room}`);
-                localStorage.setItem(`crossoff-letters-${room}`, JSON.stringify(next));
-                console.log(`[DEBUG] Letters saved to localStorage after commit`);
                 return next;
               });
             }
@@ -822,10 +847,8 @@ else if (msg.type === "puzzle") {
 
   // Chat autoscroll (desktop + mobile panes)
   useEffect(() => {
-    const a = chatScrollRefDesktop.current;
-    const b = chatScrollRefMobile.current;
-    if (a) a.scrollTop = a.scrollHeight;
-    if (b) b.scrollTop = b.scrollHeight;
+    chatEndDesktopRef.current?.scrollIntoView({ behavior: 'smooth' });
+    chatEndMobileRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chat.length]);
 
   // Format timer display
@@ -1036,6 +1059,12 @@ else if (msg.type === "puzzle") {
   }, [puzzle, letters]);
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
+    // Don't allow input until we're synced with server epoch
+    if (epochRef.current === null) {
+      console.log('[DEBUG] Ignoring input - not synced with server epoch yet');
+      return;
+    }
+    
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     
     // Start timer when a letter is entered (not when deleting) and puzzle is not already solved
@@ -1341,11 +1370,10 @@ try {
     try { 
       const buf = await file.arrayBuffer(); 
       const parsed = parsePuz(buf); 
-      // Send op:load_puzzle message with opId and current epoch
+      // Send op:load_puzzle message with opId
       send({ 
         type: "op:load_puzzle", 
         opId: nanoid(), 
-        epoch: epochRef.current, 
         puzzle: parsed 
       });      
       resetTimer(); // Reset timer when new puzzle is loaded
@@ -1415,7 +1443,6 @@ try {
       send({ 
         type: "op:load_puzzle", 
         opId: nanoid(), 
-        epoch: epochRef.current, 
         puzzle: parsed 
       });
       
@@ -1956,6 +1983,7 @@ try {
                         </div>
                       </div>
                     ))}
+                    <div ref={chatEndDesktopRef} />
                   </div>
                 </ScrollArea>
                 <ChatInput onSend={(t) => t && sendChat(t)} />
@@ -2001,6 +2029,7 @@ try {
                         </div>
                       </div>
                     ))}
+                    <div ref={chatEndMobileRef} />
                   </div>
                 </ScrollArea>
                 <ChatInput onSend={(t) => t && sendChat(t)} />
