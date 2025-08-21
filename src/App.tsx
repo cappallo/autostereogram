@@ -44,7 +44,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3 } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -846,10 +846,25 @@ else if (msg.type === "puzzle") {
     return () => clearInterval(t);
   }, [timerIsRunning, pauseTimer]);
 
-  // Chat autoscroll (desktop + mobile panes)
+  // Chat autoscroll (only scroll chat viewports, not the page)
   useEffect(() => {
-    chatEndDesktopRef.current?.scrollIntoView({ behavior: 'smooth' });
-    chatEndMobileRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const scrollToBottom = (endRef: { current: HTMLDivElement | null }) => {
+      const el = endRef.current;
+      if (!el) return;
+      const viewport = el.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null;
+      if (viewport) {
+        viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' });
+      } else {
+        // Fallback: keep prior behavior within nearest container
+        el.scrollIntoView({ behavior: 'smooth', block: 'end', inline: 'nearest' });
+      }
+    };
+    const isLg = window.matchMedia('(min-width: 1024px)').matches;
+    if (isLg) {
+      scrollToBottom(chatEndDesktopRef);
+    } else {
+      scrollToBottom(chatEndMobileRef);
+    }
   }, [chat.length]);
 
   // Format timer display
@@ -1597,6 +1612,14 @@ try {
                       >
                         <RotateCcw className="size-4 mr-2" />
                         Reset puzzle
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { setChat([]); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Trash2 className="size-4 mr-2" />
+                        Clear chat
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
