@@ -55,6 +55,23 @@ CREATE TABLE IF NOT EXISTS chats (
   text TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS solves (
+  solve_id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  epoch TEXT NOT NULL,
+  user_id TEXT,
+  name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,        -- YYYY-MM-DD
+  seconds INTEGER NOT NULL,  -- total solve time in seconds
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fetches (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,        -- YYYY-MM-DD
+  at INTEGER NOT NULL
+);
 `);
 
 // in-memory presence only
@@ -259,6 +276,13 @@ server.on('request', async (req, res) => {
                                 // Clean up the downloaded file
                                 fs.unlinkSync(puzzleFile);
                             } else {
+
+                                // Best-effort: mark this date/source as "fetched" for calendar dots
+                                try {
+                                    db.prepare(`INSERT INTO fetches(id, source, date, at)
+                                              VALUES(?,?,?,?)`)
+                                        .run(randomUUID(), String(source), String(date), Date.now());
+                                } catch { }
                                 res.writeHead(500, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({
                                     error: 'Puzzle file not found after download'
@@ -295,6 +319,54 @@ server.on('request', async (req, res) => {
     }
 
     // Default 404 response
+    // ---- Stats: list solves (optionally filtered) ----
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/solves') {
+        try {
+            const { user_id, source } = parsedUrl.query || {};
+            const where = [];
+            const params = [];
+            if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
+            if (source) { where.push(`source = ?`); params.push(String(source)); }
+            const sql = `
+              SELECT solve_id as id, room_id, epoch, user_id, name, source, date, seconds, at
+              FROM solves
+              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+              ORDER BY at DESC
+              LIMIT 1000`;
+            const rows = db.prepare(sql).all(...params);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ solves: rows }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
+    // ---- Fetched markers for calendar dots ----
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/fetches') {
+        try {
+            const { source, month } = parsedUrl.query || {};
+            const where = [];
+            const params = [];
+            if (source) { where.push(`source = ?`); params.push(String(source)); }
+            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
+            const sql = `
+              SELECT source, date, at
+              FROM fetches
+              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+              ORDER BY date DESC
+              LIMIT 1000`;
+            const rows = db.prepare(sql).all(...params);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ fetches: rows }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not Found');
 });
@@ -389,6 +461,31 @@ wss.on('connection', (ws, req) => {
                 at: Number(msg.at) || Date.now()
             };
             broadcast(client.room, payload); // no exceptWs → includes sender
+            return;
+        }
+
+        // Client reports a successful solve; store once (idempotent)
+        if (msg.type === 'solved') {
+            const solveId = msg.solveId || randomUUID();
+            const seen = db.prepare(`SELECT 1 FROM solves WHERE solve_id = ?`).get(solveId);
+            if (!seen) {
+                const roomId = client.room;
+                const name = (msg.name || client.user?.name || 'Player').toString().trim().slice(0, 50);
+                const source = String(msg.source || 'unknown');
+                const date = String(msg.date || '1970-01-01');
+                const roomRow = getRoomRow(roomId);
+                const epoch = String(msg.epoch || roomRow?.epoch || '');
+                const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
+                db.prepare(`INSERT INTO solves(
+                              solve_id, room_id, epoch, user_id, name,
+                              source, date, seconds, at
+                            ) VALUES (?,?,?,?,?,?,?,?,?)`)
+                    .run(
+                        solveId, roomId, epoch, client.user?.id || client.id, name,
+                        source, date, seconds, Date.now()
+                    );
+            }
+            // No broadcast necessary
             return;
         }
 

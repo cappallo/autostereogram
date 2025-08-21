@@ -44,11 +44,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Download, Info } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 
 const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 
@@ -176,6 +176,35 @@ const PUZZLE_SOURCES = [
   { value: "pzm", label: "Puzzmo" },
 ];
 
+// Helper functions for API calls
+async function fetchJSON(url: string) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function getFetchDots(source: string, month: string): Promise<Set<string>> {
+  try {
+    const j = await fetchJSON(`/api/fetches?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
+    return new Set((j.fetches || []).map((f: any) => f.date));
+  } catch {
+    return new Set<string>();
+  }
+}
+
+async function getSolvedDatesForMe(userId: string, month: string): Promise<Set<string>> {
+  try {
+    const j = await fetchJSON(`/api/solves?user_id=${encodeURIComponent(userId)}`);
+    const set = new Set<string>();
+    for (const s of (j.solves || [])) {
+      if (s.date && s.date.startsWith(month)) set.add(s.date);
+    }
+    return set;
+  } catch {
+    return new Set<string>();
+  }
+}
+
 // Parse room name to extract source and date (e.g., "lat20250528" -> { source: "lat", date: "2025-05-27" })
 function parseRoomName(roomName: string): { source: string; date: string } | null {
   // Match pattern: source + YYYYMMDD
@@ -212,8 +241,16 @@ export default function App() {
   const { theme: _theme } = useTheme();
   // Room + identity
   const room = useMemo(() => {
-    const url = new URL(window.location.href); let r = url.searchParams.get("room");
-    if (!r) { r = "default"; url.searchParams.set("room", r); history.replaceState(null, "", url.toString()); }
+    const url = new URL(window.location.href); 
+    let r = url.searchParams.get("room");
+    if (!r) { 
+      // Try to get last room from localStorage, default to 'default'
+      r = localStorage.getItem("bossword-last-room") || "default"; 
+      url.searchParams.set("room", r); 
+      history.replaceState(null, "", url.toString()); 
+    }
+    // Save current room to localStorage
+    localStorage.setItem("bossword-last-room", r);
     return r;
   }, []);
   const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
@@ -249,10 +286,14 @@ export default function App() {
   const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
+  const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [selectedSource, setSelectedSource] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
+  const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0,7)); // YYYY-MM
+  const [fetchedDatesForMonth, setFetchedDatesForMonth] = useState<Set<string>>(new Set());
+  const [solvedDatesForMe, setSolvedDatesForMe] = useState<Set<string>>(new Set());
   
   // Timer state management with persistence
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
@@ -263,12 +304,29 @@ export default function App() {
   const [timerIsRunning, setTimerIsRunning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const chatScrollRefDesktop = useRef<HTMLDivElement>(null);
+  const chatScrollRefMobile = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const epochRef = useRef<number | null>(null);
   const seqRef = useRef<number | null>(null);
+  const lastSeenChatAtRef = useRef<number>(0);
+  const lastActivityRef = useRef<number>(Date.now());
+  const solveLoggedRef = useRef<string | null>(null); // keyed by epoch
+  const [chatToasts, setChatToasts] = useState<{ id: string; name: string; text: string }[]>([]);
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: (localStorage.getItem("rcw_name") || "").trim() || "" }));
+const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
+  const source = src ?? (selectedSource || localStorage.getItem('bossword-last-source') || 'lat');
+  const month = mon ?? monthForCalendar;
+  const set = await getFetchDots(source, month);
+  setFetchedDatesForMonth(set);
+}, [selectedSource, monthForCalendar]);
+const refreshMySolvesForMonth = useCallback(async (mon?: string) => {
+  const month = mon ?? monthForCalendar;
+  const set = await getSolvedDatesForMe(selfId, month);
+  setSolvedDatesForMe(set);
+}, [selfId, monthForCalendar]);
 
 function canonicalName(id: string, incoming?: string) {
   const clean = (incoming || "").trim();
@@ -306,6 +364,8 @@ function canonicalName(id: string, incoming?: string) {
       if (interval) clearInterval(interval);
     };
   }, [timerIsRunning, timerStartTime]);
+
+
 
   useEffect(() => { 
     localStorage.setItem("rcw_name", name);
@@ -383,18 +443,23 @@ function canonicalName(id: string, incoming?: string) {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
           if (msg.type === "snapshot" || msg.type === "epoch") {
-            const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
-            setPuzzle(sanitizedPuzzle);
-            setLetters(msg.letters || {});
-            epochRef.current = msg.epoch;
-            seqRef.current = msg.seq;
+             const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
+             setPuzzle(sanitizedPuzzle);
+             setLetters(msg.letters || {});
+             epochRef.current = msg.epoch;
+             seqRef.current = msg.seq;
+             setHasUserInput(false); // Reset user input flag for new puzzle
             // persist
-            setChat((msg.chats || []).map(ch => ({
-  from: ch.from,
-  name: ch.name || roster.find(u => u.id === ch.from)?.name || ch.from,
-  text: ch.text,
-  at: ch.at
-})));
+            const snapshotChats = (msg.chats || []).map(ch => ({
+              from: ch.from,
+              name: ch.name || roster.find(u => u.id === ch.from)?.name || ch.from,
+              text: ch.text,
+              at: ch.at
+            }));
+            setChat(snapshotChats);
+            // mark last seen so we don't toast the backlog
+            const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
+            lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
             localStorage.setItem(`bossword-letters-${room}`, JSON.stringify(msg.letters || {}));
             // Don't reset timer here - only reset on explicit user actions
             setIsLoading(false);
@@ -462,7 +527,16 @@ else if (msg.type === "chat") {
     const nameResolved = canonicalName(m.from, m.name);
     // cache it too
     setNameBook(nb => (nb[m.from] === nameResolved ? nb : { ...nb, [m.from]: nameResolved }));
-    return [...prev, { from: m.from, name: nameResolved, text: m.text, at: m.at }];
+    const next = [...prev, { from: m.from, name: nameResolved, text: m.text, at: m.at }];
+    if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
+      const toastId = `${m.from}-${m.at}`;
+      setChatToasts(q => [...q, { id: toastId, name: nameResolved, text: m.text }]);
+      setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
+      triggerHapticFeedback('light');
+      lastSeenChatAtRef.current = m.at;
+    }
+    lastActivityRef.current = Date.now();
+    return next;
   });
 }
 
@@ -472,6 +546,7 @@ else if (msg.type === "puzzle") {
             setPuzzle(np); 
             setLetters({}); 
             resetTimer(); // Reset timer when new puzzle is received
+            solveLoggedRef.current = null;
             // Mark state as loaded when puzzle is received
             setIsLoading(false);
           }
@@ -529,6 +604,63 @@ else if (msg.type === "puzzle") {
     localStorage.removeItem(`bossword-timer-elapsed-${room}`);
   }, [room]);
 
+  // Global activity tracking & visibility pause
+  useEffect(() => {
+    const markActive = () => { lastActivityRef.current = Date.now(); };
+    const resumeOnIntent = () => {
+      lastActivityRef.current = Date.now();
+      if (!timerIsRunning && timerElapsed > 0 && document.visibilityState === 'visible') {
+        // Don't resume timer if puzzle is already solved
+        const total = puzzle.grid.filter((c) => !c.block).length;
+        let filled = 0, correct = 0;
+        for (const cell of puzzle.grid) {
+          if (cell.block) continue;
+          const k = keyOf(cell.r, cell.c);
+          const l = letters[k];
+          if (l && l !== " ") filled++;
+          if (l && cell.sol && l === cell.sol) correct++;
+        }
+        const isAlreadySolved = filled === total && correct === total && total > 0;
+        if (!isAlreadySolved) {
+          startTimer();
+        }
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') pauseTimer();
+    };
+    window.addEventListener('pointerdown', resumeOnIntent, { passive: true });
+    window.addEventListener('keydown', resumeOnIntent);
+    window.addEventListener('visibilitychange', onVis);
+    window.addEventListener('mousemove', markActive, { passive: true });
+    window.addEventListener('wheel', markActive, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', resumeOnIntent);
+      window.removeEventListener('keydown', resumeOnIntent);
+      window.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('mousemove', markActive);
+      window.removeEventListener('wheel', markActive);
+    };
+  }, [timerIsRunning, timerElapsed, startTimer, pauseTimer, puzzle, letters]);
+
+  // Inactivity watchdog: pause after 60s of no real interaction
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!timerIsRunning) return;
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (idleMs >= 60_000) pauseTimer();
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [timerIsRunning, pauseTimer]);
+
+  // Chat autoscroll (desktop + mobile panes)
+  useEffect(() => {
+    const a = chatScrollRefDesktop.current;
+    const b = chatScrollRefMobile.current;
+    if (a) a.scrollTop = a.scrollHeight;
+    if (b) b.scrollTop = b.scrollHeight;
+  }, [chat.length]);
+
   // Format timer display
   const formatTimer = useCallback((seconds: number) => {
     const hours = Math.floor(seconds / 3600);
@@ -561,10 +693,16 @@ else if (msg.type === "puzzle") {
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     
-    // Start timer when a letter is entered (not when deleting)
+    // Start timer when a letter is entered (not when deleting) and puzzle is not already solved
     if (val && val.trim() !== '') {
-      startTimer();
+      const { filled, total, correct } = solvedPct;
+      const isAlreadySolved = filled === total && correct === total && total > 0;
+      if (!isAlreadySolved) {
+        startTimer();
+      }
+      setHasUserInput(true);
     }
+    lastActivityRef.current = Date.now();
     
     setLetters(prev => ({ ...prev, [`${r},${c}`]: val })); // optimistic
     // opId ensures idempotency if we retry
@@ -822,6 +960,7 @@ else if (msg.type === "puzzle") {
 
   const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
   const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
+  const [hasUserInput, setHasUserInput] = useState(false);
 
   const solvedPct = useMemo(() => {
     const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -856,22 +995,54 @@ else if (msg.type === "puzzle") {
     if (filled === total && total > 0) {
       // Grid is completely filled
       if (correct === total) {
-        // All correct - show success animation and pause timer
-        setShowCompletionFeedback('correct');
+        // All correct - show success animation and pause timer only if user has just entered input
+        if (hasUserInput) {
+          setShowCompletionFeedback('correct');
+        }
         pauseTimer(); // Pause timer when puzzle is successfully completed
         
-        // Play fanfare audio
-        try {
-          const audio = new Audio('/fanfare.mp3');
-          audio.volume = 0.7; // Set volume to 70%
-          audio.play().catch(err => {
-            console.log('Audio playback failed:', err);
-          });
-        } catch (err) {
-          console.log('Audio creation failed:', err);
+        // Log solve exactly once per epoch and play fanfare only if user has just entered input
+        if (hasUserInput) {
+          try {
+            const epoch = epochRef.current ? String(epochRef.current) : '';
+            if (epoch && solveLoggedRef.current !== epoch) {
+              const parsedRoom = parseRoomName(room);
+              const source = parsedRoom?.source || (localStorage.getItem('bossword-last-source') || 'unknown');
+              const date = parsedRoom?.date || (localStorage.getItem('bossword-last-date') || new Date().toISOString().slice(0,10));
+              // Generate deterministic solve ID based on user, epoch, source, and date to prevent duplicates
+              const solveId = `${selfId}-${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
+              wsRef.current?.send(JSON.stringify({
+                type: 'solved',
+                solveId,
+                epoch,
+                source,
+                date,
+                seconds: timerElapsed,
+                name
+              }));
+              setSolvedDatesForMe(prev => new Set(prev).add(date));
+              solveLoggedRef.current = epoch;
+            }
+          } catch (err) {
+            console.error('Failed to log solve:', err);
+          }
+          
+          // Play fanfare audio
+          try {
+            const audio = new Audio('/fanfare.mp3');
+            audio.volume = 0.7; // Set volume to 70%
+            audio.play().catch(err => {
+              console.log('Audio playback failed:', err);
+            });
+          } catch (err) {
+            console.log('Audio creation failed:', err);
+          }
         }
         
-        setTimeout(() => setShowCompletionFeedback(null), 4000);
+        setTimeout(() => {
+          setShowCompletionFeedback(null);
+          setHasUserInput(false); // Reset for next puzzle
+        }, 4000);
       } else {
         // Some incorrect - show subtle error feedback
         setShowCompletionFeedback('incorrect');
@@ -882,7 +1053,7 @@ else if (msg.type === "puzzle") {
     }
     
     setLastCompletionCheck(currentLettersStr);
-  }, [solvedPct, letters, lastCompletionCheck]);
+  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput]);
 
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
@@ -891,8 +1062,10 @@ const resetBoard = () => {
   resetTimer(); // Reset timer when puzzle is reset
 };
 
-  const sendChat = (text: string) =>
-  send({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
+  const sendChat = (text: string) => {
+    lastActivityRef.current = Date.now();
+    send({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
+  };
 
 
   const handleNameChange = () => {
@@ -926,8 +1099,9 @@ try {
         opId: nanoid(), 
         epoch: epochRef.current, 
         puzzle: parsed 
-      });
+      });      
       resetTimer(); // Reset timer when new puzzle is loaded
+      setHasUserInput(false); // Reset user input flag for new puzzle
     }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
   };
@@ -940,25 +1114,39 @@ try {
     }
   };
 
-  const handleFetchPuzzle = async () => {
-    setIsDownloading(true);
-    try {
-      // Try to parse the current room name first
-      const parsed = parseRoomName(room);
-      if (parsed) {
+   const handleFetchPuzzle = async () => {
+     setIsDownloading(true);
+     try {
+       // Try to parse the current room name first
+       const parsed = parseRoomName(room);
+       if (parsed) {
+        // Prefill defaults and month view
+        setSelectedSource(parsed.source);
+        setSelectedDate(parsed.date);
+        setMonthForCalendar(parsed.date.slice(0,7));
         await downloadPuzzle(parsed.source, parsed.date);
-      } else {
-        // Show manual selection dialog
+       } else {
+         // Show manual selection dialog
+        const lastSrc = localStorage.getItem('bossword-last-source') || 'lat';
+        const today = new Date().toISOString().slice(0,10);
+        setSelectedSource(lastSrc);
+        setSelectedDate(today);
+        setMonthForCalendar(today.slice(0,7));
         setShowFetchPuzzleDialog(true);
-      }
-    } catch (error) {
-      console.error("Error fetching puzzle:", error);
-      alert("Failed to fetch puzzle. Please try manual selection.");
+       }
+     } catch (error) {
+       console.error("Error fetching puzzle:", error);
+       alert("Failed to fetch puzzle. Please try manual selection.");
+      const lastSrc = localStorage.getItem('bossword-last-source') || 'lat';
+      const today = new Date().toISOString().slice(0,10);
+      setSelectedSource(lastSrc);
+      setSelectedDate(today);
+      setMonthForCalendar(today.slice(0,7));
       setShowFetchPuzzleDialog(true);
-    } finally {
-      setIsDownloading(false);
-    }
-  };
+     } finally {
+       setIsDownloading(false);
+     }
+   };
 
   const downloadPuzzle = async (source: string, date: string) => {
     try {
@@ -984,7 +1172,15 @@ try {
       });
       
       resetTimer(); // Reset timer when new puzzle is downloaded
+      setHasUserInput(false); // Reset user input flag for new puzzle
       alert(`Successfully loaded ${source} puzzle for ${date}`);
+      localStorage.setItem('bossword-last-source', source);
+      localStorage.setItem('bossword-last-date', date);
+      setFetchedDatesForMonth(prev => {
+        const next = new Set(prev);
+        if (date.startsWith(monthForCalendar)) next.add(date);
+        return next;
+      });
     } catch (error) {
       console.error("Error downloading puzzle:", error);
       throw error;
@@ -1084,6 +1280,15 @@ try {
                       </div>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                        disabled={isDownloading}
+                      >
+                        <Search className="size-4 mr-2" />
+                        {isDownloading ? "Downloading..." : "Choose a puzzle"}
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
                         onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
                         role="menuitem"
                       >
@@ -1108,18 +1313,17 @@ try {
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
+                        onClick={() => { setShowStatsDialog(true); setShowSettingsMenu(false); }}
                         role="menuitem"
-                        disabled={isDownloading}
                       >
-                        <Download className="size-4 mr-2" />
-                        {isDownloading ? "Downloading..." : "Fetch puzzle"}
+                        <BarChart3 className="size-4 mr-2" />
+                        Stats
                       </button>
-                      <button
-                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { setShowAboutPuzzleDialog(true); setShowSettingsMenu(false); }}
-                        role="menuitem"
-                      >
+                       <button
+                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                         onClick={() => { setShowAboutPuzzleDialog(true); setShowSettingsMenu(false); }}
+                         role="menuitem"
+                       >
                         <Info className="size-4 mr-2" />
                         About puzzle
                       </button>
@@ -1431,7 +1635,7 @@ try {
               <CardHeader className="pb-2 flex-shrink-0"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
               <CardContent className="flex flex-col flex-1 min-h-0">
                 <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-80">
-                  <div className="space-y-3">
+                  <div className="space-y-3" ref={chatScrollRefDesktop}>
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
                         <Avatar className="h-6 w-6"><AvatarFallback>{initials(nameBook[m.from] || m.name)}</AvatarFallback></Avatar>
@@ -1476,7 +1680,7 @@ try {
               <CardHeader className="pb-2 flex-shrink-0"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
               <CardContent className="flex flex-col flex-1 min-h-0">
                 <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
-                  <div className="space-y-3">
+                  <div className="space-y-3" ref={chatScrollRefMobile}>
                     {chat.map((m, i) => (
                       <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
                         <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
@@ -1493,6 +1697,20 @@ try {
             </Card>
           </div>
         </div>
+      </div>
+
+      {/* Floating chat toasts */}
+      <div className="pointer-events-none fixed top-4 left-1/2 -translate-x-1/2 z-[60] space-y-2 w-[min(92vw,560px)]">
+        {chatToasts.map(t => (
+          <div
+            key={t.id}
+            className="pointer-events-auto mx-auto max-w-full rounded-md border bg-popover text-popover-foreground shadow-lg px-4 py-3 animate-in fade-in-0 zoom-in-95"
+            style={{ backdropFilter: 'blur(4px)' }}
+          >
+            <div className="text-xs text-muted-foreground mb-0.5">{t.name}</div>
+            <div className="text-sm">{t.text}</div>
+          </div>
+        ))}
       </div>
 
       {/* Mobile keyboard */}
@@ -1611,17 +1829,25 @@ try {
       </Dialog>
 
       {/* Manual Fetch Puzzle Dialog */}
-      <Dialog open={showFetchPuzzleDialog} onOpenChange={setShowFetchPuzzleDialog}>
+      <Dialog open={showFetchPuzzleDialog} onOpenChange={(o) => {
+        setShowFetchPuzzleDialog(o);
+        if (o) {
+          void refreshCalendarDots();
+          void refreshMySolvesForMonth();
+        }
+      }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Fetch Puzzle</DialogTitle>
+            <DialogTitle>Choose Puzzle</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div>
               <label className="text-sm font-medium">Source</label>
-              <Select value={selectedSource} onValueChange={setSelectedSource}>
+              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('bossword-last-source', v); void refreshCalendarDots(v, monthForCalendar); }}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a puzzle source" />
+                  <span className="text-left">
+                    {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
+                  </span>
                 </SelectTrigger>
                 <SelectContent>
                   {PUZZLE_SOURCES.map((source) => (
@@ -1637,7 +1863,14 @@ try {
               <Input
                 type="date"
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => { setSelectedDate(e.target.value); setMonthForCalendar(e.target.value.slice(0,7)); }}
+              />
+              <CalendarMini
+                month={monthForCalendar}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('bossword-last-source') || 'lat'), m); }}
+                onPickDate={(d) => { setSelectedDate(d); }}
+                fetchedDates={fetchedDatesForMonth}
+                solvedDatesForMe={solvedDatesForMe}
               />
             </div>
           </div>
@@ -1649,7 +1882,7 @@ try {
               onClick={handleManualFetchPuzzle} 
               disabled={!selectedSource || !selectedDate || isDownloading}
             >
-              {isDownloading ? "Downloading..." : "Fetch Puzzle"}
+              {isDownloading ? "Downloading..." : "Choose Puzzle"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1698,6 +1931,9 @@ try {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Stats Dialog */}
+      <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
     </div>
   );
 }
@@ -2166,6 +2402,177 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
     grid: numberGrid(grid, p.rows, p.cols),
     clues: p.clues ?? { across: {}, down: {} },
   };
+}
+
+function CalendarMini({
+  month, onMonthChange, onPickDate, fetchedDates, solvedDatesForMe
+}:{
+  month: string;
+  onMonthChange: (m: string)=>void;
+  onPickDate: (d: string)=>void;
+  fetchedDates: Set<string>;
+  solvedDatesForMe: Set<string>;
+}) {
+  const [y, m] = month.split('-').map(Number);
+  const first = new Date(y, m-1, 1);
+  const startDow = (first.getDay()+6)%7; // Mon=0
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const weeks: Array<Array<number|null>> = [];
+  let cur = 1 - startDow;
+  while (cur <= daysInMonth) {
+    const w: Array<number|null> = [];
+    for (let d=0; d<7; d++) {
+      w.push(cur>=1 && cur<=daysInMonth ? cur : null);
+      cur++;
+    }
+    weeks.push(w);
+  }
+  const header = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const prevMonth = () => {
+    const dt = new Date(y, m-2, 1);
+    onMonthChange(dt.toISOString().slice(0,7));
+  };
+  const nextMonth = () => {
+    const dt = new Date(y, m, 1);
+    onMonthChange(dt.toISOString().slice(0,7));
+  };
+  return (
+    <div className="mt-3 rounded-md border">
+      <div className="flex items-center justify-between px-3 py-2 text-sm">
+        <button className="px-2 py-1 border rounded" onClick={prevMonth}>‹</button>
+        <div className="font-medium">{first.toLocaleString(undefined, { month: 'long', year: 'numeric' })}</div>
+        <button className="px-2 py-1 border rounded" onClick={nextMonth}>›</button>
+      </div>
+      <div className="grid grid-cols-7 gap-1 px-3 pb-2 text-xs text-muted-foreground">
+        {header.map(h => <div key={h} className="text-center">{h}</div>)}
+      </div>
+      <div className="grid grid-cols-7 gap-1 px-3 pb-3">
+        {weeks.flat().map((d, i) => {
+          const dateStr = d ? `${month}-${String(d).padStart(2,'0')}` : '';
+          const fetched = d ? fetchedDates.has(dateStr) : false;
+          const solved = d ? solvedDatesForMe.has(dateStr) : false;
+          const today = new Date().toISOString().slice(0, 10);
+          const isFuture = d && dateStr > today;
+          return (
+            <button
+              key={i}
+              disabled={!d || !!isFuture}
+              onClick={() => d && !isFuture && onPickDate(dateStr)}
+              className={cn(
+                "h-8 rounded border text-sm flex items-center justify-center relative",
+                !d ? "bg-muted/40 opacity-50 cursor-default" :
+                isFuture ? "bg-muted/60 opacity-40 cursor-not-allowed text-muted-foreground" :
+                "bg-card hover:bg-accent"
+              )}
+              title={d ? dateStr : ''}
+            >
+              {d ?? ''}
+              {d && (
+                <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center gap-1">
+                  <span className={cn("w-1.5 h-1.5 rounded-full", fetched ? "bg-blue-500" : "bg-border")} />
+                  <span className={cn("w-1.5 h-1.5 rounded-full", solved ? "bg-green-500" : "bg-border")} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex items-center gap-3 px-3 pb-3 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> started</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> solved by you</span>
+      </div>
+    </div>
+  );
+}
+
+function StatsDialog({ open, onOpenChange }:{ open: boolean; onOpenChange: (o:boolean)=>void; selfId: string }) {
+  const [rows, setRows] = useState<Array<{source:string; date:string; seconds:number; name:string}>>([]);
+  useEffect(() => {
+    if (!open) return;
+    (async () => {
+      try {
+        const j = await fetchJSON('/api/solves');
+        setRows((j.solves || []).map((r:any)=>({ source:r.source, date:r.date, seconds:r.seconds, name:r.name || '' })));
+      } catch {
+        setRows([]);
+      }
+    })();
+  }, [open]);
+
+  const bySource = useMemo(() => {
+    const map: Record<string,{count:number; total:number}> = {};
+    for (const r of rows) {
+      const k = r.source || 'unknown';
+      map[k] ??= { count:0, total:0 };
+      map[k].count++; map[k].total += r.seconds||0;
+    }
+    return Object.entries(map).map(([k,v]) => ({ source:k, count:v.count, avg: v.count ? v.total/v.count : 0 }));
+  }, [rows]);
+
+  const byDow = useMemo(() => {
+    const map: Record<number,{count:number; total:number}> = {};
+    for (const r of rows) {
+      if (!r.date) continue;
+      const [Y,M,D] = r.date.split('-').map(Number);
+      const dow = new Date(Y, M-1, D).getDay(); // 0=Sun
+      map[dow] ??= { count:0, total:0 };
+      map[dow].count++; map[dow].total += r.seconds||0;
+    }
+    return [0,1,2,3,4,5,6].map(dow => {
+      const v = map[dow] || {count:0,total:0};
+      return { dow, count: v.count, avg: v.count? v.total/v.count: 0 };
+    });
+  }, [rows]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Stats</DialogTitle>
+        </DialogHeader>
+        <div className="grid md:grid-cols-2 gap-6">
+          <div>
+            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Solves by Source (count)</h4>
+            <BarChart data={bySource.map(r=>({label:r.source, value:r.count}))} unit="" />
+          </div>
+          <div>
+            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Average Time by Source</h4>
+            <BarChart data={bySource.map(r=>({label:r.source, value:r.avg/60}))} unit="min" />
+          </div>
+          <div className="md:col-span-2">
+            <h4 className="font-semibold mb-2 text-sm text-muted-foreground">Solves by Day of Week</h4>
+            <BarChart data={byDow.map(r=>({label:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][r.dow], value:r.count}))} unit="" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BarChart({ data, unit }:{ data: Array<{label:string; value:number}>, unit: string }) {
+  const max = Math.max(1, ...data.map(d => d.value));
+  const W = 480, H = 180, pad = 24;
+  const barW = (W - pad*2) / Math.max(1, data.length);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-48 border rounded bg-card">
+      <line x1={pad} y1={H-pad} x2={W-pad} y2={H-pad} stroke="currentColor" opacity="0.2" />
+      {data.map((d, i) => {
+        const h = (d.value / max) * (H - pad*2);
+        const x = pad + i*barW + 4;
+        const y = (H - pad) - h;
+        return (
+          <g key={i}>
+            <rect x={x} y={y} width={barW-8} height={h} rx="4" ry="4" fill="currentColor" opacity="0.25" />
+            <text x={x + (barW-8)/2} y={H - pad + 14} textAnchor="middle" fontSize="10">{d.label}</text>
+            <text x={x + (barW-8)/2} y={y - 4} textAnchor="middle" fontSize="10">{d.value.toFixed(unit ? 1 : 0)}{unit && ` ${unit}`}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
 }
 
 // .puz parser (minimal, checksum-agnostic)
