@@ -732,12 +732,12 @@ else if (msg.type === "puzzle") {
     };
   }, [timerIsRunning, timerElapsed, startTimer, pauseTimer, puzzle, letters]);
 
-  // Inactivity watchdog: pause after 60s of no real interaction
+  // Inactivity watchdog: pause after 30s of no real interaction
   useEffect(() => {
     const t = setInterval(() => {
       if (!timerIsRunning) return;
       const idleMs = Date.now() - lastActivityRef.current;
-      if (idleMs >= 60_000) pauseTimer();
+      if (idleMs >= 30_000) pauseTimer();
     }, 5_000);
     return () => clearInterval(t);
   }, [timerIsRunning, pauseTimer]);
@@ -864,8 +864,22 @@ else if (msg.type === "puzzle") {
     let shouldSwitchDirection = false;
     
     if (currentIdx === -1) {
-      // Current clue not in list, find closest
-      nextIdx = delta === 1 ? 0 : cluesWithEmptyCells.length - 1;
+      // Current clue not in list (likely complete), find next clue with empty cells
+      if (delta === 1) {
+        // Find first clue with empty cells that comes after current clue number
+        const nextClueIdx = cluesWithEmptyCells.findIndex(start => start.num > currentNum);
+        nextIdx = nextClueIdx !== -1 ? nextClueIdx : 0; // wrap to beginning if none found
+      } else {
+        // Find last clue with empty cells that comes before current clue number
+        let prevClueIdx = -1;
+        for (let i = cluesWithEmptyCells.length - 1; i >= 0; i--) {
+          if (cluesWithEmptyCells[i].num < currentNum) {
+            prevClueIdx = i;
+            break;
+          }
+        }
+        nextIdx = prevClueIdx !== -1 ? prevClueIdx : cluesWithEmptyCells.length - 1; // wrap to end if none found
+      }
     } else {
       const newIdx = currentIdx + delta;
       if (newIdx >= cluesWithEmptyCells.length) {
@@ -1405,10 +1419,25 @@ try {
               </button>
             </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
             {/* Timer display */}
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="font-mono">{formatTimer(timerElapsed)}</span>
-              {timerIsRunning && <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />}
-            </div>
+            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+              <button 
+                className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                onClick={() => {
+                  if (timerIsRunning) {
+                    pauseTimer();
+                  } else {
+                    startTimer();
+                  }
+                }}
+              >
+                <span className="font-mono">{formatTimer(timerElapsed)}</span>
+                {timerIsRunning ? (
+                  <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
+                ) : (
+                  <div className="w-2 h-2 bg-gray-400 rounded-full" />
+                )}
+              </button>
+            </TooltipTrigger><TooltipContent>Click to {timerIsRunning ? 'pause' : 'start'} timer</TooltipContent></Tooltip></TooltipProvider>
           </div>
           <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
