@@ -27,11 +27,11 @@ import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
 
 // Haptic feedback utility
-const triggerHapticFeedback = (_type: 'light' | 'medium' | 'heavy' = 'light') => {
-  // if ('vibrate' in navigator) {
-  //   const duration = type === 'light' ? 1 : type === 'medium' ? 2 : 5;
-  //   navigator.vibrate(duration);
-  // }
+const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
+  if ('vibrate' in navigator) {
+    const duration = type === 'light' ? 1 : type === 'medium' ? 2 : 5;
+    navigator.vibrate(duration);
+  }
 };
 
 // shadcn/ui (swap to plain HTML if not available in your stack)
