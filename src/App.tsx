@@ -2221,7 +2221,7 @@ try {
           <div className="space-y-4">
             <div>
               <label className="text-sm font-medium">Source</label>
-              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('crossoff-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); }}>
+              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('crossoff-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); void refreshMySolvesForMonth(v, monthForCalendar); }}>
                 <SelectTrigger>
                   <span className="text-left">
                     {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
@@ -2245,7 +2245,7 @@ try {
               />
               <CalendarMini
                 month={monthForCalendar}
-                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); }}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshMySolvesForMonth(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); }}
                 onPickDate={(d) => { setSelectedDate(d); }}
                 fetchedDates={fetchedDatesForMonth}
                 startedDatesForMe={startedDatesForMe}
