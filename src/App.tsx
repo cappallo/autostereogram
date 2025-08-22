@@ -77,6 +77,7 @@ type WSIncoming =
   | { type: "presence_state"; users: PresenceUser[] }
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
+  | { type: "clear_chat"; from: string; at: number }
   | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
   | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
@@ -747,6 +748,12 @@ else if (msg.type === "chat") {
   });
 }
 
+else if (msg.type === "clear_chat") {
+  setChat([]);
+  setChatToasts([]);
+  lastActivityRef.current = Date.now();
+}
+
 else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
             console.log('[DEBUG] Received puzzle:', np.title);
@@ -1360,6 +1367,11 @@ const resetBoard = () => {
     send({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
   };
 
+  const clearChat = () => {
+    lastActivityRef.current = Date.now();
+    send({ type: "clear_chat", opId: nanoid(), from: selfId, at: Date.now() });
+  };
+
 
   const handleNameChange = () => {
     const trimmedName = tempName.trim();
@@ -1615,7 +1627,7 @@ try {
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { setChat([]); setShowSettingsMenu(false); }}
+                        onClick={() => { clearChat(); setShowSettingsMenu(false); }}
                         role="menuitem"
                       >
                         <Trash2 className="size-4 mr-2" />

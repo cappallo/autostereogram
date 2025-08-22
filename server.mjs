@@ -183,10 +183,10 @@ function getPuzzleId(puzzle) {
 // Save current user's puzzle state
 function saveUserPuzzleState(userId, puzzleId, cells, timerSeconds = 0) {
     if (!userId || !puzzleId) return;
-    
+
     const cellsJson = JSON.stringify(cells || []);
     const stateId = randomUUID();
-    
+
     db.prepare(`
         INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, timer_seconds, last_updated)
         VALUES(?, ?, ?, ?, ?, ?)
@@ -200,14 +200,14 @@ function saveUserPuzzleState(userId, puzzleId, cells, timerSeconds = 0) {
 // Load user's saved puzzle state
 function loadUserPuzzleState(userId, puzzleId) {
     if (!userId || !puzzleId) return null;
-    
+
     const state = db.prepare(`
         SELECT cells_json, timer_seconds FROM user_puzzle_states
         WHERE user_id = ? AND puzzle_id = ?
     `).get(userId, puzzleId);
-    
+
     if (!state) return null;
-    
+
     try {
         return {
             cells: JSON.parse(state.cells_json),
@@ -222,9 +222,9 @@ function loadUserPuzzleState(userId, puzzleId) {
 function snapshot(roomId, userId = null) {
     const roomRow = createRoomIfMissing(roomId);
     const puzzle = JSON.parse(roomRow.puzzle_json);
-    
+
     let timerSeconds = 0;
-    
+
     // If user is provided, try to get their saved timer state for this puzzle
     if (userId) {
         const puzzleId = getPuzzleId(puzzle);
@@ -233,7 +233,7 @@ function snapshot(roomId, userId = null) {
             timerSeconds = savedState.timerSeconds || 0;
         }
     }
-    
+
     return {
         type: 'snapshot',
         room: roomId,
@@ -279,7 +279,7 @@ function commitOp(roomId, type, payload, userId, opId) {
             console.log(`[DEBUG] Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle } = payload;
-            
+
             // Save current user's puzzle state before loading new puzzle
             if (userId) {
                 const currentRoom = getRoomRow(roomId);
@@ -288,28 +288,28 @@ function commitOp(roomId, type, payload, userId, opId) {
                         const currentPuzzle = JSON.parse(currentRoom.puzzle_json);
                         const currentPuzzleId = getPuzzleId(currentPuzzle);
                         const currentCells = lettersForRoom(roomId);
-                        
+
                         // Get timer from payload if provided, otherwise default to 0
                         const timerSeconds = payload.timerSeconds || 0;
-                        
+
                         saveUserPuzzleState(userId, currentPuzzleId, currentCells, timerSeconds);
                     } catch (e) {
                         console.error('Error saving current puzzle state:', e);
                     }
                 }
             }
-            
+
             // new epoch, clear letters, write puzzle
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ? WHERE id = ?`)
                 .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), roomId);
-            
+
             // Try to restore user's saved state for this puzzle
             if (userId) {
                 const newPuzzleId = getPuzzleId(puzzle);
                 const savedState = loadUserPuzzleState(userId, newPuzzleId);
-                
+
                 if (savedState && savedState.cells) {
                     // Restore saved cell values
                     // savedState.cells is an object with "r,c" keys mapping to values
@@ -324,7 +324,7 @@ function commitOp(roomId, type, payload, userId, opId) {
                     }
                 }
             }
-            
+
             // record op
             db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
                 .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
@@ -532,13 +532,13 @@ server.on('request', async (req, res) => {
                         res.end(JSON.stringify({ error: 'Missing required fields' }));
                         return;
                     }
-                    
+
                     // Insert or ignore if already exists
                     const id = randomUUID();
                     db.prepare(`INSERT OR IGNORE INTO started(id, user_id, source, date, at)
                                VALUES(?,?,?,?,?)`)
                         .run(id, String(user_id), String(source), String(date), Date.now());
-                    
+
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ success: true }));
                 } catch (parseError) {
@@ -656,6 +656,20 @@ wss.on('connection', (ws, req) => {
             return;
         }
 
+        if (msg.type === 'clear_chat') {
+            // Delete all chat messages for this room
+            db.prepare(`DELETE FROM chats WHERE room_id = ?`).run(client.room);
+            // Broadcast clear_chat to all users in the room
+            const payload = {
+                type: 'clear_chat',
+                room: client.room,
+                from: client.user?.id || client.id,
+                at: Date.now()
+            };
+            broadcast(client.room, payload); // includes sender
+            return;
+        }
+
         // Client reports a successful solve; store once (idempotent)
         if (msg.type === 'solved') {
             const solveId = msg.solveId || randomUUID();
@@ -691,7 +705,7 @@ wss.on('connection', (ws, req) => {
                         const puzzleId = getPuzzleId(puzzle);
                         const currentCells = lettersForRoom(client.room);
                         const timerSeconds = Math.max(0, Number(msg.seconds || 0));
-                        
+
                         saveUserPuzzleState(client.user.id, puzzleId, currentCells, timerSeconds);
                     } catch (e) {
                         console.error('Error saving timer state:', e);
