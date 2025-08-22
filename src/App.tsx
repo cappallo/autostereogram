@@ -630,11 +630,11 @@ function canonicalName(id: string, incoming?: string) {
              seqRef.current = msg.seq;
              
              console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
-             // Check if puzzle already has letters to determine if user has input
-             const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
-             setHasUserInput(hasExistingLetters);
+             // Don't set hasUserInput when loading existing state from server
+             // hasUserInput should only be true when user actually types something
              
              // Record puzzle as started if this user hasn't started it yet and there are existing letters
+             const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
              if (hasExistingLetters) {
                const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
                const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
