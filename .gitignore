@@ -29,3 +29,4 @@ bossword.db-wal
 prompt.txt
 prompt.json
 database_dump.txt
+puzzle_cache/*

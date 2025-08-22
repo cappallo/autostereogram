@@ -21,6 +21,12 @@ server.listen(PORT, () => {
 const db = new Database('bossword.db');
 db.pragma('journal_mode = wal');
 
+// Create cache directory
+const CACHE_DIR = path.join(process.cwd(), 'puzzle_cache');
+if (!fs.existsSync(CACHE_DIR)) {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+}
+
 // Schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS rooms (
@@ -88,6 +94,15 @@ CREATE TABLE IF NOT EXISTS user_puzzle_states (
   timer_seconds INTEGER DEFAULT 0,
   last_updated INTEGER NOT NULL,
   UNIQUE(user_id, puzzle_id)
+);
+CREATE TABLE IF NOT EXISTS puzzle_cache (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,        -- YYYY-MM-DD
+  file_path TEXT NOT NULL,   -- Path to cached .puz file
+  file_data BLOB NOT NULL,   -- Binary .puz file data
+  cached_at INTEGER NOT NULL,
+  UNIQUE(source, date)
 );
 `);
 
@@ -216,6 +231,40 @@ function loadUserPuzzleState(userId, puzzleId) {
     } catch (e) {
         console.error('Error parsing saved puzzle state:', e);
         return null;
+    }
+}
+
+// Cache management functions
+function getCachedPuzzle(source, date) {
+    const cached = db.prepare(`
+        SELECT file_data FROM puzzle_cache
+        WHERE source = ? AND date = ?
+    `).get(source, date);
+    
+    return cached ? cached.file_data : null;
+}
+
+function cachePuzzle(source, date, fileData) {
+    const cacheId = randomUUID();
+    const filePath = path.join(CACHE_DIR, `${source}_${date.replace(/-/g, '')}.puz`);
+    
+    try {
+        // Save to filesystem
+        fs.writeFileSync(filePath, fileData);
+        
+        // Save to database
+        db.prepare(`
+            INSERT INTO puzzle_cache(id, source, date, file_path, file_data, cached_at)
+            VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source, date) DO UPDATE SET
+                file_path = excluded.file_path,
+                file_data = excluded.file_data,
+                cached_at = excluded.cached_at
+        `).run(cacheId, source, date, filePath, fileData, Date.now());
+        
+        console.log(`[cache] Cached puzzle: ${source} ${date}`);
+    } catch (error) {
+        console.error(`[cache] Failed to cache puzzle ${source} ${date}:`, error);
     }
 }
 
@@ -372,6 +421,19 @@ server.on('request', async (req, res) => {
             try {
                 const { source, date } = JSON.parse(body);
 
+                // Check cache first
+                const cachedPuzzle = getCachedPuzzle(source, date);
+                if (cachedPuzzle) {
+                    console.log(`[cache] Serving cached puzzle: ${source} ${date}`);
+                    res.writeHead(200, {
+                        'Content-Type': 'application/octet-stream',
+                        'Content-Length': cachedPuzzle.length
+                    });
+                    res.end(cachedPuzzle);
+                    return;
+                }
+
+                console.log(`[download] Downloading new puzzle: ${source} ${date}`);
                 // Execute xword-dl command
                 const child = spawn('xword-dl', [source, '--date', date], {
                     stdio: ['pipe', 'pipe', 'pipe'],
@@ -393,6 +455,9 @@ server.on('request', async (req, res) => {
 
                             if (puzzleFile) {
                                 const puzzleData = fs.readFileSync(puzzleFile);
+
+                                // Cache the puzzle for future use
+                                cachePuzzle(source, date, puzzleData);
 
                                 res.writeHead(200, {
                                     'Content-Type': 'application/octet-stream',
