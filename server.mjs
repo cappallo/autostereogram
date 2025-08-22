@@ -455,14 +455,19 @@ server.on('request', async (req, res) => {
             if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
             if (source) { where.push(`source = ?`); params.push(String(source)); }
             const sql = `
-              SELECT solve_id as id, room_id, epoch, user_id, name, source, date, seconds, at
+              SELECT solve_id as id, room_id, epoch, user_id, name, source, date, seconds, at, participants_json
               FROM solves
               ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
               ORDER BY at DESC
               LIMIT 1000`;
             const rows = db.prepare(sql).all(...params);
+            // Parse participants_json back to array for frontend
+            const processedRows = rows.map(row => ({
+                ...row,
+                participants: row.participants_json ? JSON.parse(row.participants_json) : null
+            }));
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ solves: rows }));
+            res.end(JSON.stringify({ solves: processedRows }));
         } catch (e) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: String(e?.message || e) }));
@@ -682,13 +687,14 @@ wss.on('connection', (ws, req) => {
                 const roomRow = getRoomRow(roomId);
                 const epoch = String(msg.epoch || roomRow?.epoch || '');
                 const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
+                const participantsJson = msg.participants ? JSON.stringify(msg.participants) : null;
                 db.prepare(`INSERT INTO solves(
                               solve_id, room_id, epoch, user_id, name,
-                              source, date, seconds, at
-                            ) VALUES (?,?,?,?,?,?,?,?,?)`)
+                              source, date, seconds, at, participants_json
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?)`)
                     .run(
                         solveId, roomId, epoch, client.user?.id || client.id, name,
-                        source, date, seconds, Date.now()
+                        source, date, seconds, Date.now(), participantsJson
                     );
             }
             // No broadcast necessary
