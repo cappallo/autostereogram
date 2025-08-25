@@ -175,8 +175,8 @@ function createRoomIfMissing(roomId) {
             clues: { across: {}, down: {} },
         };
 
-        db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at) VALUES (?, ?, 0, ?, ?)`)
-            .run(roomId, epoch, JSON.stringify(emptyPuzzle), now);
+        db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date) VALUES (?, ?, 0, ?, ?, ?, ?)`)
+            .run(roomId, epoch, JSON.stringify(emptyPuzzle), now, 'demo', new Date().toISOString().split('T')[0]);
 
         row = getRoomRow(roomId);
     }
@@ -279,18 +279,18 @@ function getCachedPuzzle(source, date) {
         SELECT file_data FROM puzzle_cache
         WHERE source = ? AND date = ?
     `).get(source, date);
-    
+
     return cached ? cached.file_data : null;
 }
 
 function cachePuzzle(source, date, fileData) {
     const cacheId = randomUUID();
     const filePath = path.join(CACHE_DIR, `${source}_${date.replace(/-/g, '')}.puz`);
-    
+
     try {
         // Save to filesystem
         fs.writeFileSync(filePath, fileData);
-        
+
         // Save to database
         db.prepare(`
             INSERT INTO puzzle_cache(id, source, date, file_path, file_data, cached_at)
@@ -300,7 +300,7 @@ function cachePuzzle(source, date, fileData) {
                 file_data = excluded.file_data,
                 cached_at = excluded.cached_at
         `).run(cacheId, source, date, filePath, fileData, Date.now());
-        
+
         console.log(`[cache] Cached puzzle: ${source} ${date}`);
     } catch (error) {
         console.error(`[cache] Failed to cache puzzle ${source} ${date}:`, error);
@@ -904,12 +904,12 @@ wss.on('connection', (ws, req) => {
 
         if (msg.type === 'user_update') {
             client.user = msg.user || client.user;
-            
+
             // Save display name to database if user has an ID and name
             if (client.user?.id && client.user?.name) {
                 saveUserDisplayName(client.user.id, client.user.name);
             }
-            
+
             pushPresence(client.room);
             // also tell others immediately
             broadcast(client.room, { type: 'user_update', room: client.room, user: client.user }, ws);

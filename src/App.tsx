@@ -327,12 +327,15 @@ export default function App() {
   const [room, setRoom] = useState(() => {
     const url = new URL(window.location.href); 
     let r = url.searchParams.get("room");
+    console.log('[DEBUG] Initial room from URL:', r);
     if (!r) { 
       // Default to 'default' room if not specified in URL
       r = "default"; 
       url.searchParams.set("room", r); 
       history.replaceState(null, "", url.toString()); 
+      console.log('[DEBUG] No room in URL, defaulting to:', r);
     }
+    console.log('[DEBUG] Final room set to:', r);
     return r;
   });
 
@@ -598,6 +601,7 @@ function canonicalName(id: string, incoming?: string) {
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(ev.data) as WSIncoming;
+          console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
           
           // Gate incoming messages by current socket instance and room to prevent handling stale packets after a room switch
           if (ws !== wsRef.current || roomRef.current !== room) {
@@ -608,6 +612,12 @@ function canonicalName(id: string, incoming?: string) {
              console.log(`[DEBUG] Received ${msg.type} message for room ${room}`);
              console.log(`[DEBUG] Server letters:`, msg.letters);
              console.log(`[DEBUG] Current client letters before update:`, letters);
+             console.log(`[DEBUG] ${msg.type} metadata:`, {
+               msgSource: msg.source,
+               msgPublishDate: msg.publishDate,
+               puzzleSource: msg.puzzle.source,
+               puzzlePublishDate: msg.puzzle.publishDate
+             });
              
              const sanitizedPuzzle = sanitizePuzzle({
                ...msg.puzzle,
@@ -622,8 +632,12 @@ function canonicalName(id: string, incoming?: string) {
              setLetters(msg.letters || {});
              
              // Update current puzzle metadata - ensure we always have values
-             setCurrentPuzzleSource(msg.source || sanitizedPuzzle.source || '');
-             setCurrentPuzzleDate(msg.publishDate || sanitizedPuzzle.publishDate || '');
+             const snapshotSource = msg.source || sanitizedPuzzle.source || '';
+             const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
+             setCurrentPuzzleSource(snapshotSource);
+             setCurrentPuzzleDate(snapshotDate);
+             console.log(`[DEBUG] Set currentPuzzleSource to:`, snapshotSource);
+             console.log(`[DEBUG] Set currentPuzzleDate to:`, snapshotDate);
              
              // Only refresh calendar if we have valid metadata
               const finalSource = msg.source || sanitizedPuzzle.source;
@@ -783,12 +797,20 @@ else if (msg.type === "timer_sync") {
         else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
             console.log('[DEBUG] Received puzzle:', np.title);
+            console.log('[DEBUG] Puzzle metadata:', {
+              source: np.source,
+              publishDate: np.publishDate,
+              sourceAfterFallback: np.source || '',
+              publishDateAfterFallback: np.publishDate || ''
+            });
             setPuzzle(np); 
             setLetters({}); 
             
             // Update current puzzle metadata - ensure we always have values
             setCurrentPuzzleSource(np.source || '');
             setCurrentPuzzleDate(np.publishDate || '');
+            console.log('[DEBUG] Set currentPuzzleSource to:', np.source || '');
+            console.log('[DEBUG] Set currentPuzzleDate to:', np.publishDate || '');
             
             // Only refresh calendar if we have valid metadata
             if (np.source && np.publishDate) {
@@ -1587,6 +1609,13 @@ const resetBoard = () => {
 
   // Show loading spinner while waiting for server state or puzzle metadata
   const needsMetadata = !currentPuzzleSource || !currentPuzzleDate;
+  console.log('DEBUG: needsMetadata check:', {
+    needsMetadata,
+    currentPuzzleSource,
+    currentPuzzleDate,
+    isLoading,
+    wsConnected
+  });
   if ((isLoading && wsConnected) || needsMetadata) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
