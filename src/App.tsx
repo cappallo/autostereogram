@@ -796,8 +796,7 @@ else if (msg.type === "timer_sync") {
               refreshMySolvesForMonth(np.source, puzzleMonth);
             }
             
-            // Reset cell ownership when new puzzle is received
-            resetTimer(); // Reset timer when new puzzle is received
+            // Reset solve log when new puzzle is received
             solveLoggedRef.current = null;
             // Mark state as loaded when puzzle is received
             setIsLoading(false);
@@ -1366,6 +1365,9 @@ else if (msg.type === "timer_sync") {
                 newMap.set(date, solveType);
                 return newMap;
               });
+              // Refresh calendar dots to show the newly completed puzzle
+              const puzzleMonth = date.slice(0, 7); // YYYY-MM
+              refreshMySolvesForMonth(source, puzzleMonth);
               solveLoggedRef.current = epoch;
             }
           } catch (err) {
@@ -1422,7 +1424,6 @@ else if (msg.type === "timer_sync") {
 
 const resetBoard = () => {
   send({ type: "op:reset_puzzle", opId: nanoid() });
-  resetTimer(); // Reset timer when puzzle is reset
 };
 
   const sendChat = (text: string) => {
@@ -1473,7 +1474,6 @@ const resetBoard = () => {
         opId: nanoid(), 
         puzzle: parsed 
       });      
-      resetTimer(); // Reset timer when new puzzle is loaded
       setHasUserInput(false); // Reset user input flag for new puzzle
     }
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
@@ -1492,27 +1492,20 @@ const resetBoard = () => {
      try {
        // Show manual selection dialog (room name parsing no longer used)
        const today = new Date().toISOString().slice(0,10);
-       // Use current puzzle's source and date if available, otherwise use defaults
-       const defaultSource = currentPuzzleSource || 'lat';
-       const defaultDate = currentPuzzleDate || today;
+       // Use current puzzle's source and date if available, otherwise fall back to puzzle object, then defaults
+       const defaultSource = currentPuzzleSource || puzzle.source || 'lat';
+       const defaultDate = currentPuzzleDate || puzzle.publishDate || today;
         setSelectedSource(defaultSource);
         setSelectedDate(defaultDate);
         setMonthForCalendar(defaultDate.slice(0,7));
         setShowFetchPuzzleDialog(true);
      } catch (error) {
        console.error("Error fetching puzzle:", error);
-       alert("Failed to fetch puzzle. Please try manual selection.");
-      const today = new Date().toISOString().slice(0,10);
-      const defaultSource = currentPuzzleSource || 'lat';
-      const defaultDate = currentPuzzleDate || today;
-      setSelectedSource(defaultSource);
-      setSelectedDate(defaultDate);
-      setMonthForCalendar(defaultDate.slice(0,7));
-      setShowFetchPuzzleDialog(true);
+       alert("Failed to fetch puzzle.");
      } finally {
        setIsDownloading(false);
      }
-   };
+    };
 
   const downloadPuzzle = async (source: string, date: string) => {
     try {
@@ -1538,7 +1531,6 @@ const resetBoard = () => {
         publishDate: date
       });
       
-      resetTimer(); // Reset timer when new puzzle is downloaded
       setHasUserInput(false); // Reset user input flag for new puzzle
       // Open About puzzle dialog instead of showing alert
       setShowAboutPuzzleDialog(true);
