@@ -65,6 +65,8 @@ type Puzzle = {
   grid: Cell[];
   clues: { across: Record<number, string>; down: Record<number, string> };
   notes?: string;
+  source?: string;
+  publishDate?: string;
 };
 
 type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
@@ -78,11 +80,12 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[] }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerState?: { isRunning: boolean; elapsed: number; startTime?: number } }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerState?: { isRunning: boolean; elapsed: number; startTime?: number } }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
   | { type: "puzzle"; puzzle: Puzzle }
-  | { type: "user_update"; user: PresenceUser };
+  | { type: "user_update"; user: PresenceUser }
+  | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string };
 
 
 // Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
@@ -234,74 +237,48 @@ async function getSolvedDatesForMe(userId: string, source: string, month: string
   }
 }
 
-// Parse room name to extract source and date (e.g., "lat20250528" -> { source: "lat", date: "2025-05-27" })
-function parseRoomName(roomName: string): { source: string; date: string } | null {
-  // Match pattern: source + YYYYMMDD
-  const match = roomName.match(/^([a-z]+)(\d{8})$/);
-  if (!match) return null;
-  
-  const [, source, dateStr] = match;
-  const year = dateStr.substring(0, 4);
-  const month = dateStr.substring(4, 6);
-  const day = dateStr.substring(6, 8);
-  
-  // Validate date components
-  const yearNum = parseInt(year);
-  const monthNum = parseInt(month);
-  const dayNum = parseInt(day);
-  
-  if (yearNum < 1900 || yearNum > 2100 || monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) {
-    return null;
-  }
-  
-  // Convert to the day before (as per user's example: lat20250528 -> 2025-05-27)
-  const date = new Date(yearNum, monthNum - 1, dayNum);
-  date.setDate(date.getDate() - 1);
-  
-  const formattedDate = date.toISOString().split('T')[0]; // YYYY-MM-DD format
-  
-  return { source, date: formattedDate };
-}
+// parseRoomName function removed - no longer using room name parsing approach
 
-// Migration function to transfer localStorage from 'bossword-' to 'crossoff-'
+// Migration function to clean up old localStorage keys
 function migrateLocalStorage() {
   // Check if migration has already been done
   if (localStorage.getItem('crossoff-migration-done')) {
     return;
   }
 
-  // List of localStorage key patterns to migrate
-  const keysToMigrate = [
+  // Clean up all old keys that are no longer needed
+  const keysToRemove = [
     'bossword-last-room',
     'bossword-last-source',
-    'bossword-last-date',
+    'bossword-last-date', 
     'bossword-puzzle-source',
     'bossword-puzzle-date',
-    'bossword-checkLive'
+    'bossword-checkLive',
+    'crossoff-last-room',
+    'crossoff-last-source',
+    'crossoff-last-date',
+    'crossoff-puzzle-source', 
+    'crossoff-puzzle-date',
+    'crossoff-checkLive',
+    'rcw_name'
   ];
-
-  // Migrate simple keys
-  keysToMigrate.forEach(oldKey => {
-    const value = localStorage.getItem(oldKey);
-    if (value !== null) {
-      const newKey = oldKey.replace('bossword-', 'crossoff-');
-      localStorage.setItem(newKey, value);
-      localStorage.removeItem(oldKey);
-    }
+  
+  keysToRemove.forEach(key => {
+    localStorage.removeItem(key);
   });
 
-  // Migrate room-specific keys (these have dynamic room names)
+  // Clean up old room-specific keys that are no longer needed
   const allKeys = Object.keys(localStorage);
   allKeys.forEach(key => {
-    if (key.startsWith('bossword-timer-elapsed-') || 
-        key.startsWith('bossword-letters-') || 
-        key.startsWith('bossword-cursors-')) {
-      const value = localStorage.getItem(key);
-      if (value !== null) {
-        const newKey = key.replace('bossword-', 'crossoff-');
-        localStorage.setItem(newKey, value);
-        localStorage.removeItem(key);
-      }
+    // Preserve theme-related keys (ui-theme, etc.)
+    if (!key.includes('theme') && 
+        (key.startsWith('bossword-timer-elapsed-') || 
+         key.startsWith('bossword-letters-') || 
+         key.startsWith('bossword-cursors-') ||
+         key.startsWith('crossoff-timer-elapsed-') ||
+         key.startsWith('crossoff-letters-') ||
+         key.startsWith('crossoff-cursors-'))) {
+      localStorage.removeItem(key);
     }
   });
 
@@ -321,13 +298,11 @@ export default function App() {
     const url = new URL(window.location.href); 
     let r = url.searchParams.get("room");
     if (!r) { 
-      // Try to get last room from localStorage, default to 'default'
-      r = localStorage.getItem("crossoff-last-room") || "default"; 
+      // Default to 'default' room if not specified in URL
+      r = "default"; 
       url.searchParams.set("room", r); 
       history.replaceState(null, "", url.toString()); 
     }
-    // Save current room to localStorage
-    localStorage.setItem("crossoff-last-room", r);
     return r;
   });
 
@@ -336,22 +311,13 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.set("room", room);
     history.replaceState(null, "", url.toString());
-    localStorage.setItem("crossoff-last-room", room);
   }, [room]);
 
-  // Persist the PREVIOUS room's timer (letters are server-authoritative only)
+  // Reset timer when room changes (no persistence)
   const prevRoomRef = useRef(room);
   useEffect(() => {
     const prev = prevRoomRef.current;
     if (prev !== room) {
-      // finalize and store previous room timer
-      try {
-        const finalized =
-          timerIsRunning && timerStartTime != null
-            ? Math.floor((Date.now() - timerStartTime) / 1000)
-            : timerElapsed;
-        localStorage.setItem(`crossoff-timer-elapsed-${prev}`, String(Math.max(0, finalized | 0)));
-      } catch {}
       prevRoomRef.current = room;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -362,9 +328,8 @@ export default function App() {
     console.log(`[DEBUG] Room changed to: ${room}`);
     console.log(`[DEBUG] Current letters before room change:`, letters);
     
-    // Check what's in localStorage for this room
-    const savedLetters = localStorage.getItem(`crossoff-letters-${room}`);
-    console.log(`[DEBUG] Letters in localStorage for room ${room}:`, savedLetters);
+    // Letters are now managed through server state only
+    console.log(`[DEBUG] Letters will be loaded from server for room ${room}`);
     
     // Don't reset letters - let the server snapshot provide the correct state
     setChat([]);
@@ -372,40 +337,26 @@ export default function App() {
     setPersistentCursors({});
     setIsLoading(true);
     // Reset timer for new room
-    const savedElapsed = localStorage.getItem(`crossoff-timer-elapsed-${room}`);
-    setTimerElapsed(savedElapsed ? parseInt(savedElapsed) : 0);
+    setTimerElapsed(0);
     setTimerIsRunning(false);
     setTimerStartTime(null);
     
     console.log(`[DEBUG] Room change effect completed for room: ${room}`);
   }, [room]);
 
-  // // Load letters from localStorage when room changes
-  // useEffect(() => {
-  //   console.log(`[DEBUG] Loading letters from localStorage for room: ${room}`);
-  //   const savedLetters = localStorage.getItem(`crossoff-letters-${room}`);
-  //   if (savedLetters) {
-  //     try {
-  //       const parsed = JSON.parse(savedLetters);
-  //       console.log(`[DEBUG] Found saved letters for room ${room}:`, parsed);
-  //       setLetters(parsed);
-  //       console.log(`[DEBUG] Letters loaded from localStorage successfully`);
-  //     } catch (e) {
-  //       console.log(`[DEBUG] Error parsing saved letters for room ${room}:`, e);
-  //       setLetters({});
-  //     }
-  //   } else {
-  //     console.log(`[DEBUG] No saved letters found for room ${room}, starting with empty state`);
-  //     setLetters({});
-  //   }
-  // }, [room]);
-  const [name, setName] = useState(() => localStorage.getItem("rcw_name") || randomName());
+  // Letters are now loaded from server state only (localStorage persistence removed)
+  const [name, setName] = useState(() => randomName());
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
-  // Important: avoid sharing the same id across tabs if you want per-tab presence.
-  // For this app, we intentionally keep one identity per browser (localStorage), which means two tabs are the same user.
-  // If you want separate identities per tab, switch to sessionStorage instead of localStorage below.
-  const [selfId] = useState(() => localStorage.getItem("rcw_id") || (() => { const id = nanoid(10); localStorage.setItem("rcw_id", id); return id; })());
+  // Important: persist user ID across sessions but generate new one if not found
+  const [selfId] = useState(() => {
+    let id = localStorage.getItem("rcw_id");
+    if (!id) {
+      id = nanoid(10);
+      localStorage.setItem("rcw_id", id);
+    }
+    return id;
+  });
   const color = useMemo(() => randomColor(selfId), [selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
@@ -413,18 +364,9 @@ export default function App() {
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
-  // Store cursor positions locally to persist during disconnections
-  const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir; ts: number }>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(`crossoff-cursors-${room}`) || '{}');
-    } catch {
-      return {};
-    }
-  });
-  const [checkLive, setCheckLive] = useState<boolean>(() => {
-    const v = localStorage.getItem("crossoff-checkLive");
-    return v === null ? false : v === "true";
-  });
+  // Store cursor positions in memory only (no persistence)
+  const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir; ts: number }>>({});
+  const [checkLive, setCheckLive] = useState<boolean>(false);
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -442,12 +384,9 @@ export default function App() {
   const [startedDatesForMe, setStartedDatesForMe] = useState<Set<string>>(new Set());
   const [solvedDatesForMe, setSolvedDatesForMe] = useState<Map<string, 'solo' | 'friends'>>(new Map());
   
-  // Timer state management with persistence
+  // Timer state management (no persistence)
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
-  const [timerElapsed, setTimerElapsed] = useState(() => {
-    const saved = localStorage.getItem(`crossoff-timer-elapsed-${room}`);
-    return saved ? parseInt(saved, 10) : 0;
-  });
+  const [timerElapsed, setTimerElapsed] = useState(0);
   const [timerIsRunning, setTimerIsRunning] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRefDesktop = useRef<HTMLDivElement>(null);
@@ -469,21 +408,21 @@ export default function App() {
   const roomRef = useRef(room);
   useEffect(() => { roomRef.current = room; }, [room]);
 // Authoritative names we've seen per userId
-const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: (localStorage.getItem("rcw_name") || "").trim() || "" }));
+const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
+  const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
   const set = await getFetchDots(source, month);
   setFetchedDatesForMonth(set);
 }, [selectedSource, monthForCalendar]);
 const refreshStartedDatesForMe = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
+  const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
   const set = await getStartedDates(selfId, source, month);
   setStartedDatesForMe(set);
 }, [selfId, selectedSource, monthForCalendar]);
 const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) => {
-  const source = src ?? (selectedSource || localStorage.getItem('crossoff-last-source') || 'lat');
+  const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
   const map = await getSolvedDatesForMe(selfId, source, month);
   setSolvedDatesForMe(map);
@@ -497,17 +436,7 @@ function canonicalName(id: string, incoming?: string) {
 }
 
 
-  // Store checkLive setting locally only
-  useEffect(() => {
-    localStorage.setItem("crossoff-checkLive", checkLive.toString());
-  }, [checkLive]);
-
-  // Letters are managed by server state only
-
-  // Store cursor positions to localStorage for persistence
-  useEffect(() => {
-    localStorage.setItem(`crossoff-cursors-${room}`, JSON.stringify(persistentCursors));
-  }, [persistentCursors, room]);
+  // Settings and cursors are managed in memory only (no localStorage persistence)
 
   // Timer interval effect
   useEffect(() => {
@@ -529,7 +458,6 @@ function canonicalName(id: string, incoming?: string) {
 
 
   useEffect(() => { 
-    localStorage.setItem("rcw_name", name);
     // send user_update to server to avoid reconnect-based presence spam
     try {
       const ws = wsRef.current;
@@ -624,38 +552,49 @@ function canonicalName(id: string, incoming?: string) {
              console.log(`[DEBUG] Server letters:`, msg.letters);
              console.log(`[DEBUG] Current client letters before update:`, letters);
              
-             const sanitizedPuzzle = sanitizePuzzle(msg.puzzle);
+             const sanitizedPuzzle = sanitizePuzzle({
+               ...msg.puzzle,
+               source: msg.source,
+               publishDate: msg.publishDate,
+               author: msg.author || msg.puzzle.author,
+               copyright: msg.copyright || msg.puzzle.copyright,
+               title: msg.title || msg.puzzle.title,
+               notes: msg.notes || msg.puzzle.notes
+             });
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
              setCellOwners({}); // Reset cell ownership when receiving new puzzle state
              epochRef.current = msg.epoch;
              seqRef.current = msg.seq;
              
+             // Restore timer state from server if available
+             if (msg.timerState) {
+               console.log(`[DEBUG] Restoring timer state from server:`, msg.timerState);
+               setTimerElapsed(msg.timerState.elapsed || 0);
+               setTimerIsRunning(msg.timerState.isRunning || false);
+               if (msg.timerState.isRunning && msg.timerState.startTime) {
+                 setTimerStartTime(msg.timerState.startTime);
+               } else {
+                 setTimerStartTime(null);
+               }
+             }
+             
              console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
              // Don't set hasUserInput when loading existing state from server
              // hasUserInput should only be true when user actually types something
              
+             // Show about box when receiving puzzle from another player (epoch message)
+             if (msg.type === "epoch" && msg.source && msg.publishDate) {
+               setShowAboutPuzzleDialog(true);
+             }
+             
              // Record puzzle as started if this user hasn't started it yet and there are existing letters
              const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
              if (hasExistingLetters) {
-               const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
-               const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
-               if (puzzleSource && puzzleDate) {
-                 void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
+               // Puzzle metadata is now managed through server state
+               if (puzzle.source && puzzle.publishDate) {
+                 void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
                }
-             }
-             
-             // Set puzzle metadata for started tracking
-             const parsedRoom = parseRoomName(room);
-             if (parsedRoom) {
-               localStorage.setItem('crossoff-puzzle-source', parsedRoom.source);
-               localStorage.setItem('crossoff-puzzle-date', parsedRoom.date);
-             } else {
-               // Fallback to last known source/date if room name doesn't parse
-               const lastSource = localStorage.getItem('crossoff-last-source');
-               const lastDate = localStorage.getItem('crossoff-last-date');
-               if (lastSource) localStorage.setItem('crossoff-puzzle-source', lastSource);
-               if (lastDate) localStorage.setItem('crossoff-puzzle-date', lastDate);
              }
             // persist
             const snapshotChats = (msg.chats || []).map(ch => ({
@@ -756,7 +695,20 @@ else if (msg.type === "clear_chat") {
   lastActivityRef.current = Date.now();
 }
 
-else if (msg.type === "puzzle") { 
+else if (msg.type === "timer_sync") {
+          // Handle timer synchronization from other players
+          if (msg.from !== selfId) {
+            if (msg.action === "start") {
+              startTimer();
+            } else if (msg.action === "pause") {
+              pauseTimer();
+            } else if (msg.action === "reset") {
+              resetTimer();
+            }
+          }
+        }
+        
+        else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
@@ -801,59 +753,9 @@ else if (msg.type === "puzzle") {
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
   const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
-  // Timer utility functions
-  const startTimer = useCallback(() => {
-    if (!timerIsRunning) {
-      const now = Date.now();
-      setTimerStartTime(now - (timerElapsed * 1000)); // Account for existing elapsed time
-      setTimerIsRunning(true);
-    }
-  }, [timerIsRunning, timerElapsed]);
+  // Timer utility functions (removed old definitions that used send before declaration)
 
-  const pauseTimer = useCallback(() => {
-    setTimerIsRunning(false);
-  }, []);
-
-  const resetTimer = useCallback(() => {
-    setTimerStartTime(null);
-    setTimerElapsed(0);
-    setTimerIsRunning(false);
-    localStorage.removeItem(`crossoff-timer-elapsed-${room}`);
-  }, [room]);
-
-  // Global activity tracking & visibility pause
-  useEffect(() => {
-    const markActive = () => { lastActivityRef.current = Date.now(); };
-    const resumeOnIntent = () => {
-      lastActivityRef.current = Date.now();
-      // Timer resumption removed - only manual toggle or cell entry should start timer
-    };
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') pauseTimer();
-    };
-    window.addEventListener('pointerdown', resumeOnIntent, { passive: true });
-    window.addEventListener('keydown', resumeOnIntent);
-    window.addEventListener('visibilitychange', onVis);
-    window.addEventListener('mousemove', markActive, { passive: true });
-    window.addEventListener('wheel', markActive, { passive: true });
-    return () => {
-      window.removeEventListener('pointerdown', resumeOnIntent);
-      window.removeEventListener('keydown', resumeOnIntent);
-      window.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('mousemove', markActive);
-      window.removeEventListener('wheel', markActive);
-    };
-  }, [timerIsRunning, timerElapsed, startTimer, pauseTimer, puzzle, letters]);
-
-  // Inactivity watchdog: pause after 30s of no real interaction
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (!timerIsRunning) return;
-      const idleMs = Date.now() - lastActivityRef.current;
-      if (idleMs >= 30_000) pauseTimer();
-    }, 5_000);
-    return () => clearInterval(t);
-  }, [timerIsRunning, pauseTimer]);
+  // Timer utility functions moved here to be defined before use
 
   // Chat autoscroll (only scroll chat viewports, not the page)
   useEffect(() => {
@@ -888,22 +790,91 @@ else if (msg.type === "puzzle") {
     return `${minutes}:${secs.toString().padStart(2, '0')}`;
   }, []);
 
-  // Persist timer elapsed time to localStorage
-  useEffect(() => {
-    localStorage.setItem(`crossoff-timer-elapsed-${room}`, timerElapsed.toString());
-  }, [timerElapsed, room]);
+  // Timer elapsed is managed in memory only (no persistence)
 
-  // Pause timer when all users leave the room
+  const send = useCallback((payload: any) => {
+    const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    payload.room = room; ws.send(JSON.stringify(payload));
+  }, [room]);
+
+  // Timer utility functions
+  const startTimer = useCallback(() => {
+    if (!timerIsRunning) {
+      const now = Date.now();
+      const startTime = now - (timerElapsed * 1000); // Account for existing elapsed time
+      setTimerStartTime(startTime);
+      setTimerIsRunning(true);
+      
+      // Send timer update to server
+      send({ 
+        type: "timer_update", 
+        seconds: timerElapsed,
+        isRunning: true,
+        startTime: startTime
+      });
+    }
+  }, [timerIsRunning, timerElapsed, send]);
+
+  const pauseTimer = useCallback(() => {
+    setTimerIsRunning(false);
+    
+    // Send timer update to server with current elapsed time
+    const currentElapsed = timerStartTime ? Math.floor((Date.now() - timerStartTime) / 1000) : timerElapsed;
+    setTimerElapsed(currentElapsed);
+    send({ 
+      type: "timer_update", 
+      seconds: currentElapsed,
+      isRunning: false
+    });
+  }, [timerStartTime, timerElapsed, send]);
+
+  const resetTimer = useCallback(() => {
+    setTimerStartTime(null);
+    setTimerElapsed(0);
+    setTimerIsRunning(false);
+    
+    // Send timer reset to server
+    send({ 
+      type: "timer_update", 
+      seconds: 0,
+      isRunning: false
+    });
+  }, [send]);
+
+  // Pause timer when all users leave the room (moved after timer function definitions)
   useEffect(() => {
     if (roster.length === 0 && timerIsRunning) {
       pauseTimer();
     }
   }, [roster.length, timerIsRunning, pauseTimer]);
 
-  const send = useCallback((payload: any) => {
-    const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    payload.room = room; ws.send(JSON.stringify(payload));
-  }, [room]);
+  // Activity tracking for inactivity watchdog only (timer no longer starts automatically)
+  useEffect(() => {
+    const handleActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    
+    document.addEventListener('keydown', handleActivity);
+    document.addEventListener('click', handleActivity);
+    
+    return () => {
+      document.removeEventListener('keydown', handleActivity);
+      document.removeEventListener('click', handleActivity);
+    };
+  }, []);
+
+  useEffect(() => {
+    const watchdog = setInterval(() => {
+      const now = Date.now();
+      const timeSinceActivity = now - lastActivityRef.current;
+      
+      if (timeSinceActivity > 50000 && timerIsRunning) { // 50 seconds
+        pauseTimer();
+      }
+    }, 60000); // Check every minute
+    
+    return () => clearInterval(watchdog);
+  }, [pauseTimer, timerIsRunning]);
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
@@ -1091,23 +1062,31 @@ else if (msg.type === "puzzle") {
     }
     
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    const currentVal = get(r, c) || '';
     
-    // Start timer when a letter is entered (not when deleting) and puzzle is not already solved
-    if (val && val.trim() !== '') {
+    // Only start timer if the cell value is actually changing and puzzle is not already solved
+    if (val !== currentVal) {
       const { filled, total, correct } = solvedPct;
       const isAlreadySolved = filled === total && correct === total && total > 0;
-      if (!isAlreadySolved) {
+      if (!isAlreadySolved && !timerIsRunning) {
         startTimer();
+        // Broadcast timer start to other players
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({
+            type: "timer_sync",
+            action: "start",
+            from: selfId
+          }));
+        }
       }
       setHasUserInput(true);
       
       // Record puzzle as started if this is the first letter entered
       const isFirstLetter = !hasUserInput;
       if (isFirstLetter) {
-        const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
-        const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
-        if (puzzleSource && puzzleDate) {
-          void recordPuzzleStarted(selfId, puzzleSource, puzzleDate);
+        // Use server-managed puzzle metadata instead of localStorage
+        if (puzzle.source && puzzle.publishDate) {
+          void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
         }
       }
     }
@@ -1270,9 +1249,8 @@ else if (msg.type === "puzzle") {
         // Log solve exactly once per epoch and play fanfare only if user has just entered input
         if (hasUserInput) {
           // Get puzzle date for both logging and fanfare selection
-          const parsedRoom = parseRoomName(room);
-          const source = parsedRoom?.source || (localStorage.getItem('crossoff-last-source') || 'unknown');
-          const date = parsedRoom?.date || (localStorage.getItem('crossoff-last-date') || new Date().toISOString().slice(0,10));
+          const source = puzzle.source || 'unknown';
+          const date = puzzle.publishDate || new Date().toISOString().slice(0,10);
           
           try {
             const epoch = epochRef.current ? String(epochRef.current) : '';
@@ -1423,29 +1401,17 @@ try {
    const handleFetchPuzzle = async () => {
      setIsDownloading(true);
      try {
-       // Try to parse the current room name first
-       const parsed = parseRoomName(room);
-       if (parsed) {
-        // Prefill defaults and month view
-        setSelectedSource(parsed.source);
-        setSelectedDate(parsed.date);
-        setMonthForCalendar(parsed.date.slice(0,7));
-        await downloadPuzzle(parsed.source, parsed.date);
-       } else {
-         // Show manual selection dialog
-        const lastSrc = localStorage.getItem('crossoff-last-source') || 'lat';
-        const today = new Date().toISOString().slice(0,10);
-        setSelectedSource(lastSrc);
+       // Show manual selection dialog (room name parsing no longer used)
+       const today = new Date().toISOString().slice(0,10);
+        setSelectedSource('lat');
         setSelectedDate(today);
         setMonthForCalendar(today.slice(0,7));
         setShowFetchPuzzleDialog(true);
-       }
      } catch (error) {
        console.error("Error fetching puzzle:", error);
        alert("Failed to fetch puzzle. Please try manual selection.");
-      const lastSrc = localStorage.getItem('crossoff-last-source') || 'lat';
       const today = new Date().toISOString().slice(0,10);
-      setSelectedSource(lastSrc);
+      setSelectedSource('lat');
       setSelectedDate(today);
       setMonthForCalendar(today.slice(0,7));
       setShowFetchPuzzleDialog(true);
@@ -1473,18 +1439,16 @@ try {
       send({ 
         type: "op:load_puzzle", 
         opId: nanoid(), 
-        puzzle: parsed 
+        puzzle: parsed,
+        source: source,
+        publishDate: date
       });
       
       resetTimer(); // Reset timer when new puzzle is downloaded
       setHasUserInput(false); // Reset user input flag for new puzzle
       // Open About puzzle dialog instead of showing alert
       setShowAboutPuzzleDialog(true);
-      localStorage.setItem('crossoff-last-source', source);
-      localStorage.setItem('crossoff-last-date', date);
-      // Also set puzzle-specific keys for started tracking
-      localStorage.setItem('crossoff-puzzle-source', source);
-      localStorage.setItem('crossoff-puzzle-date', date);
+      // Puzzle metadata is now managed by server state - no localStorage needed
       setFetchedDatesForMonth(prev => {
         const next = new Set(prev);
         if (date.startsWith(monthForCalendar)) next.add(date);
@@ -2210,7 +2174,7 @@ try {
       <Dialog open={showFetchPuzzleDialog} onOpenChange={(o) => {
         setShowFetchPuzzleDialog(o);
         if (o) {
-          const currentSource = selectedSource || localStorage.getItem('crossoff-last-source') || 'lat';
+          const currentSource = selectedSource || 'lat';
           void refreshCalendarDots(currentSource, monthForCalendar);
           void refreshStartedDatesForMe(currentSource, monthForCalendar);
           void refreshMySolvesForMonth(currentSource, monthForCalendar);
@@ -2223,7 +2187,7 @@ try {
           <div className="space-y-4">
             <div>
               <label className="text-sm font-medium">Source</label>
-              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); localStorage.setItem('crossoff-last-source', v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); void refreshMySolvesForMonth(v, monthForCalendar); }}>
+              <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); void refreshMySolvesForMonth(v, monthForCalendar); }}>
                 <SelectTrigger>
                   <span className="text-left">
                     {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
@@ -2247,16 +2211,12 @@ try {
               />
               <CalendarMini
                 month={monthForCalendar}
-                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshStartedDatesForMe(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); void refreshMySolvesForMonth(selectedSource || (localStorage.getItem('crossoff-last-source') || 'lat'), m); }}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || 'lat', m); void refreshStartedDatesForMe(selectedSource || 'lat', m); void refreshMySolvesForMonth(selectedSource || 'lat', m); }}
                 onPickDate={(d) => { setSelectedDate(d); }}
                 fetchedDates={fetchedDatesForMonth}
                 startedDatesForMe={startedDatesForMe}
                 solvedDatesForMe={solvedDatesForMe}
-                currentPuzzleDate={(() => {
-                  const puzzleDate = localStorage.getItem('crossoff-puzzle-date');
-                  const puzzleSource = localStorage.getItem('crossoff-puzzle-source');
-                  return puzzleDate && puzzleSource === selectedSource ? puzzleDate : undefined;
-                })()}
+                currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
                 selectedDate={selectedDate}
               />
             </div>
@@ -2302,23 +2262,20 @@ try {
               <h4 className="font-semibold text-sm text-muted-foreground mb-1">Dimensions</h4>
               <p className="text-sm">{puzzle.rows} × {puzzle.cols}</p>
             </div>
-            {(() => {
-              const puzzleDate = localStorage.getItem('crossoff-last-date');
-              const puzzleSource = localStorage.getItem('crossoff-last-source');
-              if (puzzleDate && puzzleSource) {
-                const date = new Date(puzzleDate + 'T00:00:00');
-                const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                const dayOfWeek = !isNaN(date.getTime()) ? dayNames[date.getDay()] : 'Unknown';
-                const sourceName = PUZZLE_SOURCES.find(s => s.value === puzzleSource)?.label || puzzleSource;
-                return (
-                  <div>
-                    <h4 className="font-semibold text-sm text-muted-foreground mb-1">Publication</h4>
-                    <p className="text-sm">{sourceName} - {puzzleDate} ({dayOfWeek})</p>
-                  </div>
-                );
-              }
-              return null;
-            })()}
+            {puzzle.source && puzzle.publishDate && (
+              <div>
+                <h4 className="font-semibold text-sm text-muted-foreground mb-1">Publication</h4>
+                <p className="text-sm">
+                  {PUZZLE_SOURCES.find(s => s.value === puzzle.source)?.label || puzzle.source} - {puzzle.publishDate}
+                  {(() => {
+                    const date = new Date(puzzle.publishDate + 'T00:00:00');
+                    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                    const dayOfWeek = !isNaN(date.getTime()) ? dayNames[date.getDay()] : null;
+                    return dayOfWeek ? ` (${dayOfWeek})` : '';
+                  })()} 
+                </p>
+              </div>
+            )}
             {puzzle.notes && (
               <div>
                 <h4 className="font-semibold text-sm text-muted-foreground mb-1">Notes</h4>
@@ -2520,7 +2477,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               onClick={() => {
                 onPrevClue?.();
               }}
-              className="h-12 w-12 p-0 flex-shrink-0"
+              className="h-12 w-12 p-0 flex-shrink-0 select-none"
             >
               <ChevronLeft className="h-12 w-12 font-bold" />
             </Button>
@@ -2545,7 +2502,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
               onClick={() => {
                 onNextClue?.();
               }}
-              className="h-12 w-12 p-0 flex-shrink-0"
+              className="h-12 w-12 p-0 flex-shrink-0 select-none"
             >
               <ChevronRight className="h-12 w-12 font-bold" />
             </Button>
@@ -2567,20 +2524,20 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
                 {rowIndex === 2 && (
                   <Button
                     variant="outline"
-                    className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0"
+                    className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('light');
                       onEnter();
                     }}
                   >
-                    <span className="text-lg">{dir === "across" ? "⇆" : "⇅"}</span>
+                    <span className="text-lg select-none">{dir === "across" ? "⇆" : "⇅"}</span>
                   </Button>
                 )}
                 {row.map((key) => (
                   <Button
                     key={key}
                     variant="outline" 
-                    className="flex-1 h-14 text-base font-medium min-w-0 max-w-8"
+                    className="flex-1 h-14 text-base font-medium min-w-0 max-w-8 select-none"
                     onClick={() => {
                       triggerHapticFeedback('light');
                       onKeyInput(key);
@@ -2592,7 +2549,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
                 {rowIndex === 2 && (
                   <Button
                     variant="outline"
-                    className="w-12 h-14 text-base font-medium flex-shrink-0"
+                    className="w-12 h-14 text-base font-medium flex-shrink-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('medium');
                       onBackspace();
@@ -2865,7 +2822,7 @@ function CalendarMini({
           const isSelected = d && selectedDate && dateStr === selectedDate;
           
           // Determine dot color based on status (priority: solved > started > fetched)
-          let dotColor = "bg-border"; // default (no status)
+          let dotColor = "bg-transparent"; // default (no status)
           if (solveType === 'solo') {
             dotColor = "bg-blue-500"; // solved
           } else if (solveType === 'friends') {

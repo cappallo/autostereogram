@@ -34,7 +34,13 @@ CREATE TABLE IF NOT EXISTS rooms (
   epoch TEXT NOT NULL,
   seq INTEGER NOT NULL DEFAULT 0,
   puzzle_json TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  source TEXT,
+  publish_date TEXT,
+  title TEXT,
+  author TEXT,
+  copyright TEXT,
+  notes TEXT
 );
 CREATE TABLE IF NOT EXISTS cells (
   room_id TEXT NOT NULL,
@@ -292,6 +298,12 @@ function snapshot(roomId, userId = null) {
         letters: lettersForRoom(roomId),
         chats: chatsForRoom(roomId),
         timerSeconds: timerSeconds,
+        source: roomRow.source,
+        publishDate: roomRow.publish_date,
+        copyright: roomRow.copyright,
+        author: roomRow.author,
+        title: roomRow.title,
+        notes: roomRow.notes
     };
 }
 
@@ -327,7 +339,7 @@ function commitOp(roomId, type, payload, userId, opId) {
       `).run(roomId, r, c, val, nextSeq);
             console.log(`[DEBUG] Database insert result:`, result);
         } else if (type === 'load_puzzle') {
-            const { puzzle } = payload;
+            const { puzzle, source, publishDate } = payload;
 
             // Save current user's puzzle state before loading new puzzle
             if (userId) {
@@ -348,11 +360,11 @@ function commitOp(roomId, type, payload, userId, opId) {
                 }
             }
 
-            // new epoch, clear letters, write puzzle
+            // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
-            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ? WHERE id = ?`)
-                .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), roomId);
+            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
+                .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), source || null, publishDate || null, puzzle.title || '', puzzle.author || '', puzzle.copyright || '', puzzle.notes || '', roomId);
 
             // Try to restore user's saved state for this puzzle
             if (userId) {
@@ -783,6 +795,17 @@ wss.on('connection', (ws, req) => {
                     }
                 }
             }
+            return;
+        }
+
+        if (msg.type === 'timer_sync') {
+            // Broadcast timer synchronization to other players in the room
+            const payload = {
+                type: 'timer_sync',
+                action: msg.action,
+                from: client.user?.id || client.id
+            };
+            broadcast(client.room, payload, ws); // Exclude sender
             return;
         }
 
