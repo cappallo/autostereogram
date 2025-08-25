@@ -842,8 +842,18 @@ wss.on('connection', (ws, req) => {
             if (!seen) {
                 const roomId = client.room;
                 const name = (msg.name || client.user?.name || 'Player').toString().trim().slice(0, 50);
-                const source = String(msg.source || 'unknown');
-                const date = String(msg.date || '1970-01-01');
+                // Validate that we have proper puzzle metadata before logging solve
+                if (!msg.source || !msg.date) {
+                    console.error('Cannot log solve: missing puzzle metadata', {
+                        solveId,
+                        source: msg.source,
+                        date: msg.date,
+                        roomId
+                    });
+                    return; // Skip logging this solve
+                }
+                const source = String(msg.source);
+                const date = String(msg.date);
                 const roomRow = getRoomRow(roomId);
                 const epoch = String(msg.epoch || roomRow?.epoch || '');
                 const seconds = Math.max(0, Number(msg.seconds || 0) | 0);

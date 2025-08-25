@@ -621,14 +621,16 @@ function canonicalName(id: string, incoming?: string) {
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
              
-             // Update current puzzle metadata
-             if (msg.source) {
-               setCurrentPuzzleSource(msg.source);
-             }
-             if (msg.publishDate) {
-               setCurrentPuzzleDate(msg.publishDate);
-               // Refresh calendar data for the new puzzle
-               const puzzleMonth = msg.publishDate.slice(0, 7); // YYYY-MM
+             // Update current puzzle metadata - ensure we always have values
+             setCurrentPuzzleSource(msg.source || sanitizedPuzzle.source || '');
+             setCurrentPuzzleDate(msg.publishDate || sanitizedPuzzle.publishDate || '');
+             
+             // Only refresh calendar if we have valid metadata
+              const finalSource = msg.source || sanitizedPuzzle.source;
+              const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
+              if (finalSource && finalDate) {
+                // Refresh calendar data for the new puzzle
+                const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
                if (puzzleMonth !== monthForCalendar) {
                  setMonthForCalendar(puzzleMonth);
                }
@@ -784,12 +786,12 @@ else if (msg.type === "timer_sync") {
             setPuzzle(np); 
             setLetters({}); 
             
-            // Update current puzzle metadata
-            if (np.source) {
-              setCurrentPuzzleSource(np.source);
-            }
-            if (np.publishDate) {
-              setCurrentPuzzleDate(np.publishDate);
+            // Update current puzzle metadata - ensure we always have values
+            setCurrentPuzzleSource(np.source || '');
+            setCurrentPuzzleDate(np.publishDate || '');
+            
+            // Only refresh calendar if we have valid metadata
+            if (np.source && np.publishDate) {
               // Refresh calendar data for the new puzzle
               const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
               if (puzzleMonth !== monthForCalendar) {
@@ -1336,8 +1338,20 @@ else if (msg.type === "timer_sync") {
         // Log solve exactly once per epoch and play fanfare only if user has just entered input
         if (hasUserInput) {
           // Get puzzle date for both logging and fanfare selection - use authoritative room metadata
-          const source = currentPuzzleSource || puzzle.source || 'unknown';
-          const date = currentPuzzleDate || puzzle.publishDate || new Date().toISOString().slice(0,10);
+          const source = currentPuzzleSource || puzzle.source;
+          const date = currentPuzzleDate || puzzle.publishDate;
+          
+          // Validate that we have authoritative metadata before logging solve
+          if (!source || !date) {
+            console.error('Cannot log solve: missing authoritative puzzle metadata', {
+              currentPuzzleSource,
+              currentPuzzleDate,
+              puzzleSource: puzzle.source,
+              puzzlePublishDate: puzzle.publishDate
+            });
+            // Skip solve logging but continue with completion celebration
+            console.warn('Skipping solve logging due to missing puzzle metadata');
+          } else {
           
           try {
             const epoch = epochRef.current ? String(epochRef.current) : '';
@@ -1413,6 +1427,7 @@ else if (msg.type === "timer_sync") {
         }
         
         // Win message will stay open until user taps it (no auto-close timer)
+        }
       } else {
         // Some incorrect - show subtle error feedback
         setShowCompletionFeedback('incorrect');
@@ -1570,14 +1585,19 @@ const resetBoard = () => {
     }
   };
 
-  // Show loading spinner while waiting for server state
-  if (isLoading && wsConnected) {
+  // Show loading spinner while waiting for server state or puzzle metadata
+  const needsMetadata = !currentPuzzleSource || !currentPuzzleDate;
+  if ((isLoading && wsConnected) || needsMetadata) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Loading game state from server...</p>
-          <p className="text-sm text-muted-foreground mt-2">Attempting to sync with other players</p>
+          <p className="text-muted-foreground">
+            {needsMetadata ? "Loading puzzle metadata..." : "Loading game state from server..."}
+          </p>
+          <p className="text-sm text-muted-foreground mt-2">
+            {needsMetadata ? "Ensuring puzzle source and date are available" : "Attempting to sync with other players"}
+          </p>
         </div>
       </div>
     );
