@@ -149,7 +149,7 @@ function pushPresence(roomId) {
 }
 
 function getRoomRow(roomId) {
-    const row = db.prepare(`SELECT id, epoch, seq, puzzle_json FROM rooms WHERE id = ?`).get(roomId);
+    const row = db.prepare(`SELECT id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes FROM rooms WHERE id = ?`).get(roomId);
     return row || null;
 }
 
@@ -322,7 +322,7 @@ function snapshot(roomId, userId = null) {
         }
     }
 
-    return {
+    const snapshotData = {
         type: 'snapshot',
         room: roomId,
         epoch: roomRow.epoch,
@@ -338,6 +338,8 @@ function snapshot(roomId, userId = null) {
         title: roomRow.title,
         notes: roomRow.notes
     };
+    
+    return snapshotData;
 }
 
 function broadcast(roomId, obj, exceptWs) {

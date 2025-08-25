@@ -1510,11 +1510,17 @@ const resetBoard = () => {
     try { 
       const buf = await file.arrayBuffer(); 
       const parsed = parsePuz(buf); 
-      // Send op:load_puzzle message with opId
+      
+      // For uploaded files, use 'upload' as source and today's date
+      const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+      
+      // Send op:load_puzzle message with opId and metadata
       send({ 
         type: "op:load_puzzle", 
         opId: nanoid(), 
-        puzzle: parsed 
+        puzzle: parsed,
+        source: "upload",
+        publishDate: today
       });      
       setHasUserInput(false); // Reset user input flag for new puzzle
     }
