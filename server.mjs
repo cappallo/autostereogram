@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS puzzle_cache (
   cached_at INTEGER NOT NULL,
   UNIQUE(source, date)
 );
+CREATE TABLE IF NOT EXISTS users (
+  user_id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  last_updated INTEGER NOT NULL
+);
 `);
 
 // in-memory presence only
@@ -238,6 +243,34 @@ function loadUserPuzzleState(userId, puzzleId) {
         console.error('Error parsing saved puzzle state:', e);
         return null;
     }
+}
+
+// Save user display name
+function saveUserDisplayName(userId, displayName) {
+    if (!userId || !displayName) return;
+
+    const trimmedName = displayName.trim();
+    if (!trimmedName || trimmedName.length > 50) return;
+
+    db.prepare(`
+        INSERT INTO users(user_id, display_name, last_updated)
+        VALUES(?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            display_name = excluded.display_name,
+            last_updated = excluded.last_updated
+    `).run(userId, trimmedName, Date.now());
+}
+
+// Load user display name
+function loadUserDisplayName(userId) {
+    if (!userId) return null;
+
+    const user = db.prepare(`
+        SELECT display_name FROM users
+        WHERE user_id = ?
+    `).get(userId);
+
+    return user ? user.display_name : null;
 }
 
 // Cache management functions
@@ -635,6 +668,55 @@ server.on('request', async (req, res) => {
         return;
     }
 
+    // ---- Get user display name ----
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/user') {
+        try {
+            const { user_id } = parsedUrl.query || {};
+            if (!user_id) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Missing user_id parameter' }));
+                return;
+            }
+
+            const displayName = loadUserDisplayName(String(user_id));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ user_id: String(user_id), display_name: displayName }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
+    // ---- Save user display name ----
+    if (req.method === 'POST' && parsedUrl.pathname === '/api/user') {
+        try {
+            let body = '';
+            req.on('data', chunk => { body += chunk; });
+            req.on('end', () => {
+                try {
+                    const { user_id, display_name } = JSON.parse(body);
+                    if (!user_id || !display_name) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ error: 'Missing required fields' }));
+                        return;
+                    }
+
+                    saveUserDisplayName(String(user_id), String(display_name));
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: true }));
+                } catch (parseError) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Invalid JSON' }));
+                }
+            });
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not Found');
 });
@@ -811,6 +893,12 @@ wss.on('connection', (ws, req) => {
 
         if (msg.type === 'user_update') {
             client.user = msg.user || client.user;
+            
+            // Save display name to database if user has an ID and name
+            if (client.user?.id && client.user?.name) {
+                saveUserDisplayName(client.user.id, client.user.name);
+            }
+            
             pushPresence(client.room);
             // also tell others immediately
             broadcast(client.room, { type: 'user_update', room: client.room, user: client.user }, ws);

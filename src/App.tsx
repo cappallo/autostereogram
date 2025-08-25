@@ -80,8 +80,8 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerState?: { isRunning: boolean; elapsed: number; startTime?: number } }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerState?: { isRunning: boolean; elapsed: number; startTime?: number } }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
@@ -237,6 +237,31 @@ async function getSolvedDatesForMe(userId: string, source: string, month: string
   }
 }
 
+async function fetchUserDisplayName(userId: string): Promise<string | null> {
+  try {
+    const url = `/api/user?user_id=${encodeURIComponent(userId)}`;
+    const data = await fetchJSON(url);
+    return data.display_name || null;
+  } catch (e) {
+    console.error('Failed to fetch user display name:', e);
+    return null;
+  }
+}
+
+async function saveUserDisplayName(userId: string, displayName: string): Promise<boolean> {
+  try {
+    const response = await fetch('/api/user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, display_name: displayName })
+    });
+    return response.ok;
+  } catch (e) {
+    console.error('Failed to save user display name:', e);
+    return false;
+  }
+}
+
 // parseRoomName function removed - no longer using room name parsing approach
 
 // Migration function to clean up old localStorage keys
@@ -348,6 +373,7 @@ export default function App() {
   const [name, setName] = useState(() => randomName());
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
+  const [nameLoaded, setNameLoaded] = useState(false);
   // Important: persist user ID across sessions but generate new one if not found
   const [selfId] = useState(() => {
     let id = localStorage.getItem("rcw_id");
@@ -384,6 +410,10 @@ export default function App() {
   const [startedDatesForMe, setStartedDatesForMe] = useState<Set<string>>(new Set());
   const [solvedDatesForMe, setSolvedDatesForMe] = useState<Map<string, 'solo' | 'friends'>>(new Map());
   
+  // Current puzzle metadata for calendar and dialog defaults
+  const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string>('');
+  const [currentPuzzleDate, setCurrentPuzzleDate] = useState<string>('');
+  
   // Timer state management (no persistence)
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
   const [timerElapsed, setTimerElapsed] = useState(0);
@@ -409,6 +439,28 @@ export default function App() {
   useEffect(() => { roomRef.current = room; }, [room]);
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
+
+// Load user display name from server on component mount
+useEffect(() => {
+  const loadUserName = async () => {
+    if (nameLoaded) return;
+    
+    try {
+      const savedName = await fetchUserDisplayName(selfId);
+      if (savedName && savedName.trim()) {
+        setName(savedName);
+        setTempName(savedName);
+        setNameBook(prev => ({ ...prev, [selfId]: savedName }));
+      }
+    } catch (error) {
+      console.error('Failed to load user display name:', error);
+    } finally {
+      setNameLoaded(true);
+    }
+  };
+  
+  loadUserName();
+}, [selfId, nameLoaded]);
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
@@ -563,25 +615,38 @@ function canonicalName(id: string, incoming?: string) {
              });
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
-             setCellOwners({}); // Reset cell ownership when receiving new puzzle state
+             
+             // Update current puzzle metadata
+             if (msg.source) {
+               setCurrentPuzzleSource(msg.source);
+             }
+             if (msg.publishDate) {
+               setCurrentPuzzleDate(msg.publishDate);
+               // Refresh calendar data for the new puzzle
+               const puzzleMonth = msg.publishDate.slice(0, 7); // YYYY-MM
+               if (puzzleMonth !== monthForCalendar) {
+                 setMonthForCalendar(puzzleMonth);
+               }
+               // Refresh calendar dots for the current source and month
+               refreshCalendarDots(msg.source, puzzleMonth);
+               refreshStartedDatesForMe(msg.source, puzzleMonth);
+               refreshMySolvesForMonth(msg.source, puzzleMonth);
+             }
+             // Reset cell ownership when receiving new puzzle state
              epochRef.current = msg.epoch;
              seqRef.current = msg.seq;
              
              // Restore timer state from server if available
-             if (msg.timerState) {
-               console.log(`[DEBUG] Restoring timer state from server:`, msg.timerState);
-               setTimerElapsed(msg.timerState.elapsed || 0);
-               setTimerIsRunning(msg.timerState.isRunning || false);
-               if (msg.timerState.isRunning && msg.timerState.startTime) {
-                 setTimerStartTime(msg.timerState.startTime);
-               } else {
-                 setTimerStartTime(null);
-               }
+             if (msg.timerSeconds !== undefined) {
+               console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds`);
+               setTimerElapsed(msg.timerSeconds || 0);
+               setTimerIsRunning(false); // Timer is not running when loading from server
+               setTimerStartTime(null);
              }
              
              console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
-             // Don't set hasUserInput when loading existing state from server
-             // hasUserInput should only be true when user actually types something
+             // Don't set user input flag when loading existing state from server
+             // User input flag should only be true when user actually types something
              
              // Show about box when receiving puzzle from another player (epoch message)
              if (msg.type === "epoch" && msg.source && msg.publishDate) {
@@ -713,7 +778,25 @@ else if (msg.type === "timer_sync") {
             console.log('[DEBUG] Received puzzle:', np.title);
             setPuzzle(np); 
             setLetters({}); 
-            setCellOwners({}); // Reset cell ownership when new puzzle is received
+            
+            // Update current puzzle metadata
+            if (np.source) {
+              setCurrentPuzzleSource(np.source);
+            }
+            if (np.publishDate) {
+              setCurrentPuzzleDate(np.publishDate);
+              // Refresh calendar data for the new puzzle
+              const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
+              if (puzzleMonth !== monthForCalendar) {
+                setMonthForCalendar(puzzleMonth);
+              }
+              // Refresh calendar dots for the current source and month
+              refreshCalendarDots(np.source, puzzleMonth);
+              refreshStartedDatesForMe(np.source, puzzleMonth);
+              refreshMySolvesForMonth(np.source, puzzleMonth);
+            }
+            
+            // Reset cell ownership when new puzzle is received
             resetTimer(); // Reset timer when new puzzle is received
             solveLoggedRef.current = null;
             // Mark state as loaded when puzzle is received
@@ -1353,25 +1436,31 @@ const resetBoard = () => {
   };
 
 
-  const handleNameChange = () => {
+  const handleNameChange = async () => {
     const trimmedName = tempName.trim();
     if (trimmedName && trimmedName !== name && trimmedName.length <= 50) {
       setName(trimmedName);
       setTempName(trimmedName);
+      
+      // Save to server
+      try {
+        await saveUserDisplayName(selfId, trimmedName);
+      } catch (error) {
+        console.error('Failed to save display name to server:', error);
+      }
     } else {
       // Revert to current name if invalid or unchanged
       setTempName(name);
     }
     setIsChangingName(false);
-const finalName = (tempName.trim() || name);
-setNameBook(prev => ({ ...prev, [selfId]: finalName }));
-try {
-  const ws = wsRef.current;
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: finalName, color, ts: Date.now() } }));
-  }
-} catch {}
-
+    const finalName = (tempName.trim() || name);
+    setNameBook(prev => ({ ...prev, [selfId]: finalName }));
+    try {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: finalName, color, ts: Date.now() } }));
+      }
+    } catch {}
   };
 
   const onLoadPuz = async (file: File) => {
@@ -1403,17 +1492,22 @@ try {
      try {
        // Show manual selection dialog (room name parsing no longer used)
        const today = new Date().toISOString().slice(0,10);
-        setSelectedSource('lat');
-        setSelectedDate(today);
-        setMonthForCalendar(today.slice(0,7));
+       // Use current puzzle's source and date if available, otherwise use defaults
+       const defaultSource = currentPuzzleSource || 'lat';
+       const defaultDate = currentPuzzleDate || today;
+        setSelectedSource(defaultSource);
+        setSelectedDate(defaultDate);
+        setMonthForCalendar(defaultDate.slice(0,7));
         setShowFetchPuzzleDialog(true);
      } catch (error) {
        console.error("Error fetching puzzle:", error);
        alert("Failed to fetch puzzle. Please try manual selection.");
       const today = new Date().toISOString().slice(0,10);
-      setSelectedSource('lat');
-      setSelectedDate(today);
-      setMonthForCalendar(today.slice(0,7));
+      const defaultSource = currentPuzzleSource || 'lat';
+      const defaultDate = currentPuzzleDate || today;
+      setSelectedSource(defaultSource);
+      setSelectedDate(defaultDate);
+      setMonthForCalendar(defaultDate.slice(0,7));
       setShowFetchPuzzleDialog(true);
      } finally {
        setIsDownloading(false);
