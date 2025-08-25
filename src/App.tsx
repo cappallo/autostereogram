@@ -172,14 +172,25 @@ function randomColor(seed: string, _isDark: boolean = false) {
 
 // Free puzzle sources from xword-dl
 const PUZZLE_SOURCES = [
+  { value: "atl", label: "Atlantic" },
+  { value: "club", label: "Crossword Club" },
   { value: "lat", label: "Los Angeles Times" },
   { value: "latm", label: "Los Angeles Times Mini" },
+  { value: "mck", label: "The McKinsey Crossword" },
+  { value: "nd", label: "Newsday" },
   { value: "nyt", label: "New York Times" },
   { value: "nytm", label: "New York Times Mini" },
+  { value: "nytv", label: "New York Times Variety" },
+  { value: "pop", label: "Daily Pop" },
+  { value: "pzm", label: "Puzzmo" },
+  { value: "pzmb", label: "Puzzmo Big" },
+  { value: "sdp", label: "Simply Daily Puzzles" },
+  { value: "sdpc", label: "Simply Daily Puzzles Cryptic" },
+  { value: "sdpq", label: "Simply Daily Puzzles Quick" },
+  { value: "tny", label: "The New Yorker" },
   { value: "uni", label: "Universal Crossword" },
   { value: "usa", label: "USA Today" },
-  { value: "tny", label: "The New Yorker" },
-  { value: "pzm", label: "Puzzmo" },
+  { value: "wp", label: "Washington Post" },
 ];
 
 // Helper functions for API calls
