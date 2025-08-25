@@ -221,14 +221,19 @@ async function recordPuzzleStarted(userId: string, source: string, date: string)
 
 async function getSolvedDatesForMe(userId: string, source: string, month: string): Promise<Map<string, 'solo' | 'friends'>> {
   try {
-    const j = await fetchJSON(`/api/solves?user_id=${encodeURIComponent(userId)}`);
+    // Fetch all solve records (not filtered by user_id) to check participants lists
+    const j = await fetchJSON(`/api/solves?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
     const map = new Map<string, 'solo' | 'friends'>();
     for (const s of (j.solves || [])) {
       if (s.date && s.date.startsWith(month) && s.source === source) {
-        // Determine if solved solo or with friends based on participants
-        const participantCount = s.participants ? s.participants.length : 1;
-        const solveType = participantCount > 1 ? 'friends' : 'solo';
-        map.set(s.date, solveType);
+        // Check if current user is in the participants list
+        const participants = s.participants || [];
+        const userInSolve = participants.some((p: any) => p.id === userId);
+        if (userInSolve) {
+          // Determine if solved solo or with friends based on participants
+          const solveType = participants.length > 1 ? 'friends' : 'solo';
+          map.set(s.date, solveType);
+        }
       }
     }
     return map;
@@ -1166,9 +1171,9 @@ else if (msg.type === "timer_sync") {
       // Record puzzle as started if this is the first letter entered
       const isFirstLetter = !hasUserInput;
       if (isFirstLetter) {
-        // Use server-managed puzzle metadata instead of localStorage
-        if (puzzle.source && puzzle.publishDate) {
-          void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
+        // Use authoritative room metadata instead of local puzzle object
+        if (currentPuzzleSource && currentPuzzleDate) {
+          void recordPuzzleStarted(selfId, currentPuzzleSource, currentPuzzleDate);
         }
       }
     }
@@ -1330,15 +1335,15 @@ else if (msg.type === "timer_sync") {
         
         // Log solve exactly once per epoch and play fanfare only if user has just entered input
         if (hasUserInput) {
-          // Get puzzle date for both logging and fanfare selection
-          const source = puzzle.source || 'unknown';
-          const date = puzzle.publishDate || new Date().toISOString().slice(0,10);
+          // Get puzzle date for both logging and fanfare selection - use authoritative room metadata
+          const source = currentPuzzleSource || puzzle.source || 'unknown';
+          const date = currentPuzzleDate || puzzle.publishDate || new Date().toISOString().slice(0,10);
           
           try {
             const epoch = epochRef.current ? String(epochRef.current) : '';
             if (epoch && solveLoggedRef.current !== epoch) {
-              // Generate deterministic solve ID based on user, epoch, source, and date to prevent duplicates
-              const solveId = `${selfId}-${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
+              // Generate deterministic solve ID based on epoch, source, and date (same for all participants)
+              const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
               // Include all participants who were present during the solve
               const participants = roster.map(user => ({
                 id: user.id,

@@ -559,11 +559,12 @@ server.on('request', async (req, res) => {
     // ---- Stats: list solves (optionally filtered) ----
     if (req.method === 'GET' && parsedUrl.pathname === '/api/solves') {
         try {
-            const { user_id, source } = parsedUrl.query || {};
+            const { user_id, source, month } = parsedUrl.query || {};
             const where = [];
             const params = [];
             if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
             if (source) { where.push(`source = ?`); params.push(String(source)); }
+            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
             const sql = `
               SELECT solve_id as id, room_id, epoch, user_id, name, source, date, seconds, at, participants_json
               FROM solves
