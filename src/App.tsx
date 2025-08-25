@@ -171,6 +171,8 @@ function randomColor(seed: string, _isDark: boolean = false) {
 const PUZZLE_SOURCES = [
   { value: "lat", label: "Los Angeles Times" },
   { value: "latm", label: "Los Angeles Times Mini" },
+  { value: "nyt", label: "New York Times" },
+  { value: "nytm", label: "New York Times Mini" },
   { value: "uni", label: "Universal Crossword" },
   { value: "usa", label: "USA Today" },
   { value: "tny", label: "The New Yorker" },
