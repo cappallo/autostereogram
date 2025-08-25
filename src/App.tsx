@@ -187,6 +187,7 @@ const PUZZLE_SOURCES = [
   { value: "tny", label: "The New Yorker" },
   { value: "uni", label: "Universal Crossword" },
   { value: "usa", label: "USA Today" },
+  { value: "wp", label: "Washington Post" },
 ];
 
 // Helper functions for API calls
