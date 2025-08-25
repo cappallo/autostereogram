@@ -1613,25 +1613,17 @@ const resetBoard = () => {
     }
   };
 
-  // Show loading spinner while waiting for server state or puzzle metadata
-  const needsMetadata = !currentPuzzleSource || !currentPuzzleDate;
-  console.log('DEBUG: needsMetadata check:', {
-    needsMetadata,
-    currentPuzzleSource,
-    currentPuzzleDate,
-    isLoading,
-    wsConnected
-  });
-  if ((isLoading && wsConnected) || needsMetadata) {
+  // Show loading spinner while waiting for server state
+  if (isLoading && wsConnected) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
           <p className="text-muted-foreground">
-            {needsMetadata ? "Loading puzzle metadata..." : "Loading game state from server..."}
+            Loading game state from server...
           </p>
           <p className="text-sm text-muted-foreground mt-2">
-            {needsMetadata ? "Ensuring puzzle source and date are available" : "Attempting to sync with other players"}
+            Attempting to sync with other players
           </p>
         </div>
       </div>

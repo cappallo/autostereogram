@@ -235,8 +235,9 @@ function loadUserPuzzleState(userId, puzzleId) {
     if (!state) return null;
 
     try {
+        const parsed = JSON.parse(state.cells_json);
         return {
-            cells: JSON.parse(state.cells_json),
+            cells: (parsed && typeof parsed === 'object') ? parsed : {},
             timerSeconds: state.timer_seconds || 0
         };
     } catch (e) {
@@ -322,6 +323,10 @@ function snapshot(roomId, userId = null) {
         }
     }
 
+    // Prefer DB columns; fall back to puzzle JSON; last resort: safe defaults so UI can render.
+    const safeSource = roomRow.source ?? puzzle.source ?? 'unknown';
+    const safeDate = roomRow.publish_date ?? puzzle.publishDate ?? new Date().toISOString().slice(0,10);
+
     const snapshotData = {
         type: 'snapshot',
         room: roomId,
@@ -331,14 +336,14 @@ function snapshot(roomId, userId = null) {
         letters: lettersForRoom(roomId),
         chats: chatsForRoom(roomId),
         timerSeconds: timerSeconds,
-        source: roomRow.source,
-        publishDate: roomRow.publish_date,
+        source: safeSource,
+        publishDate: safeDate,
         copyright: roomRow.copyright,
         author: roomRow.author,
         title: roomRow.title,
         notes: roomRow.notes
     };
-    
+
     return snapshotData;
 }
 
@@ -350,7 +355,7 @@ function broadcast(roomId, obj, exceptWs) {
 }
 
 function commitOp(roomId, type, payload, userId, opId) {
-    console.log(`[DEBUG] commitOp called: roomId=${roomId}, type=${type}, payload=${JSON.stringify(payload)}, userId=${userId}, opId=${opId}`);
+    console.log(`[DEBUG] commitOp called: roomId=${roomId}, type=${type}, opId=${opId}`);
     const tx = db.transaction(() => {
         // de-dup
         const seen = db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
@@ -367,7 +372,7 @@ function commitOp(roomId, type, payload, userId, opId) {
         // apply
         if (type === 'set_cell') {
             const { r, c, val } = payload;
-            console.log(`[DEBUG] Saving cell to database: room=${roomId}, r=${r}, c=${c}, val='${val}', seq=${nextSeq}`);
+            console.log(`[DEBUG] Saving cell: room=${roomId} r=${r} c=${c} val='${val}' seq=${nextSeq}`);
             const result = db.prepare(`
         INSERT INTO cells(room_id, r, c, val, updated_seq) VALUES(?,?,?,?,?)
         ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq
@@ -406,10 +411,10 @@ function commitOp(roomId, type, payload, userId, opId) {
                 const newPuzzleId = getPuzzleId(puzzle);
                 const savedState = loadUserPuzzleState(userId, newPuzzleId);
 
-                if (savedState && savedState.cells) {
-                    // Restore saved cell values
-                    // savedState.cells is an object with "r,c" keys mapping to values
-                    for (const [key, val] of Object.entries(savedState.cells)) {
+                if (savedState && savedState.cells && typeof savedState.cells === 'object') {
+                    // Support object map {"r,c":"A"}; ignore anything else
+                    const entries = Object.entries(savedState.cells);
+                    for (const [key, val] of entries) {
                         if (val && val.trim()) {
                             const [r, c] = key.split(',').map(Number);
                             db.prepare(`
@@ -772,8 +777,14 @@ wss.on('connection', (ws, req) => {
         }
 
         if (msg.type === 'op:load_puzzle') {
-            const { opId, puzzle } = msg;
-            const res = commitOp(client.room, 'load_puzzle', { puzzle }, client.user?.id, opId);
+            const { opId, puzzle, source, publishDate } = msg;
+            const res = commitOp(
+                client.room,
+                'load_puzzle',
+                { puzzle, source, publishDate },
+                client.user?.id,
+                opId
+            );
             const snap = snapshot(client.room, client.user?.id); // picks up new epoch and seq, restored letters
             broadcast(client.room, { type: 'epoch', ...snap }, ws);
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));

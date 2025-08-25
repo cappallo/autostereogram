@@ -2,8 +2,7 @@
 prompt: |
   I am making an app for multi-user crossword solving. The code is all included below. I'd like you to implement the following things:
 
-  1. The chat should a) scroll to the bottom when new messages are received, and b) new chats should also appear in a little box overlaying things at the top of the screen, like a notification popup sort of thing.
-  2. There's a critical bug with how state is being handled or persisted or something. Changing rooms seems to cause lots of problems, including erasing timer / letters, while a simple reload does not. Please take a look at how all the logic and state flows work, and resolve this robustly.
+  There's an issue with properly including / syncing the metadata for puzzles, that is, the source and the publish date. When I choose a puzzle, I get an infinite spinner, even on reload, due to the server not correctly reporting the metadata I assume. Please resolve the issues so it works smoothly.
 
   Provide a Unified Diff format for all the changes you make, so I can easily apply them with git apply.
 
@@ -18,11 +17,11 @@ prompt: |
 #  After that, I'll want to sync the annotations to my flask backend.
 
 filenames:
-  - README.md
-  - index.html
+  # - README.md
+  # - index.html
   - server.mjs
-  - vite.config.ts
-  - tsconfig.json
-  - package.json
-  - public/manifest.json
-  - src/
+  # - vite.config.ts
+  # - tsconfig.json
+  # - package.json
+  # - public/manifest.json
+  - src/App.tsx
