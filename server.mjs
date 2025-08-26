@@ -8,6 +8,54 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+import * as emoji from 'node-emoji';
+
+// Process emoji shortcodes in puzzle data using node-emoji library
+function processEmojiInPuzzle(puzzle) {
+    if (!puzzle || typeof puzzle !== 'object') return puzzle;
+    
+    const processed = { ...puzzle };
+    
+    // Process text fields that might contain emoji shortcodes
+    if (processed.title) processed.title = emoji.emojify(processed.title);
+    if (processed.author) processed.author = emoji.emojify(processed.author);
+    if (processed.copyright) processed.copyright = emoji.emojify(processed.copyright);
+    if (processed.notes) processed.notes = emoji.emojify(processed.notes);
+    
+    // Process clues
+    if (processed.clues) {
+        processed.clues = { ...processed.clues };
+        
+        // Process across clues
+        if (processed.clues.across) {
+            processed.clues.across = { ...processed.clues.across };
+            for (const [key, clue] of Object.entries(processed.clues.across)) {
+                if (clue && clue.text) {
+                    processed.clues.across[key] = {
+                        ...clue,
+                        text: emoji.emojify(clue.text)
+                    };
+                }
+            }
+        }
+        
+        // Process down clues
+        if (processed.clues.down) {
+            processed.clues.down = { ...processed.clues.down };
+            for (const [key, clue] of Object.entries(processed.clues.down)) {
+                if (clue && clue.text) {
+                    processed.clues.down[key] = {
+                        ...clue,
+                        text: emoji.emojify(clue.text)
+                    };
+                }
+            }
+        }
+    }
+    
+    return processed;
+}
+
 // Server-side random name generation
 function randomName() {
     const A = ["Swift", "Acrobatic", "Quixotic", "Radioactive", "Luminous", "Effervescent", "Quantum", "Agitated", "Galactic", "Stanky", "Ginormous", "Pusillanimous", "Sketchy", "Janky", "False"];
@@ -484,15 +532,18 @@ function commitOp(roomId, type, payload, userId, opId) {
                 }
             }
 
+            // Process emoji shortcodes in puzzle data
+            const processedPuzzle = processEmojiInPuzzle(puzzle);
+
             // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
-                .run(epoch, nextSeq, JSON.stringify(puzzle), Date.now(), source || null, publishDate || null, puzzle.title || '', puzzle.author || '', puzzle.copyright || '', puzzle.notes || '', roomId);
+                .run(epoch, nextSeq, JSON.stringify(processedPuzzle), Date.now(), source || null, publishDate || null, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '', roomId);
 
             // Try to restore user's saved state for this puzzle
             if (userId) {
-                const newPuzzleId = getPuzzleId(puzzle);
+                const newPuzzleId = getPuzzleId(processedPuzzle);
                 const savedState = loadUserPuzzleState(userId, newPuzzleId);
 
                 if (savedState && savedState.cells && typeof savedState.cells === 'object') {
