@@ -2132,31 +2132,34 @@ const resetBoard = () => {
 
           {/* Mobile sidebar - show below on small screens */}
           <div className="lg:hidden flex flex-col gap-4">
-            <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="size-4"/>Players</CardTitle></CardHeader>
-              <CardContent className="flex flex-wrap gap-2">
-                {roster.map((u, index) => (
-                  <span 
-                    key={`${u.id}-${index}`} 
-                    className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm text-white font-medium shadow-sm" 
-                    style={{ backgroundColor: u.color }}
-                  >
-                    <Avatar className="h-5 w-5">
-                      <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
-                        {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
-
-                      </AvatarFallback>
-                    </Avatar>
-                    {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
-                  </span>
-                ))}
-                {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
-              </CardContent>
-            </Card>
-
-            <Card className="flex-1 flex flex-col">
-              <CardHeader className="pb-2 flex-shrink-0"><CardTitle className="text-base flex items-center gap-2"><MessageSquare className="size-4"/>Chat</CardTitle></CardHeader>
-              <CardContent className="flex flex-col flex-1 min-h-0">
+            {/* Combined Chat and Players panel for mobile */}
+            <Card className="flex-1 flex flex-col py-2">
+              <CardContent className="flex flex-col flex-1 min-h-0 px-3 py-1">
+                {/* Players row at top */}
+                <div className="flex flex-wrap gap-1 my-0">
+                  {roster.map((u, index) => (
+                    <span 
+                      key={`${u.id}-${index}`} 
+                      className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm" 
+                      style={{ backgroundColor: u.color }}
+                    >
+                      <Avatar className="h-3 w-3">
+                        <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
+                          {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
+                        </AvatarFallback>
+                      </Avatar>
+                      {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                    </span>
+                  ))}
+                  {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
+                </div>
+                
+                {/* Chat input in middle */}
+                <div className="mb-3">
+                  <ChatInput onSend={(t) => t && sendChat(t)} />
+                </div>
+                
+                {/* Chat messages at bottom */}
                 <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
                   <div className="space-y-3" ref={chatScrollRefMobile}>
                     {chat.map((m, i) => (
@@ -2171,7 +2174,6 @@ const resetBoard = () => {
                     <div ref={chatEndMobileRef} />
                   </div>
                 </ScrollArea>
-                <ChatInput onSend={(t) => t && sendChat(t)} />
               </CardContent>
             </Card>
           </div>
