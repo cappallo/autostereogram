@@ -58,8 +58,8 @@ function processEmojiInPuzzle(puzzle) {
 
 // Server-side random name generation
 function randomName() {
-    const A = ["Swift", "Acrobatic", "Quixotic", "Radioactive", "Luminous", "Effervescent", "Quantum", "Agitated", "Galactic", "Stanky", "Ginormous", "Pusillanimous", "Sketchy", "Janky", "False"];
-    const B = ["Planet", "Robot", "Nugget", "Void", "Nebula", "Overmind", "Mystery Box", "Particle", "Transistor", "Freedom Fighter", "Hellraiser", "Poltroon", "Truth"];
+    const A = ["Swift", "Acrobatic", "Quixotic", "Radioactive", "Luminous", "Effervescent", "Quantum", "Agitated", "Galactic", "Stanky", "Ginormous", "Pusillanimous", "Sketchy", "Janky", "False", "Bold"];
+    const B = ["Planet", "Robot", "Nugget", "Void", "Nebula", "Overmind", "Mystery Box", "Particle", "Transistor", "Freedom Fighter", "Hellraiser", "Poltroon", "Truth", "Lynx"];
     return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`;
 }
 
@@ -181,20 +181,20 @@ CREATE TABLE IF NOT EXISTS users (
 
 // ---- lightweight, idempotent column migrations (safe on re-run) ----------
 function ensureColumn(table, column) {
-  try {
-    const row = db.prepare(`PRAGMA table_info(${table})`).all().find(x => x.name === column);
-    if (!row) {
-      if (table === 'cells' && column === 'owner_user_id') {
-        db.prepare(`ALTER TABLE cells ADD COLUMN owner_user_id TEXT`).run();
-      } else if (table === 'solves' && column === 'participants_json') {
-        db.prepare(`ALTER TABLE solves ADD COLUMN participants_json TEXT`).run();
-      } else if (table === 'user_puzzle_states' && column === 'owners_json') {
-        db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
-      }
+    try {
+        const row = db.prepare(`PRAGMA table_info(${table})`).all().find(x => x.name === column);
+        if (!row) {
+            if (table === 'cells' && column === 'owner_user_id') {
+                db.prepare(`ALTER TABLE cells ADD COLUMN owner_user_id TEXT`).run();
+            } else if (table === 'solves' && column === 'participants_json') {
+                db.prepare(`ALTER TABLE solves ADD COLUMN participants_json TEXT`).run();
+            } else if (table === 'user_puzzle_states' && column === 'owners_json') {
+                db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
+            }
+        }
+    } catch (e) {
+        console.warn(`[migrate] skipped ${table}.${column}:`, e.message);
     }
-  } catch (e) {
-    console.warn(`[migrate] skipped ${table}.${column}:`, e.message);
-  }
 }
 ensureColumn('cells', 'owner_user_id');
 ensureColumn('solves', 'participants_json');
