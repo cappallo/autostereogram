@@ -250,17 +250,6 @@ async function getSolvedDatesForMe(userId: string, source: string, month: string
   }
 }
 
-async function fetchUserDisplayName(userId: string): Promise<string | null> {
-  try {
-    const url = `${API_BASE_URL}/api/user?user_id=${encodeURIComponent(userId)}`;
-    const data = await fetchJSON(url);
-    return data.display_name || null;
-  } catch (e) {
-    console.error('Failed to fetch user display name:', e);
-    return null;
-  }
-}
-
 async function saveUserDisplayName(userId: string, displayName: string): Promise<boolean> {
   try {
     const response = await fetch(`${API_BASE_URL}/api/user`, {
@@ -389,7 +378,6 @@ export default function App() {
   const [name, setName] = useState("");
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
-  const [nameLoaded, setNameLoaded] = useState(false);
   // Important: persist user ID across sessions but generate new one if not found
   const [selfId] = useState(() => {
     let id = localStorage.getItem("rcw_id");
@@ -456,11 +444,6 @@ export default function App() {
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
-// Name will be provided by server during hello handshake
-// No need to load from client-side anymore
-useEffect(() => {
-  setNameLoaded(true);
-}, []);
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
