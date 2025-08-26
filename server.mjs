@@ -10,9 +10,9 @@ import path from 'path';
 
 // Server-side random name generation
 function randomName() {
-    const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"];
-    const B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"];
-    return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`;
+    const A = ["Swift", "Acrobatic", "Quixotic", "Radioactive", "Luminous", "Effervescent", "Quantum", "Agitated", "Galactic", "Stanky", "Ginormous", "Pusillanimous", "Sketchy", "Janky", "False"];
+    const B = ["Planet", "Robot", "Nugget", "Void", "Nebula", "Overmind", "Mystery Box", "Particle", "Transistor", "Freedom Fighter", "Hellraiser", "Poltroon", "Truth"];
+    return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`;
 }
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
@@ -332,7 +332,7 @@ function snapshot(roomId, userId = null) {
 
     // Prefer DB columns; fall back to puzzle JSON; last resort: safe defaults so UI can render.
     const safeSource = roomRow.source ?? puzzle.source ?? 'unknown';
-    const safeDate = roomRow.publish_date ?? puzzle.publishDate ?? new Date().toISOString().slice(0,10);
+    const safeDate = roomRow.publish_date ?? puzzle.publishDate ?? new Date().toISOString().slice(0, 10);
 
     const snapshotData = {
         type: 'snapshot',
@@ -745,7 +745,7 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'hello') {
             const { room, user } = msg;
             client.room = room;
-            
+
             // Determine user name: check database first, then generate if needed
             let userName = 'Player';
             if (user?.id) {
@@ -761,7 +761,7 @@ wss.on('connection', (ws, req) => {
                 // No user ID provided, generate a random name
                 userName = randomName();
             }
-            
+
             client.user = {
                 id: user?.id || client.id,
                 name: userName.toString().slice(0, 50),
