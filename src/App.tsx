@@ -163,13 +163,25 @@ function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
 }
 
 function randomColor(seed: string, _isDark: boolean = false) { 
-  let h = 0; 
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; 
-  const hue = h % 360;
-  // Always use dark background colors that work with white text in both light and dark modes
-  const saturation = 75;
-  const lightness = 35; // Dark enough for white text visibility
-  return `hsl(${hue} ${saturation}% ${lightness}%)`; 
+  // Define default colors in order: teal, orange, purple, blue, green, indigo
+  const defaultColors = [
+    '#0d9488', // teal-600
+    '#ea580c', // orange-600  
+    '#9333ea', // purple-600
+    '#2563eb', // blue-600
+    '#16a34a', // green-600
+    '#4f46e5', // indigo-600
+  ];
+  
+  // Create a simple hash from the seed
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  
+  // Use modulo to select from default colors first
+  const colorIndex = hash % defaultColors.length;
+  return defaultColors[colorIndex];
 }
 
 // Free puzzle sources from xword-dl
@@ -1938,12 +1950,12 @@ const resetBoard = () => {
                           </div>
                           {playerContributions.length > 1 && (
                             <div className="mt-4 p-3 bg-green-100/50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-700">
-                              <div className="text-sm font-medium text-green-800 dark:text-green-200 mb-2">Team Effort!</div>
+                              <div className="text-sm font-medium text-green-950 dark:text-green-200 mb-2">Team Effort!</div>
                               <div className="space-y-1">
                                 {playerContributions.map((player, _index) => (
                                   <div key={player.id} className="flex justify-between items-center text-sm">
-                                    <span className="text-green-700 dark:text-green-300">{player.name}</span>
-                                    <span className="font-medium text-green-800 dark:text-green-200">{player.count} cells ({player.pct}%)</span>
+                                    <span className="text-green-950 dark:text-green-300">{player.name}</span>
+                                    <span className="font-medium text-green-950 dark:text-green-200">{player.count} cells ({player.pct}%)</span>
                                   </div>
                                 ))}
                               </div>
@@ -2034,7 +2046,7 @@ const resetBoard = () => {
                 
                 {/* Central completion message */}
                 <div className={cn(
-                  "bg-background/95 backdrop-blur-sm rounded-lg p-6 border shadow-lg",
+                  "bg-popover text-popover-foreground backdrop-blur-sm rounded-lg p-6 border shadow-lg supports-[backdrop-filter]:bg-popover/90",
                   "animate-in zoom-in-95 duration-300"
                 )}>
                   {showCompletionFeedback === 'correct' ? (
@@ -2043,20 +2055,20 @@ const resetBoard = () => {
                       "animate-in slide-in-from-bottom-2 duration-500"
                     )}>
                       <div className="text-4xl">🎉</div>
-                      <div className="font-bold text-xl text-green-700 dark:text-green-300">
+                      <div className="font-bold text-xl">
                         Puzzle Complete!
                       </div>
-                      <div className="text-lg font-semibold text-green-700 dark:text-green-300 mt-2">
+                      <div className="text-lg font-semibold mt-2">
                         Time: {formatTimer(timerElapsed)}
                       </div>
                       {playerContributions.length > 1 && (
-                        <div className="mt-4 p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
-                          <div className="text-sm font-semibold text-green-800 dark:text-green-200 mb-2">Team Effort!</div>
+                        <div className="mt-4 p-3 rounded-lg border bg-muted">
+                          <div className="text-sm font-medium mb-2">Team Effort</div>
                           <div className="space-y-1">
                             {playerContributions.map((player, index) => (
-                              <div key={index} className="text-xs text-green-700 dark:text-green-300 flex justify-between">
-                                <span>{player.name}</span>
-                                <span>{player.count} cells ({player.pct}%)</span>
+                              <div key={index} className="text-xs flex justify-between text-foreground/90">
+                                <span className="truncate">{player.name}</span>
+                                <span className="ml-2 shrink-0">{player.count} cells ({player.pct}%)</span>
                               </div>
                             ))}
                           </div>

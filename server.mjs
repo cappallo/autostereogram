@@ -208,7 +208,7 @@ function presenceList(roomId) {
     return Array.from(roomSet(roomId)).map(c => ({
         id: c.user?.id || c.id,
         name: c.user?.name || 'Player',
-        color: c.user?.color || '#555',
+        color: c.user?.color || '#0d9488',
         ts: c.user?.ts || 0,
     }));
 }
@@ -216,11 +216,11 @@ function presenceList(roomId) {
 function presenceState(roomId) {
     const out = [];
     for (const c of roomSet(roomId)) {
-        const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#64748b', ts: Date.now() };
+        const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#0d9488', ts: Date.now() };
         out.push({
             id: u.id,
             name: (u.name || '').trim() || u.id.slice(0, 8),
-            color: u.color || '#64748b',
+            color: u.color || '#0d9488',
             ts: u.ts || Date.now(),
         });
     }
