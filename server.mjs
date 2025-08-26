@@ -47,7 +47,11 @@ CREATE TABLE IF NOT EXISTS rooms (
   title TEXT,
   author TEXT,
   copyright TEXT,
-  notes TEXT
+  notes TEXT,
+  timer_elapsed_seconds INTEGER DEFAULT 0,
+  timer_is_running BOOLEAN DEFAULT FALSE,
+  timer_start_time INTEGER,
+  timer_updated_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS cells (
   room_id TEXT NOT NULL,
@@ -156,7 +160,7 @@ function pushPresence(roomId) {
 }
 
 function getRoomRow(roomId) {
-    const row = db.prepare(`SELECT id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes FROM rooms WHERE id = ?`).get(roomId);
+    const row = db.prepare(`SELECT id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes, timer_elapsed_seconds, timer_is_running, timer_start_time, timer_updated_at FROM rooms WHERE id = ?`).get(roomId);
     return row || null;
 }
 
@@ -315,20 +319,92 @@ function cachePuzzle(source, date, fileData) {
     }
 }
 
+// Timer management functions
+function getRoomTimer(roomId) {
+    const roomRow = getRoomRow(roomId);
+    if (!roomRow) return { elapsedSeconds: 0, isRunning: false, startTime: null };
+    
+    let elapsedSeconds = roomRow.timer_elapsed_seconds || 0;
+    const isRunning = roomRow.timer_is_running || false;
+    const startTime = roomRow.timer_start_time;
+    
+    // If timer is running, calculate current elapsed time
+    if (isRunning && startTime) {
+        const now = Date.now();
+        elapsedSeconds = Math.floor((now - startTime) / 1000);
+    }
+    
+    return { elapsedSeconds, isRunning, startTime };
+}
+
+function updateRoomTimer(roomId, elapsedSeconds, isRunning, startTime = null) {
+    const now = Date.now();
+    db.prepare(`
+        UPDATE rooms SET 
+            timer_elapsed_seconds = ?,
+            timer_is_running = ?,
+            timer_start_time = ?,
+            timer_updated_at = ?
+        WHERE id = ?
+    `).run(elapsedSeconds, isRunning ? 1 : 0, startTime, now, roomId);
+}
+
+function startRoomTimer(roomId) {
+    const timer = getRoomTimer(roomId);
+    if (!timer.isRunning) {
+        const now = Date.now();
+        const startTime = now - (timer.elapsedSeconds * 1000);
+        updateRoomTimer(roomId, timer.elapsedSeconds, true, startTime);
+        return true;
+    }
+    return false;
+}
+
+function pauseRoomTimer(roomId) {
+    const timer = getRoomTimer(roomId);
+    if (timer.isRunning) {
+        updateRoomTimer(roomId, timer.elapsedSeconds, false, null);
+        return true;
+    }
+    return false;
+}
+
+function resetRoomTimer(roomId) {
+    updateRoomTimer(roomId, 0, false, null);
+}
+
+function syncRoomTimerWithUsers(roomId, userTimers) {
+    // Find the maximum timer value among all users for this puzzle
+    let maxSeconds = 0;
+    let anyRunning = false;
+    
+    for (const userTimer of userTimers) {
+        if (userTimer.seconds > maxSeconds) {
+            maxSeconds = userTimer.seconds;
+        }
+        if (userTimer.isRunning) {
+            anyRunning = true;
+        }
+    }
+    
+    // Update room timer to the maximum value
+    if (anyRunning) {
+        const now = Date.now();
+        const startTime = now - (maxSeconds * 1000);
+        updateRoomTimer(roomId, maxSeconds, true, startTime);
+    } else {
+        updateRoomTimer(roomId, maxSeconds, false, null);
+    }
+    
+    return { elapsedSeconds: maxSeconds, isRunning: anyRunning };
+}
+
 function snapshot(roomId, userId = null) {
     const roomRow = createRoomIfMissing(roomId);
     const puzzle = JSON.parse(roomRow.puzzle_json);
 
-    let timerSeconds = 0;
-
-    // If user is provided, try to get their saved timer state for this puzzle
-    if (userId) {
-        const puzzleId = getPuzzleId(puzzle);
-        const savedState = loadUserPuzzleState(userId, puzzleId);
-        if (savedState) {
-            timerSeconds = savedState.timerSeconds || 0;
-        }
-    }
+    // Get timer state from room
+    const timer = getRoomTimer(roomId);
 
     // Prefer DB columns; fall back to puzzle JSON; last resort: safe defaults so UI can render.
     const safeSource = roomRow.source ?? puzzle.source ?? 'unknown';
@@ -342,7 +418,8 @@ function snapshot(roomId, userId = null) {
         puzzle: puzzle,
         letters: lettersForRoom(roomId),
         chats: chatsForRoom(roomId),
-        timerSeconds: timerSeconds,
+        timerSeconds: timer.elapsedSeconds,
+        timerIsRunning: timer.isRunning,
         source: safeSource,
         publishDate: safeDate,
         copyright: roomRow.copyright,
@@ -792,6 +869,24 @@ wss.on('connection', (ws, req) => {
             const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
             console.log(`[DEBUG] commitOp result:`, res);
             if (res.skipped) return;
+            
+            // Auto-start timer when cell is changed (if not already running)
+            console.log(`[DEBUG] Attempting to start timer for room ${client.room}`);
+            const timerStarted = startRoomTimer(client.room);
+            console.log(`[DEBUG] Timer start result: ${timerStarted}`);
+            if (timerStarted) {
+                // Broadcast timer start to all players
+                const timer = getRoomTimer(client.room);
+                console.log(`[DEBUG] Broadcasting timer start: seconds=${timer.elapsedSeconds}, isRunning=${timer.isRunning}`);
+                broadcast(client.room, {
+                    type: 'timer_sync',
+                    action: 'start',
+                    seconds: timer.elapsedSeconds,
+                    isRunning: timer.isRunning,
+                    from: 'server'
+                });
+            }
+            
             const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
             console.log(`[DEBUG] Broadcasting commit message:`, commit);
             // broadcast to everyone (including sender, for ordered reconciliation)
@@ -802,6 +897,10 @@ wss.on('connection', (ws, req) => {
 
         if (msg.type === 'op:load_puzzle') {
             const { opId, puzzle, source, publishDate } = msg;
+            
+            // Reset timer when loading a new puzzle
+            resetRoomTimer(client.room);
+            
             const res = commitOp(
                 client.room,
                 'load_puzzle',
@@ -816,6 +915,10 @@ wss.on('connection', (ws, req) => {
         }
         if (msg.type === 'op:reset_puzzle') {
             const { opId } = msg;
+            
+            // Reset timer when resetting puzzle
+            resetRoomTimer(client.room);
+            
             const res = commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
             const snap = snapshot(client.room, client.user?.id); // new epoch + cleared letters
             broadcast(client.room, { type: 'epoch', ...snap });
@@ -903,39 +1006,76 @@ wss.on('connection', (ws, req) => {
                         solveId, roomId, epoch, client.user?.id || client.id, name,
                         source, date, seconds, Date.now(), participantsJson
                     );
+                
+                // Stop timer when puzzle is solved
+                pauseRoomTimer(client.room);
+                
+                // Broadcast timer stop to all players
+                const timer = getRoomTimer(client.room);
+                broadcast(client.room, {
+                    type: 'timer_sync',
+                    action: 'pause',
+                    seconds: timer.elapsedSeconds,
+                    isRunning: timer.isRunning,
+                    from: 'server'
+                });
             }
             // No broadcast necessary
             return;
         }
 
         if (msg.type === 'timer_update') {
-            // Save timer state for current user and puzzle
-            if (client.user?.id && client.room) {
-                const roomRow = getRoomRow(client.room);
-                if (roomRow && roomRow.puzzle_json) {
-                    try {
-                        const puzzle = JSON.parse(roomRow.puzzle_json);
-                        const puzzleId = getPuzzleId(puzzle);
-                        const currentCells = lettersForRoom(client.room);
-                        const timerSeconds = Math.max(0, Number(msg.seconds || 0));
-
-                        saveUserPuzzleState(client.user.id, puzzleId, currentCells, timerSeconds);
-                    } catch (e) {
-                        console.error('Error saving timer state:', e);
+            // Update room timer with client's timer state
+            if (client.room && msg.seconds !== undefined) {
+                const timerSeconds = Math.max(0, Number(msg.seconds || 0));
+                const isRunning = Boolean(msg.isRunning);
+                
+                // Get current room timer
+                const currentTimer = getRoomTimer(client.room);
+                
+                // Only update if client's timer is ahead or if room timer is not running
+                if (timerSeconds > currentTimer.elapsedSeconds || (!currentTimer.isRunning && isRunning)) {
+                    if (isRunning) {
+                        const now = Date.now();
+                        const startTime = now - (timerSeconds * 1000);
+                        updateRoomTimer(client.room, timerSeconds, true, startTime);
+                    } else {
+                        updateRoomTimer(client.room, timerSeconds, false, null);
                     }
+                    
+                    // Broadcast updated timer to all clients
+                    const timer = getRoomTimer(client.room);
+                    broadcast(client.room, {
+                        type: 'timer_update',
+                        seconds: timer.elapsedSeconds,
+                        isRunning: timer.isRunning,
+                        from: 'server'
+                    });
                 }
             }
             return;
         }
 
         if (msg.type === 'timer_sync') {
-            // Broadcast timer synchronization to other players in the room
+            // Handle timer synchronization actions
+            if (msg.action === 'start') {
+                startRoomTimer(client.room);
+            } else if (msg.action === 'pause') {
+                pauseRoomTimer(client.room);
+            } else if (msg.action === 'reset') {
+                resetRoomTimer(client.room);
+            }
+            
+            // Broadcast timer synchronization to all players in the room
+            const timer = getRoomTimer(client.room);
             const payload = {
                 type: 'timer_sync',
                 action: msg.action,
+                seconds: timer.elapsedSeconds,
+                isRunning: timer.isRunning,
                 from: client.user?.id || client.id
             };
-            broadcast(client.room, payload, ws); // Exclude sender
+            broadcast(client.room, payload); // Include sender for consistency
             return;
         }
 
@@ -958,7 +1098,13 @@ wss.on('connection', (ws, req) => {
         if (!client.room) return;
         const roomId = client.room;
         roomSet(roomId).delete(client);
-        if (roomSet(roomId).size === 0) rooms.delete(roomId);
-        else pushPresence(roomId);
+        
+        if (roomSet(roomId).size === 0) {
+            // Stop timer when last player leaves room
+            pauseRoomTimer(roomId);
+            rooms.delete(roomId);
+        } else {
+            pushPresence(roomId);
+        }
     });
 });

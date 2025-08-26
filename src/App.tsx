@@ -81,12 +81,13 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
-  | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string };
+  | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
+  | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string };
 
 
 // Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
@@ -629,10 +630,18 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              
              // Restore timer state from server if available
              if (msg.timerSeconds !== undefined) {
-               console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds`);
+               console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds, running: ${msg.timerIsRunning}`);
                setTimerElapsed(msg.timerSeconds || 0);
-               setTimerIsRunning(false); // Timer is not running when loading from server
-               setTimerStartTime(null);
+               setTimerIsRunning(msg.timerIsRunning || false);
+               
+               if (msg.timerIsRunning && msg.timerSeconds) {
+                 // Calculate start time based on server's elapsed seconds
+                 const now = Date.now();
+                 const startTime = now - (msg.timerSeconds * 1000);
+                 setTimerStartTime(startTime);
+               } else {
+                 setTimerStartTime(null);
+               }
              }
              
              console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
@@ -759,14 +768,46 @@ else if (msg.type === "clear_chat") {
 }
 
 else if (msg.type === "timer_sync") {
-          // Handle timer synchronization from other players
-          if (msg.from !== selfId) {
-            if (msg.action === "start") {
-              startTimer();
-            } else if (msg.action === "pause") {
-              pauseTimer();
-            } else if (msg.action === "reset") {
-              resetTimer();
+          // Handle timer synchronization from server or other players
+          console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
+          
+          // Update local timer state to match server state
+          if (msg.seconds !== undefined) {
+            setTimerElapsed(msg.seconds);
+          }
+          
+          if (msg.isRunning !== undefined) {
+            setTimerIsRunning(msg.isRunning);
+            if (msg.isRunning && msg.seconds !== undefined) {
+              // Calculate start time based on server's elapsed seconds
+              const now = Date.now();
+              const startTime = now - (msg.seconds * 1000);
+              setTimerStartTime(startTime);
+            } else if (!msg.isRunning) {
+              setTimerStartTime(null);
+            }
+          }
+        }
+        
+        else if (msg.type === "timer_update") {
+          // Handle timer updates from server
+          console.log(`[DEBUG] Received timer_update: seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
+          
+          if (msg.from === 'server') {
+            // Server is authoritative - update local state
+            if (msg.seconds !== undefined) {
+              setTimerElapsed(msg.seconds);
+            }
+            
+            if (msg.isRunning !== undefined) {
+              setTimerIsRunning(msg.isRunning);
+              if (msg.isRunning && msg.seconds !== undefined) {
+                const now = Date.now();
+                const startTime = now - (msg.seconds * 1000);
+                setTimerStartTime(startTime);
+              } else if (!msg.isRunning) {
+                setTimerStartTime(null);
+              }
             }
           }
         }
@@ -885,49 +926,30 @@ else if (msg.type === "timer_sync") {
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
 
-  // Timer utility functions
+  // Timer utility functions - now send timer_sync messages to server
   const startTimer = useCallback(() => {
-    if (!timerIsRunning) {
-      const now = Date.now();
-      const startTime = now - (timerElapsed * 1000); // Account for existing elapsed time
-      setTimerStartTime(startTime);
-      setTimerIsRunning(true);
-      
-      // Send timer update to server
-      send({ 
-        type: "timer_update", 
-        seconds: timerElapsed,
-        isRunning: true,
-        startTime: startTime
-      });
-    }
-  }, [timerIsRunning, timerElapsed, send]);
-
-  const pauseTimer = useCallback(() => {
-    setTimerIsRunning(false);
-    
-    // Send timer update to server with current elapsed time
-    const currentElapsed = timerStartTime ? Math.floor((Date.now() - timerStartTime) / 1000) : timerElapsed;
-    setTimerElapsed(currentElapsed);
+    // Send timer sync to server - server will handle the state and broadcast back
     send({ 
-      type: "timer_update", 
-      seconds: currentElapsed,
-      isRunning: false
-    });
-  }, [timerStartTime, timerElapsed, send]);
-
-  const resetTimer = useCallback(() => {
-    setTimerStartTime(null);
-    setTimerElapsed(0);
-    setTimerIsRunning(false);
-    
-    // Send timer reset to server
-    send({ 
-      type: "timer_update", 
-      seconds: 0,
-      isRunning: false
+      type: "timer_sync", 
+      action: "start"
     });
   }, [send]);
+
+  const pauseTimer = useCallback(() => {
+    // Send timer sync to server - server will handle the state and broadcast back
+    send({ 
+      type: "timer_sync", 
+      action: "pause"
+    });
+  }, [send]);
+
+  // const resetTimer = useCallback(() => {
+  //   // Send timer sync to server - server will handle the state and broadcast back
+  //   send({ 
+  //     type: "timer_sync", 
+  //     action: "reset"
+  //   });
+  // }, [send]);
 
   // Pause timer when all users leave the room (moved after timer function definitions)
   useEffect(() => {
