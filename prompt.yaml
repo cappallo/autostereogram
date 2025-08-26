@@ -5,18 +5,16 @@ prompt: |
   Here's the timer behavior I want:
 
   * When a new puzzle is loaded, and is blank, the timer should also be set to 0 for anyone in the room.
-
   * There should be a timer associated with a puzzle, just like the letters are, which persists server side, even if the player(s) leave and come back to it or switch to another puzzle and back, etc.
-
   * When any player in the room changes a cell, it should start the timer for every player in the room. The only exception is if a cell change is solving the puzzle; the timer should be stopped on a solve.
-
   * The timer values should be the same for every player. In general, the current timer amount should be saved server-side per player/puzzle pair. When a second, third, etc. player joins a room, the timer value for everyone should be synchronized to the maximum value that any player has for that puzzle.
-
   * E.g., if my timer's at 1 minute, and a second player joins who has worked on that puzzle for 3 minutes, both of our timers should switch to 3 minutes, and its running/stopped status should also be synced among players; if anyone's is running, everyone's should be running, so the second player who joined should see their timer load at 3 minutes and running, and I should see mine jump to 3 minutes and continue running.
-
   * If anyone pauses/resumes the timer manually, everyone's timer must do the same.
-
   * If the last person in a room leaves, the timer should stop.
+
+  This seems to mostly work. However
+  1. When I switch to another puzzle, and then back to the original (partially finished) puzzle, the timer shows 0:00 until I make a move and the timer starts, and then it shows the correct time. Instead, the correct time should show immediately on load, even when paused.
+  2. If any player in the room reloads, or another player joins, the timer for everyone stops. It should stay running if it is already running.
 
   Please implement these changes in a sane, DRY way, and provide precise diffs for the changes needed.
 

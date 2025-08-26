@@ -954,12 +954,8 @@ else if (msg.type === "timer_sync") {
   //   });
   // }, [send]);
 
-  // Pause timer when all users leave the room (moved after timer function definitions)
-  useEffect(() => {
-    if (roster.length === 0 && timerIsRunning) {
-      pauseTimer();
-    }
-  }, [roster.length, timerIsRunning, pauseTimer]);
+  // Do NOT try to pause the timer client-side based on a transient roster.
+  // The server already pauses when the last user leaves the room.
 
   // Activity tracking for inactivity watchdog only (timer no longer starts automatically)
   useEffect(() => {

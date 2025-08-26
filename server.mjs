@@ -309,12 +309,17 @@ function persistTimerForAllPresentUsers(roomId, seconds) {
     }
 }
 
-function syncTimerToMaxAmongPresent(roomId) {
+function syncTimerToMaxAmongPresent(roomId, opts = {}) {
+    // opts: { keepRunning?: boolean, broadcast?: boolean }
+    const { keepRunning = false, broadcast = true } = opts;
     const roomTimer = getRoomTimer(roomId);
     const puzzleId = getPuzzleIdForRoom(roomId);
     if (!puzzleId) return roomTimer;
 
     let maxSeconds = roomTimer.elapsedSeconds || 0;
+    // Preserve current running state unless explicitly overridden
+    const anyRunning = keepRunning ? true : !!roomTimer.isRunning; // running state is room-level
+
     for (const c of roomSet(roomId)) {
         const uid = c.user?.id || c.id;
         const st = loadUserPuzzleState(uid, puzzleId);
@@ -322,7 +327,6 @@ function syncTimerToMaxAmongPresent(roomId) {
             maxSeconds = st.timerSeconds;
         }
     }
-    const anyRunning = !!roomTimer.isRunning; // running state is room-level
 
     if (anyRunning) {
         const now = Date.now();
@@ -331,13 +335,15 @@ function syncTimerToMaxAmongPresent(roomId) {
         updateRoomTimer(roomId, maxSeconds, false, null);
     }
     persistTimerForAllPresentUsers(roomId, maxSeconds);
-    broadcast(roomId, {
-        type: 'timer_sync',
-        action: anyRunning ? 'start' : 'pause',
-        seconds: maxSeconds,
-        isRunning: anyRunning,
-        from: 'server'
-    });
+    if (broadcast) {
+        broadcast(roomId, {
+            type: 'timer_sync',
+            action: anyRunning ? 'start' : 'pause',
+            seconds: maxSeconds,
+            isRunning: anyRunning,
+            from: 'server'
+        });
+    }
     return { elapsedSeconds: maxSeconds, isRunning: anyRunning };
 }
 
@@ -962,7 +968,7 @@ wss.on('connection', (ws, req) => {
 
             roomSet(room).add(client);
             // Synchronize timer to the maximum among all present users (including the joiner)
-            try { syncTimerToMaxAmongPresent(room); } catch (e) { console.error('[timer] join sync failed:', e); }
+            try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { console.error('[timer] join sync failed:', e); }
             // authoritative snapshot (after timer sync)
             ws.send(JSON.stringify(snapshot(room, client.user?.id)));
             // broadcast presence (incl. sender)
@@ -1022,7 +1028,9 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'op:load_puzzle') {
             const { opId, puzzle, source, publishDate } = msg;
 
-            // Reset timer when loading a new puzzle
+            // Capture whether the timer was running before this load; we may preserve it
+            const wasRunning = getRoomTimer(client.room).isRunning;
+            // Reset timer when loading a new puzzle (we'll immediately re-sync below)
             resetRoomTimer(client.room);
 
             const res = commitOp(
@@ -1032,18 +1040,27 @@ wss.on('connection', (ws, req) => {
                 client.user?.id,
                 opId
             );
-            const snap = snapshot(client.room, client.user?.id); // picks up new epoch and seq, restored letters
 
-            // If the freshly loaded puzzle is blank, force everyone to 0s and paused; persist per-user timers
-            const hasAnyLetter = Object.values(snap.letters || {}).some(v => v && String(v).trim() !== '');
+            // Determine if puzzle has any letters now (after restore in commitOp)
+            const hasAnyLetter = Object.values(lettersForRoom(client.room) || {}).some(
+                v => v && String(v).trim() !== ''
+            );
+
             if (!hasAnyLetter) {
+                // Blank new puzzle: force 0s and paused (per product rules)
                 updateRoomTimer(client.room, 0, false, null);
                 persistTimerForAllPresentUsers(client.room, 0);
             } else {
-                // Ensure timers are aligned to the maximum among present users
-                try { syncTimerToMaxAmongPresent(client.room); } catch (e) { console.error('[timer] load sync failed:', e); }
+                // Partially filled puzzle: sync to max seconds across present users,
+                // and preserve the prior running state (wasRunning) without double-broadcast
+                try { syncTimerToMaxAmongPresent(client.room, { keepRunning: wasRunning, broadcast: false }); }
+                catch (e) { console.error('[timer] load sync failed:', e); }
             }
 
+            // Now build the snapshot AFTER the timer has been aligned, so it contains the correct time/state
+            const snap = snapshot(client.room, client.user?.id);
+
+            // Broadcast authoritative epoch (includes correct timerSeconds / timerIsRunning)
             broadcast(client.room, { type: 'epoch', ...snap }, ws);
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));
             return;
