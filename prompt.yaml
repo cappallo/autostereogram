@@ -2,21 +2,26 @@
 prompt: |
   I am making an app for multi-user crossword solving. The code is all included below. I'd like you to implement the following things:
 
-  Here's the timer behavior I want:
+  1. The server should be tracking who filled out what cell. Confirm that's working.
+  2. Then, the victory dialog, which appears on solving a puzzle, is supposed to show the time it took to solve the puzzle.
+  3. The victory dialog, if multiple people contributed to the solve, should also show the breakdown of who contributed how many cells, given as a percentage (rounded to nearest whole percent).
+  4. There should also be a toggle (default off) in the menu which, when enabled, will use the color for each user as the font color in their filled cells.
 
-  * When a new puzzle is loaded, and is blank, the timer should also be set to 0 for anyone in the room.
-  * There should be a timer associated with a puzzle, just like the letters are, which persists server side, even if the player(s) leave and come back to it or switch to another puzzle and back, etc.
-  * When any player in the room changes a cell, it should start the timer for every player in the room. The only exception is if a cell change is solving the puzzle; the timer should be stopped on a solve.
-  * The timer values should be the same for every player. In general, the current timer amount should be saved server-side per player/puzzle pair. When a second, third, etc. player joins a room, the timer value for everyone should be synchronized to the maximum value that any player has for that puzzle.
-  * E.g., if my timer's at 1 minute, and a second player joins who has worked on that puzzle for 3 minutes, both of our timers should switch to 3 minutes, and its running/stopped status should also be synced among players; if anyone's is running, everyone's should be running, so the second player who joined should see their timer load at 3 minutes and running, and I should see mine jump to 3 minutes and continue running.
-  * If anyone pauses/resumes the timer manually, everyone's timer must do the same.
-  * If the last person in a room leaves, the timer should stop.
+  Please implement these changes in a sane, robust, DRY way, and provide precise diffs for the changes needed.
+# Here's the timer behavior I want:
 
-  This seems to mostly work. However
-  1. When I switch to another puzzle, and then back to the original (partially finished) puzzle, the timer shows 0:00 until I make a move and the timer starts, and then it shows the correct time. Instead, the correct time should show immediately on load, even when paused.
-  2. If any player in the room reloads, or another player joins, the timer for everyone stops. It should stay running if it is already running.
+# * When a new puzzle is loaded, and is blank, the timer should also be set to 0 for anyone in the room.
+# * There should be a timer associated with a puzzle, just like the letters are, which persists server side, even if the player(s) leave and come back to it or switch to another puzzle and back, etc.
+# * When any player in the room changes a cell, it should start the timer for every player in the room. The only exception is if a cell change is solving the puzzle; the timer should be stopped on a solve.
+# * The timer values should be the same for every player. In general, the current timer amount should be saved server-side per player/puzzle pair. When a second, third, etc. player joins a room, the timer value for everyone should be synchronized to the maximum value that any player has for that puzzle.
+# * E.g., if my timer's at 1 minute, and a second player joins who has worked on that puzzle for 3 minutes, both of our timers should switch to 3 minutes, and its running/stopped status should also be synced among players; if anyone's is running, everyone's should be running, so the second player who joined should see their timer load at 3 minutes and running, and I should see mine jump to 3 minutes and continue running.
+# * If anyone pauses/resumes the timer manually, everyone's timer must do the same.
+# * If the last person in a room leaves, the timer should stop.
 
-  Please implement these changes in a sane, DRY way, and provide precise diffs for the changes needed.
+# This seems to mostly work. However
+# 1. When I switch to another puzzle, and then back to the original (partially finished) puzzle, the timer shows 0:00 until I make a move and the timer starts, and then it shows the correct time. Instead, the correct time should show immediately on load, even when paused.
+# 2. If any player in the room reloads, or another player joins, the timer for everyone stops. It should stay running if it is already running.
+
 
 #  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
 

@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS cells (
   c INTEGER NOT NULL,
   val TEXT NOT NULL,
   updated_seq INTEGER NOT NULL,
+  owner_user_id TEXT,
   PRIMARY KEY(room_id, r, c)
 );
 CREATE TABLE IF NOT EXISTS ops (
@@ -135,7 +136,8 @@ CREATE TABLE IF NOT EXISTS solves (
   source TEXT NOT NULL,
   date TEXT NOT NULL,        -- YYYY-MM-DD
   seconds INTEGER NOT NULL,  -- total solve time in seconds
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  participants_json TEXT
 );
 CREATE TABLE IF NOT EXISTS fetches (
   id TEXT PRIMARY KEY,
@@ -157,6 +159,7 @@ CREATE TABLE IF NOT EXISTS user_puzzle_states (
   puzzle_id TEXT NOT NULL,
   cells_json TEXT NOT NULL,  -- JSON array of cell states
   timer_seconds INTEGER DEFAULT 0,
+  owners_json TEXT,          -- JSON map "r,c" -> user_id
   last_updated INTEGER NOT NULL,
   UNIQUE(user_id, puzzle_id)
 );
@@ -175,6 +178,27 @@ CREATE TABLE IF NOT EXISTS users (
   last_updated INTEGER NOT NULL
 );
 `);
+
+// ---- lightweight, idempotent column migrations (safe on re-run) ----------
+function ensureColumn(table, column) {
+  try {
+    const row = db.prepare(`PRAGMA table_info(${table})`).all().find(x => x.name === column);
+    if (!row) {
+      if (table === 'cells' && column === 'owner_user_id') {
+        db.prepare(`ALTER TABLE cells ADD COLUMN owner_user_id TEXT`).run();
+      } else if (table === 'solves' && column === 'participants_json') {
+        db.prepare(`ALTER TABLE solves ADD COLUMN participants_json TEXT`).run();
+      } else if (table === 'user_puzzle_states' && column === 'owners_json') {
+        db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
+      }
+    }
+  } catch (e) {
+    console.warn(`[migrate] skipped ${table}.${column}:`, e.message);
+  }
+}
+ensureColumn('cells', 'owner_user_id');
+ensureColumn('solves', 'participants_json');
+ensureColumn('user_puzzle_states', 'owners_json');
 
 // in-memory presence only
 const rooms = new Map(); // roomId -> Set<Client>
@@ -250,6 +274,13 @@ function lettersForRoom(roomId) {
     return letters;
 }
 
+function ownersForRoom(roomId) {
+    const rows = db.prepare(`SELECT r, c, owner_user_id FROM cells WHERE room_id = ?`).all(roomId);
+    const owners = {};
+    for (const row of rows) if (row.owner_user_id) owners[`${row.r},${row.c}`] = row.owner_user_id;
+    return owners;
+}
+
 function chatsForRoom(roomId, limit = 200) {
     return db.prepare(`SELECT chat_id as id, user_id as "from", name, text, at
                      FROM chats WHERE room_id = ?
@@ -266,20 +297,22 @@ function getPuzzleId(puzzle) {
 }
 
 // Save current user's puzzle state
-function saveUserPuzzleState(userId, puzzleId, cells, timerSeconds = 0) {
+function saveUserPuzzleState(userId, puzzleId, cells, owners, timerSeconds = 0) {
     if (!userId || !puzzleId) return;
 
     const cellsJson = JSON.stringify(cells || []);
+    const ownersJson = JSON.stringify(owners || {});
     const stateId = randomUUID();
 
     db.prepare(`
-        INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, timer_seconds, last_updated)
-        VALUES(?, ?, ?, ?, ?, ?)
+        INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
+        VALUES(?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
             cells_json = excluded.cells_json,
+            owners_json = excluded.owners_json,
             timer_seconds = excluded.timer_seconds,
             last_updated = excluded.last_updated
-    `).run(stateId, userId, puzzleId, cellsJson, timerSeconds, Date.now());
+    `).run(stateId, userId, puzzleId, cellsJson, ownersJson, timerSeconds, Date.now());
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
@@ -299,7 +332,8 @@ function persistTimerForUser(roomId, userId, seconds) {
     const puzzleId = getPuzzleIdForRoom(roomId);
     if (!puzzleId) return;
     const cells = lettersForRoom(roomId); // snapshot current letters
-    saveUserPuzzleState(userId, puzzleId, cells, Math.max(0, Number(seconds) | 0));
+    const owners = ownersForRoom(roomId);
+    saveUserPuzzleState(userId, puzzleId, cells, owners, Math.max(0, Number(seconds) | 0));
 }
 
 function persistTimerForAllPresentUsers(roomId, seconds) {
@@ -352,7 +386,7 @@ function loadUserPuzzleState(userId, puzzleId) {
     if (!userId || !puzzleId) return null;
 
     const state = db.prepare(`
-        SELECT cells_json, timer_seconds FROM user_puzzle_states
+        SELECT cells_json, timer_seconds, owners_json FROM user_puzzle_states
         WHERE user_id = ? AND puzzle_id = ?
     `).get(userId, puzzleId);
 
@@ -360,8 +394,10 @@ function loadUserPuzzleState(userId, puzzleId) {
 
     try {
         const parsed = JSON.parse(state.cells_json);
+        const owners = state.owners_json ? JSON.parse(state.owners_json) : {};
         return {
             cells: (parsed && typeof parsed === 'object') ? parsed : {},
+            owners: (owners && typeof owners === 'object') ? owners : {},
             timerSeconds: state.timer_seconds || 0
         };
     } catch (e) {
@@ -530,6 +566,7 @@ function snapshot(roomId, userId = null) {
         seq: roomRow.seq,
         puzzle: puzzle,
         letters: lettersForRoom(roomId),
+        cellOwners: ownersForRoom(roomId),
         chats: chatsForRoom(roomId),
         timerSeconds: timer.elapsedSeconds,
         timerIsRunning: timer.isRunning,
@@ -570,10 +607,11 @@ function commitOp(roomId, type, payload, userId, opId) {
         if (type === 'set_cell') {
             const { r, c, val } = payload;
             console.log(`[DEBUG] Saving cell: room=${roomId} r=${r} c=${c} val='${val}' seq=${nextSeq}`);
+            const ownerId = val.trim() ? userId : null; // Only set owner if cell has content
             const result = db.prepare(`
-        INSERT INTO cells(room_id, r, c, val, updated_seq) VALUES(?,?,?,?,?)
-        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq
-      `).run(roomId, r, c, val, nextSeq);
+        INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id
+      `).run(roomId, r, c, val, nextSeq, ownerId);
             console.log(`[DEBUG] Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle, source, publishDate } = payload;
@@ -587,11 +625,12 @@ function commitOp(roomId, type, payload, userId, opId) {
                         // The stored puzzle is already processed, so use it directly for ID generation
                         const currentPuzzleId = getPuzzleId(currentPuzzle);
                         const currentCells = lettersForRoom(roomId);
+                        const currentOwners = ownersForRoom(roomId);
 
                         // Persist the *actual* current timer on the puzzle we are leaving
                         const timerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
 
-                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, timerSeconds);
+                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, timerSeconds);
                     } catch (e) {
                         console.error('Error saving current puzzle state:', e);
                     }
@@ -621,10 +660,11 @@ function commitOp(roomId, type, payload, userId, opId) {
                     for (const [key, val] of entries) {
                         if (val && val.trim()) {
                             const [r, c] = key.split(',').map(Number);
+                            const ownerId = savedState.owners && savedState.owners[key] ? savedState.owners[key] : null;
                             db.prepare(`
-                                INSERT INTO cells(room_id, r, c, val, updated_seq) 
-                                VALUES(?,?,?,?,?)
-                            `).run(roomId, r, c, val, nextSeq);
+                                INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) 
+                                VALUES(?,?,?,?,?,?)
+                            `).run(roomId, r, c, val, nextSeq, ownerId);
                         }
                     }
                 }

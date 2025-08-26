@@ -81,9 +81,9 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string } }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
@@ -601,6 +601,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              });
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
+             setCellOwners(msg.cellOwners || {});
              
              // Update current puzzle metadata - ensure we always have values
              const snapshotSource = msg.source || sanitizedPuzzle.source || '';
@@ -691,6 +692,14 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
                 console.log(`[DEBUG] Previous letters state:`, prev);
                 const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
                 console.log(`[DEBUG] New letters state:`, next);
+                return next;
+              });
+              // Track owner from authoritative commit
+              setCellOwners(prev => {
+                const k = `${msg.op.r},${msg.op.c}`;
+                const next = { ...prev };
+                if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
+                else delete next[k];
                 return next;
               });
             }
@@ -1155,7 +1164,8 @@ else if (msg.type === "timer_sync") {
   const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
   const [hasUserInput, setHasUserInput] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
-  const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number}>>([]);
+  const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
+  const [colorByPlayer, setColorByPlayer] = useState<boolean>(false);
 
   const solvedPct = useMemo(() => {
     const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -1202,7 +1212,7 @@ else if (msg.type === "timer_sync") {
       return next;
     }); // optimistic
     
-    // Track which user filled this cell (only if adding a letter, not deleting)
+    // Optimistic owner (server will confirm via commit)
     if (val && val.trim() !== '') {
       setCellOwners(prev => ({ ...prev, [`${r},${c}`]: selfId }));
     } else {
@@ -1332,16 +1342,29 @@ else if (msg.type === "timer_sync") {
         if (hasUserInput) {
           // Calculate player contributions
           const contributions = new Map<string, number>();
-          Object.values(cellOwners).forEach(userId => {
-            contributions.set(userId, (contributions.get(userId) || 0) + 1);
-          });
+          // count only filled cells; any missing owner becomes "unattributed"
+          let unattributed = 0;
+          for (const cell of puzzle.grid) {
+            if (cell.block) continue;
+            const k = `${cell.r},${cell.c}`;
+            const has = letters[k] && letters[k].trim() !== '';
+            if (!has) continue;
+            const uid = cellOwners[k];
+            if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
+            else unattributed += 1;
+          }
           
           // Convert to array with names and sort by contribution count
+          const denom = Math.max(1, correct); // avoid div0; correct == total here
           const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
             const user = roster.find(u => u.id === userId);
             const userName = user ? user.name : (userId === selfId ? name : userId);
-            return { id: userId, name: userName, count };
+            const pct = Math.round((count / denom) * 100);
+            return { id: userId, name: userName, count, pct };
           }).sort((a, b) => b.count - a.count);
+          if (unattributed > 0) {
+            contributionsList.push({ id: '__unattr__', name: 'Unattributed', count: unattributed, pct: Math.round((unattributed/denom)*100) });
+          }
           
           setPlayerContributions(contributionsList);
           setShowCompletionFeedback('correct');
@@ -1766,6 +1789,17 @@ const resetBoard = () => {
                           <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
                         </div>
                       </div>
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setColorByPlayer(!colorByPlayer)}
+                        role="menuitemcheckbox"
+                        aria-checked={colorByPlayer}
+                      >
+                        <span>Color letters by player</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
+                        </div>
+                      </div>
                       <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
                         <span>Theme</span>
                         <ThemeToggle />
@@ -1847,6 +1881,8 @@ const resetBoard = () => {
                       color={color}
                       name={name}
                       persistentCursors={persistentCursors}
+                      cellOwners={cellOwners}
+                      colorByPlayer={colorByPlayer}
                       onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
                       onType={onCellInput}
                     />
@@ -1907,7 +1943,7 @@ const resetBoard = () => {
                                 {playerContributions.map((player, _index) => (
                                   <div key={player.id} className="flex justify-between items-center text-sm">
                                     <span className="text-green-700 dark:text-green-300">{player.name}</span>
-                                    <span className="font-medium text-green-800 dark:text-green-200">{player.count} cells</span>
+                                    <span className="font-medium text-green-800 dark:text-green-200">{player.count} cells ({player.pct}%)</span>
                                   </div>
                                 ))}
                               </div>
@@ -1959,6 +1995,8 @@ const resetBoard = () => {
                   color={color}
                   name={name}
                   persistentCursors={persistentCursors}
+                  cellOwners={cellOwners}
+                  colorByPlayer={colorByPlayer}
                   onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
                   onType={onCellInput}
                 />
@@ -2018,7 +2056,7 @@ const resetBoard = () => {
                             {playerContributions.map((player, index) => (
                               <div key={index} className="text-xs text-green-700 dark:text-green-300 flex justify-between">
                                 <span>{player.name}</span>
-                                <span>{player.count} cells</span>
+                                <span>{player.count} cells ({player.pct}%)</span>
                               </div>
                             ))}
                           </div>
@@ -2435,10 +2473,11 @@ const resetBoard = () => {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors }:{
+function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer }:{
   puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
   selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
+  cellOwners?: Record<string, string>; colorByPlayer?: boolean;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -2455,6 +2494,10 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
+          
+          // Color by player logic
+          const ownerId = cellOwners?.[key];
+          const letterStyle = colorByPlayer && ownerId ? { color: randomColor(ownerId) } : undefined;
           // Combine roster data with persistent cursors for badge persistence during disconnections
           const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const TTL_MS = 10000; // 10 seconds
@@ -2506,14 +2549,14 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
-                         style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}
+                         style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}
                          maxLength={1} />
                   {/* Mobile display div */}
                   <div className={clsx(
                     "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px` }}>{ltr}</div>
+                  )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}>{ltr}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
