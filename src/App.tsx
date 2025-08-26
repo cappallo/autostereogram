@@ -824,6 +824,9 @@ else if (msg.type === "timer_sync") {
             setPuzzle(np); 
             setLetters({}); 
             
+            // Show about box when receiving puzzle from any player
+            setShowAboutPuzzleDialog(true);
+            
             // Update current puzzle metadata - ensure we always have values
             setCurrentPuzzleSource(np.source || '');
             setCurrentPuzzleDate(np.publishDate || '');
@@ -1666,6 +1669,15 @@ const resetBoard = () => {
           </div>
           <div className="flex items-center gap-2 relative">
             <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
+            {/* Info icon for About puzzle */}
+            <TooltipProvider><Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="outline" size="sm" onClick={() => setShowAboutPuzzleDialog(true)}>
+                  <Info className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>About puzzle</TooltipContent>
+            </Tooltip></TooltipProvider>
             {/* Hamburger menu (custom popover for better mobile support) */}
             <div className="relative">
               <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
@@ -1752,14 +1764,7 @@ const resetBoard = () => {
                         <BarChart3 className="size-4 mr-2" />
                         Stats
                       </button>
-                       <button
-                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                         onClick={() => { setShowAboutPuzzleDialog(true); setShowSettingsMenu(false); }}
-                         role="menuitem"
-                       >
-                        <Info className="size-4 mr-2" />
-                        About puzzle
-                      </button>
+
                       {/* Do NOT wrap Switch (button) in a button to avoid nested buttons */}
                       <div
                         className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
