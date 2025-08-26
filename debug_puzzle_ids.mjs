@@ -60,9 +60,9 @@ function getPuzzleId(puzzle) {
 
 function debugPuzzleIds() {
     console.log('Debugging puzzle ID generation...');
-    
+
     const db = new Database('bossword.db');
-    
+
     try {
         // Get all rooms with puzzle data
         const rooms = db.prepare(`
@@ -70,51 +70,51 @@ function debugPuzzleIds() {
             FROM rooms 
             WHERE puzzle_json IS NOT NULL
         `).all();
-        
+
         console.log(`\nFound ${rooms.length} rooms with puzzle data\n`);
-        
+
         for (const room of rooms) {
             console.log(`Room: ${room.id}`);
             console.log(`  Stored metadata: title="${room.title}", author="${room.author}", copyright="${room.copyright}"`);
-            
+
             try {
                 const puzzle = JSON.parse(room.puzzle_json);
                 console.log(`  Puzzle JSON metadata: title="${puzzle.title}", author="${puzzle.author}", copyright="${puzzle.copyright}"`);
-                
+
                 const originalId = getPuzzleId(puzzle);
                 console.log(`  Original puzzle ID: ${originalId}`);
-                
+
                 const processedPuzzle = processEmojiInPuzzle(puzzle);
                 console.log(`  Processed metadata: title="${processedPuzzle.title}", author="${processedPuzzle.author}", copyright="${processedPuzzle.copyright}"`);
-                
+
                 const processedId = getPuzzleId(processedPuzzle);
                 console.log(`  Processed puzzle ID: ${processedId}`);
-                
+
                 if (originalId !== processedId) {
                     console.log(`  ⚠️  IDs DIFFER!`);
                 } else {
                     console.log(`  ✅ IDs match`);
                 }
-                
+
                 // Check what saved states exist for this puzzle
                 const savedStates = db.prepare(`
                     SELECT puzzle_id, user_id 
                     FROM user_puzzle_states 
                     WHERE puzzle_id IN (?, ?)
                 `).all(originalId, processedId);
-                
+
                 console.log(`  Saved states found: ${savedStates.length}`);
                 for (const state of savedStates) {
                     console.log(`    - User ${state.user_id}: puzzle_id="${state.puzzle_id}"`);
                 }
-                
+
             } catch (e) {
                 console.error(`  Error processing room ${room.id}:`, e.message);
             }
-            
+
             console.log('');
         }
-        
+
     } catch (error) {
         console.error('Debug failed:', error);
         process.exit(1);

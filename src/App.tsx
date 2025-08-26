@@ -1182,15 +1182,8 @@ else if (msg.type === "timer_sync") {
       const { filled, total, correct } = solvedPct;
       const isAlreadySolved = filled === total && correct === total && total > 0;
       if (!isAlreadySolved && !timerIsRunning) {
+        // Server is authoritative; one start signal is enough.
         startTimer();
-        // Broadcast timer start to other players
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({
-            type: "timer_sync",
-            action: "start",
-            from: selfId
-          }));
-        }
       }
       setHasUserInput(true);
       

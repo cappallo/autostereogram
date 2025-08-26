@@ -2,9 +2,23 @@
 prompt: |
   I am making an app for multi-user crossword solving. The code is all included below. I'd like you to implement the following things:
 
-  There's an issue with properly including / syncing the metadata for puzzles, that is, the source and the publish date. When I choose a puzzle, I get an infinite spinner, even on reload, due to the server not correctly reporting the metadata I assume. Please resolve the issues so it works smoothly.
+  Here's the timer behavior I want:
 
-  Provide a Unified Diff format for all the changes you make, so I can easily apply them with git apply.
+  * When a new puzzle is loaded, and is blank, the timer should also be set to 0 for anyone in the room.
+
+  * There should be a timer associated with a puzzle, just like the letters are, which persists server side, even if the player(s) leave and come back to it or switch to another puzzle and back, etc.
+
+  * When any player in the room changes a cell, it should start the timer for every player in the room. The only exception is if a cell change is solving the puzzle; the timer should be stopped on a solve.
+
+  * The timer values should be the same for every player. In general, the current timer amount should be saved server-side per player/puzzle pair. When a second, third, etc. player joins a room, the timer value for everyone should be synchronized to the maximum value that any player has for that puzzle.
+
+  * E.g., if my timer's at 1 minute, and a second player joins who has worked on that puzzle for 3 minutes, both of our timers should switch to 3 minutes, and its running/stopped status should also be synced among players; if anyone's is running, everyone's should be running, so the second player who joined should see their timer load at 3 minutes and running, and I should see mine jump to 3 minutes and continue running.
+
+  * If anyone pauses/resumes the timer manually, everyone's timer must do the same.
+
+  * If the last person in a room leaves, the timer should stop.
+
+  Please implement these changes in a sane, DRY way, and provide precise diffs for the changes needed.
 
 #  I want to implement a tappable list of annotations in the NotesComponent tab for the current book. It should populate in the same way that ApplyAnnotations does, drawing both from the book and from external notes fetched from the server. What's the code for my NotesComponent?
 

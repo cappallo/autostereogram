@@ -282,6 +282,65 @@ function saveUserPuzzleState(userId, puzzleId, cells, timerSeconds = 0) {
     `).run(stateId, userId, puzzleId, cellsJson, timerSeconds, Date.now());
 }
 
+// --- Helpers for user×puzzle timer persistence & sync ------------------------
+function getPuzzleIdForRoom(roomId) {
+    const row = getRoomRow(roomId);
+    if (!row) return null;
+    try {
+        const puzzle = JSON.parse(row.puzzle_json);
+        return getPuzzleId(puzzle);
+    } catch {
+        return null;
+    }
+}
+
+function persistTimerForUser(roomId, userId, seconds) {
+    if (!userId) return;
+    const puzzleId = getPuzzleIdForRoom(roomId);
+    if (!puzzleId) return;
+    const cells = lettersForRoom(roomId); // snapshot current letters
+    saveUserPuzzleState(userId, puzzleId, cells, Math.max(0, Number(seconds) | 0));
+}
+
+function persistTimerForAllPresentUsers(roomId, seconds) {
+    for (const c of roomSet(roomId)) {
+        const uid = c.user?.id || c.id;
+        persistTimerForUser(roomId, uid, seconds);
+    }
+}
+
+function syncTimerToMaxAmongPresent(roomId) {
+    const roomTimer = getRoomTimer(roomId);
+    const puzzleId = getPuzzleIdForRoom(roomId);
+    if (!puzzleId) return roomTimer;
+
+    let maxSeconds = roomTimer.elapsedSeconds || 0;
+    for (const c of roomSet(roomId)) {
+        const uid = c.user?.id || c.id;
+        const st = loadUserPuzzleState(uid, puzzleId);
+        if (st && typeof st.timerSeconds === 'number' && st.timerSeconds > maxSeconds) {
+            maxSeconds = st.timerSeconds;
+        }
+    }
+    const anyRunning = !!roomTimer.isRunning; // running state is room-level
+
+    if (anyRunning) {
+        const now = Date.now();
+        updateRoomTimer(roomId, maxSeconds, true, now - maxSeconds * 1000);
+    } else {
+        updateRoomTimer(roomId, maxSeconds, false, null);
+    }
+    persistTimerForAllPresentUsers(roomId, maxSeconds);
+    broadcast(roomId, {
+        type: 'timer_sync',
+        action: anyRunning ? 'start' : 'pause',
+        seconds: maxSeconds,
+        isRunning: anyRunning,
+        from: 'server'
+    });
+    return { elapsedSeconds: maxSeconds, isRunning: anyRunning };
+}
+
 // Load user's saved puzzle state
 function loadUserPuzzleState(userId, puzzleId) {
     if (!userId || !puzzleId) return null;
@@ -523,8 +582,8 @@ function commitOp(roomId, type, payload, userId, opId) {
                         const currentPuzzleId = getPuzzleId(currentPuzzle);
                         const currentCells = lettersForRoom(roomId);
 
-                        // Get timer from payload if provided, otherwise default to 0
-                        const timerSeconds = payload.timerSeconds || 0;
+                        // Persist the *actual* current timer on the puzzle we are leaving
+                        const timerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
 
                         saveUserPuzzleState(userId, currentPuzzleId, currentCells, timerSeconds);
                     } catch (e) {
@@ -902,7 +961,9 @@ wss.on('connection', (ws, req) => {
             };
 
             roomSet(room).add(client);
-            // authoritative snapshot
+            // Synchronize timer to the maximum among all present users (including the joiner)
+            try { syncTimerToMaxAmongPresent(room); } catch (e) { console.error('[timer] join sync failed:', e); }
+            // authoritative snapshot (after timer sync)
             ws.send(JSON.stringify(snapshot(room, client.user?.id)));
             // broadcast presence (incl. sender)
             pushPresence(room);
@@ -942,6 +1003,14 @@ wss.on('connection', (ws, req) => {
                 });
             }
 
+            // Persist timer state for all present users after cell change
+            try {
+                const currentTimer = getRoomTimer(client.room);
+                persistTimerForAllPresentUsers(client.room, currentTimer.elapsedSeconds);
+            } catch (e) {
+                console.error('[timer] Failed to persist timer after cell change:', e);
+            }
+
             const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
             console.log(`[DEBUG] Broadcasting commit message:`, commit);
             // broadcast to everyone (including sender, for ordered reconciliation)
@@ -964,6 +1033,17 @@ wss.on('connection', (ws, req) => {
                 opId
             );
             const snap = snapshot(client.room, client.user?.id); // picks up new epoch and seq, restored letters
+
+            // If the freshly loaded puzzle is blank, force everyone to 0s and paused; persist per-user timers
+            const hasAnyLetter = Object.values(snap.letters || {}).some(v => v && String(v).trim() !== '');
+            if (!hasAnyLetter) {
+                updateRoomTimer(client.room, 0, false, null);
+                persistTimerForAllPresentUsers(client.room, 0);
+            } else {
+                // Ensure timers are aligned to the maximum among present users
+                try { syncTimerToMaxAmongPresent(client.room); } catch (e) { console.error('[timer] load sync failed:', e); }
+            }
+
             broadcast(client.room, { type: 'epoch', ...snap }, ws);
             ws.send(JSON.stringify({ type: 'epoch', ...snap }));
             return;
@@ -1062,11 +1142,12 @@ wss.on('connection', (ws, req) => {
                         source, date, seconds, Date.now(), participantsJson
                     );
 
-                // Stop timer when puzzle is solved
+                // Pause the room timer and persist the solved time for all present users
                 pauseRoomTimer(client.room);
+                const timer = getRoomTimer(client.room);
+                persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds);
 
                 // Broadcast timer stop to all players
-                const timer = getRoomTimer(client.room);
                 broadcast(client.room, {
                     type: 'timer_sync',
                     action: 'pause',
@@ -1131,6 +1212,8 @@ wss.on('connection', (ws, req) => {
                 from: client.user?.id || client.id
             };
             broadcast(client.room, payload); // Include sender for consistency
+            // Persist the current timer for all present users whenever control changes
+            try { persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds); } catch {}
             return;
         }
 
@@ -1152,6 +1235,11 @@ wss.on('connection', (ws, req) => {
     ws.on('close', () => {
         if (!client.room) return;
         const roomId = client.room;
+        // Persist this user's timer on departure
+        try {
+            const secs = getRoomTimer(roomId).elapsedSeconds;
+            persistTimerForUser(roomId, client.user?.id || client.id, secs);
+        } catch {}
         roomSet(roomId).delete(client);
 
         if (roomSet(roomId).size === 0) {
