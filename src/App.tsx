@@ -51,6 +51,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
+const API_BASE_URL: string = (import.meta as any).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
 
 type Dir = "across" | "down";
 
@@ -198,7 +199,7 @@ async function fetchJSON(url: string) {
 
 async function getFetchDots(source: string, month: string): Promise<Set<string>> {
   try {
-    const j = await fetchJSON(`/api/fetches?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
+    const j = await fetchJSON(`${API_BASE_URL}/api/fetches?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
     return new Set((j.fetches || []).map((f: any) => f.date));
   } catch {
     return new Set<string>();
@@ -207,7 +208,7 @@ async function getFetchDots(source: string, month: string): Promise<Set<string>>
 
 async function getStartedDates(userId: string, source: string, month: string): Promise<Set<string>> {
   try {
-    const j = await fetchJSON(`/api/started?user_id=${encodeURIComponent(userId)}&source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
+    const j = await fetchJSON(`${API_BASE_URL}/api/started?user_id=${encodeURIComponent(userId)}&source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
     return new Set((j.started || []).map((s: any) => s.date));
   } catch {
     return new Set<string>();
@@ -216,7 +217,7 @@ async function getStartedDates(userId: string, source: string, month: string): P
 
 async function recordPuzzleStarted(userId: string, source: string, date: string): Promise<void> {
   try {
-    await fetch('/api/started', {
+    await fetch(`${API_BASE_URL}/api/started`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId, source, date })
@@ -251,7 +252,7 @@ async function getSolvedDatesForMe(userId: string, source: string, month: string
 
 async function fetchUserDisplayName(userId: string): Promise<string | null> {
   try {
-    const url = `/api/user?user_id=${encodeURIComponent(userId)}`;
+    const url = `${API_BASE_URL}/api/user?user_id=${encodeURIComponent(userId)}`;
     const data = await fetchJSON(url);
     return data.display_name || null;
   } catch (e) {
@@ -262,7 +263,7 @@ async function fetchUserDisplayName(userId: string): Promise<string | null> {
 
 async function saveUserDisplayName(userId: string, displayName: string): Promise<boolean> {
   try {
-    const response = await fetch('/api/user', {
+    const response = await fetch(`${API_BASE_URL}/api/user`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userId, display_name: displayName })
@@ -385,7 +386,7 @@ export default function App() {
   }, [room]);
 
   // Letters are now loaded from server state only (localStorage persistence removed)
-  const [name, setName] = useState(() => randomName());
+  const [name, setName] = useState("");
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
   const [nameLoaded, setNameLoaded] = useState(false);
@@ -455,27 +456,11 @@ export default function App() {
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
-// Load user display name from server on component mount
+// Name will be provided by server during hello handshake
+// No need to load from client-side anymore
 useEffect(() => {
-  const loadUserName = async () => {
-    if (nameLoaded) return;
-    
-    try {
-      const savedName = await fetchUserDisplayName(selfId);
-      if (savedName && savedName.trim()) {
-        setName(savedName);
-        setTempName(savedName);
-        setNameBook(prev => ({ ...prev, [selfId]: savedName }));
-      }
-    } catch (error) {
-      console.error('Failed to load user display name:', error);
-    } finally {
-      setNameLoaded(true);
-    }
-  };
-  
-  loadUserName();
-}, [selfId, nameLoaded]);
+  setNameLoaded(true);
+}, []);
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const source = src ?? (selectedSource || 'lat');
   const month = mon ?? monthForCalendar;
@@ -495,12 +480,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
   setSolvedDatesForMe(map);
 }, [selfId, selectedSource, monthForCalendar]);
 
-function canonicalName(id: string, incoming?: string) {
-  const clean = (incoming || "").trim();
-  // treat obvious defaults as unknown
-  const looksDefault = !clean || clean === "Player" || /^[A-Za-z0-9_-]{6,12}$/.test(clean);
-  return looksDefault ? (nameBook[id] || clean) : clean;
-}
+// canonicalName function removed - server is now the single source of truth for names
 
 
   // Settings and cursors are managed in memory only (no localStorage persistence)
@@ -724,19 +704,26 @@ function canonicalName(id: string, incoming?: string) {
             }
           }
 else if (msg.type === "presence_state") {
-  // 1) update the nameBook first
+  // 1) update the nameBook with server names
   setNameBook(prev => {
     const next = { ...prev };
-    for (const u of msg.users) next[u.id] = canonicalName(u.id, u.name);
+    for (const u of msg.users) next[u.id] = (u.name || "").trim() || "Player";
     return next;
   });
 
-  // 2) then update roster, preserving cursors and applying canonical names
+  // 2) update client's own name from server if present
+  const selfUser = msg.users.find(u => u.id === selfId);
+  if (selfUser) {
+    const serverName = (selfUser.name || "").trim() || "Player";
+    setName(serverName);
+  }
+
+  // 3) then update roster, preserving cursors and using server names
   setRoster(prev => {
     const prevMap = new Map(prev.map(u => [u.id, u]));
     const next = msg.users.map(u => ({
       ...u,
-      name: canonicalName(u.id, u.name),
+      name: (u.name || "").trim() || "Player",
       cursor: prevMap.get(u.id)?.cursor || undefined,
     }));
     return next.sort((a, b) => a.name.localeCompare(b.name));
@@ -745,13 +732,13 @@ else if (msg.type === "presence_state") {
 
 else if (msg.type === "user_update") {
   const { user } = msg as any;
-  const fixedName = canonicalName(user.id, user.name);
-  setNameBook(prev => ({ ...prev, [user.id]: fixedName }));
+  const serverName = (user.name || "").trim() || "Player";
+  setNameBook(prev => ({ ...prev, [user.id]: serverName }));
   setRoster(prev => {
     const i = prev.findIndex(u => u.id === user.id);
-    if (i === -1) return [...prev, { ...user, name: fixedName }].sort((a,b)=>a.name.localeCompare(b.name));
+    if (i === -1) return [...prev, { ...user, name: serverName }].sort((a,b)=>a.name.localeCompare(b.name));
     const copy = prev.slice();
-    copy[i] = { ...copy[i], name: fixedName, color: user.color, ts: user.ts };
+    copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
     return copy.sort((a,b)=>a.name.localeCompare(b.name));
   });
 }
@@ -766,13 +753,13 @@ else if (msg.type === "chat") {
   const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
   setChat(prev => {
     if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
-    const nameResolved = canonicalName(m.from, m.name);
+    const serverName = (m.name || "").trim() || "Player";
     // cache it too
-    setNameBook(nb => (nb[m.from] === nameResolved ? nb : { ...nb, [m.from]: nameResolved }));
-    const next = [...prev, { from: m.from, name: nameResolved, text: m.text, at: m.at }];
+    setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
+    const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
     if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
       const toastId = `${m.from}-${m.at}`;
-      setChatToasts(q => [...q, { id: toastId, name: nameResolved, text: m.text }]);
+      setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
       setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
       triggerHapticFeedback('light');
       lastSeenChatAtRef.current = m.at;
@@ -1355,7 +1342,7 @@ else if (msg.type === "timer_sync") {
           // Convert to array with names and sort by contribution count
           const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
             const user = roster.find(u => u.id === userId);
-            const userName = user ? canonicalName(userId, user.name) : (userId === selfId ? name : userId);
+            const userName = user ? user.name : (userId === selfId ? name : userId);
             return { id: userId, name: userName, count };
           }).sort((a, b) => b.count - a.count);
           
@@ -1390,7 +1377,7 @@ else if (msg.type === "timer_sync") {
               // Include all participants who were present during the solve
               const participants = roster.map(user => ({
                 id: user.id,
-                name: canonicalName(user.id, user.name)
+                name: user.name
               }));
               // Ensure the current user is included in participants
               const currentUserInRoster = participants.find(p => p.id === selfId);
@@ -2879,7 +2866,6 @@ function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: num
 }
 
 function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
-function randomName() { const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"], B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"]; return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`; }
 // function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
 function sanitizePuzzle(p: Puzzle): Puzzle {
   const size = p.rows * p.cols;

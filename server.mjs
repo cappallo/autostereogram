@@ -8,6 +8,13 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+// Server-side random name generation
+function randomName() {
+    const A = ["Swift","Clever","Brisk","Sunny","Wry","Bold","Calm","Lucky","Merry","Neat"];
+    const B = ["Lynx","Jay","Otter","Badger","Fox","Hare","Mouse","Seal","Swan","Wren"];
+    return `${A[Math.floor(Math.random()*A.length)]} ${B[Math.floor(Math.random()*B.length)]}`;
+}
+
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 
 // Create HTTP server
@@ -738,9 +745,26 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'hello') {
             const { room, user } = msg;
             client.room = room;
+            
+            // Determine user name: check database first, then generate if needed
+            let userName = 'Player';
+            if (user?.id) {
+                const savedName = loadUserDisplayName(user.id);
+                if (savedName && savedName.trim()) {
+                    userName = savedName.trim();
+                } else {
+                    // Generate a new random name and save it
+                    userName = randomName();
+                    saveUserDisplayName(user.id, userName);
+                }
+            } else {
+                // No user ID provided, generate a random name
+                userName = randomName();
+            }
+            
             client.user = {
                 id: user?.id || client.id,
-                name: (user?.name || 'Player').toString().trim().slice(0, 50),
+                name: userName.toString().slice(0, 50),
                 color: user?.color,
                 ts: Date.now()
             };
