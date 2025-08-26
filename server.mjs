@@ -1213,7 +1213,7 @@ wss.on('connection', (ws, req) => {
             };
             broadcast(client.room, payload); // Include sender for consistency
             // Persist the current timer for all present users whenever control changes
-            try { persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds); } catch {}
+            try { persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds); } catch { }
             return;
         }
 
@@ -1239,7 +1239,7 @@ wss.on('connection', (ws, req) => {
         try {
             const secs = getRoomTimer(roomId).elapsedSeconds;
             persistTimerForUser(roomId, client.user?.id || client.id, secs);
-        } catch {}
+        } catch { }
         roomSet(roomId).delete(client);
 
         if (roomSet(roomId).size === 0) {
