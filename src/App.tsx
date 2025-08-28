@@ -55,7 +55,7 @@ const API_BASE_URL: string = (import.meta as any).env?.VITE_API_BASE_URL || `${w
 
 type Dir = "across" | "down";
 
-type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number };
+type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number; circled?: boolean; rebus?: string };
 
 type Puzzle = {
   title: string;
@@ -68,6 +68,8 @@ type Puzzle = {
   notes?: string;
   source?: string;
   publishDate?: string;
+  rebuses?: Record<number, string>; // Map of rebus key to rebus string
+  circles?: Set<number>; // Set of cell indices that are circled
 };
 
 type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
@@ -81,8 +83,8 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
   | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
@@ -371,6 +373,10 @@ export default function App() {
     console.log(`[DEBUG] Room changed to: ${room}`);
     console.log(`[DEBUG] Current letters before room change:`, letters);
     
+    // Update roomRef synchronously to prevent race condition with WebSocket messages
+    roomRef.current = room;
+    console.log(`[DEBUG] Updated roomRef to: ${room}`);
+    
     // Letters are now managed through server state only
     console.log(`[DEBUG] Letters will be loaded from server for room ${room}`);
     
@@ -379,6 +385,7 @@ export default function App() {
     setRoster([]);
     setPersistentCursors({});
     setIsLoading(true);
+    console.log(`[DEBUG] Set isLoading=true for room change to: ${room}`);
     // Reset timer for new room
     setTimerElapsed(0);
     setTimerIsRunning(false);
@@ -403,7 +410,10 @@ export default function App() {
   const color = useMemo(() => randomColor(selfId), [selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
+  const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
   const [letters, setLetters] = useState<Record<string, string>>({});
+  const [rebusPopupOpen, setRebusPopupOpen] = useState(false);
+  const [rebusInputValue, setRebusInputValue] = useState("");
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
   const [roster, setRoster] = useState<PresenceUser[]>([]);
@@ -453,7 +463,6 @@ export default function App() {
   const [chatToasts, setChatToasts] = useState<{ id: string; name: string; text: string }[]>([]);
   // Track the "current room" for message gating
   const roomRef = useRef(room);
-  useEffect(() => { roomRef.current = room; }, [room]);
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
@@ -530,6 +539,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
             const parsed = parsePuz(buf);
             setPuzzle(parsed);
             setLetters({});
+            setRebusEntries({});
           }
         } catch (e) {
           console.log("Default puzzle not found, using sample puzzle");
@@ -572,9 +582,10 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
         console.log("[DEBUG] WebSocket connected");
         setWsConnected(true);
         setIsLoading(true);
+        console.log(`[DEBUG] Set isLoading=true after WebSocket connection for room: ${roomRef.current}`);
         ws.send(JSON.stringify({
           type: 'hello',
-          room,
+          room: roomRef.current,
           user: { id: selfId, name, color }
         }));
         console.log('[DEBUG] WebSocket connected, sent hello message');
@@ -587,12 +598,17 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
           console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
           
           // Gate incoming messages by current socket instance and room to prevent handling stale packets after a room switch
-          if (ws !== wsRef.current || roomRef.current !== room) {
-            console.log('[DEBUG] Ignoring stale message from previous socket/room');
+          if (ws !== wsRef.current) {
+            console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
+            return;
+          }
+          const msgWithRoom = msg as any;
+          if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
+            console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
             return;
           }
           if (msg.type === "snapshot" || msg.type === "epoch") {
-             console.log(`[DEBUG] Received ${msg.type} message for room ${room}`);
+             console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
              console.log(`[DEBUG] Server letters:`, msg.letters);
              console.log(`[DEBUG] Current client letters before update:`, letters);
              console.log(`[DEBUG] ${msg.type} metadata:`, {
@@ -613,6 +629,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              });
              setPuzzle(sanitizedPuzzle);
              setLetters(msg.letters || {});
+             setRebusEntries(msg.rebusEntries || {});
              setCellOwners(msg.cellOwners || {});
              
              // Update current puzzle metadata - ensure we always have values
@@ -688,6 +705,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
 
             // Don't reset timer here - only reset on explicit user actions
             setIsLoading(false);
+            console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
             return;
           }
           if (msg.type === "commit") {
@@ -843,7 +861,8 @@ else if (msg.type === "timer_sync") {
               publishDateAfterFallback: np.publishDate || ''
             });
             setPuzzle(np); 
-            setLetters({}); 
+            setLetters({});
+            setRebusEntries({}); 
             
             // Show about box when receiving puzzle from any player
             setShowAboutPuzzleDialog(true);
@@ -871,6 +890,7 @@ else if (msg.type === "timer_sync") {
             solveLoggedRef.current = null;
             // Mark state as loaded when puzzle is received
             setIsLoading(false);
+            console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
           }
         } catch {}
       });
@@ -1885,6 +1905,7 @@ const resetBoard = () => {
                   <CrosswordGrid 
                       puzzle={puzzle}
                       letters={letters}
+                      rebusEntries={rebusEntries}
                       checkLive={checkLive}
                       sel={sel}
                       dir={dir}
@@ -1999,6 +2020,7 @@ const resetBoard = () => {
               <CrosswordGrid 
                   puzzle={puzzle}
                   letters={letters}
+                  rebusEntries={rebusEntries}
                   checkLive={checkLive}
                   sel={sel}
                   dir={dir}
@@ -2240,14 +2262,17 @@ const resetBoard = () => {
 
       {/* Mobile keyboard */}
       <MobileKeyboard
-        dir={dir}
         clue={curClue}
         onPrevClue={() => jumpNextClue(-1)}
         onNextClue={() => jumpNextClue(1)}
         onSwipeLeft={() => jumpNextClue(-1)}
         onSwipeRight={() => jumpNextClue(1)}
         onSwipeVertical={() => toggleDir()}
-        onToggleDir={() => toggleDir()}
+        onRebus={() => {
+          const cellKey = `${sel.r},${sel.c}`;
+          setRebusInputValue(rebusEntries[cellKey] || "");
+          setRebusPopupOpen(true);
+        }}
         onKeyInput={(key: string) => {
           const { r, c } = sel;
           const currentLetter = get(r, c);
@@ -2321,7 +2346,6 @@ const resetBoard = () => {
             }
           }
         }}
-        onEnter={() => toggleDir()}
       />
 
       {/* Change Room Dialog */}
@@ -2476,6 +2500,79 @@ const resetBoard = () => {
         </DialogContent>
       </Dialog>
 
+      {/* Rebus Input Dialog */}
+      <Dialog open={rebusPopupOpen} onOpenChange={setRebusPopupOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Enter Rebus</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Input
+              value={rebusInputValue}
+              onChange={(e) => setRebusInputValue(e.target.value)}
+              placeholder="Enter rebus text (e.g., HEART, STAR)"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const cellKey = `${sel.r},${sel.c}`;
+                  const newRebusEntries = { ...rebusEntries };
+                  if (rebusInputValue.trim()) {
+                    newRebusEntries[cellKey] = rebusInputValue.trim();
+                  } else {
+                    delete newRebusEntries[cellKey];
+                  }
+                  setRebusEntries(newRebusEntries);
+                  setRebusPopupOpen(false);
+                  setRebusInputValue("");
+                }
+              }}
+              autoFocus
+            />
+            {/* Show previous rebus entries */}
+            {Object.keys(rebusEntries).length > 0 && (
+              <div className="space-y-2">
+                <div className="text-sm font-medium">Previous entries:</div>
+                <div className="flex flex-wrap gap-2">
+                  {Array.from(new Set(Object.values(rebusEntries))).map((entry) => (
+                    <Button
+                      key={entry}
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setRebusInputValue(entry);
+                      }}
+                    >
+                      {entry}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setRebusPopupOpen(false);
+              setRebusInputValue("");
+            }}>
+              Cancel
+            </Button>
+            <Button onClick={() => {
+              const cellKey = `${sel.r},${sel.c}`;
+              const newRebusEntries = { ...rebusEntries };
+              if (rebusInputValue.trim()) {
+                newRebusEntries[cellKey] = rebusInputValue.trim();
+              } else {
+                delete newRebusEntries[cellKey];
+              }
+              setRebusEntries(newRebusEntries);
+              setRebusPopupOpen(false);
+              setRebusInputValue("");
+            }}>
+              {rebusInputValue.trim() ? 'Set Rebus' : 'Clear Rebus'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Stats Dialog */}
       <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
     </div>
@@ -2485,8 +2582,8 @@ const resetBoard = () => {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer }:{
-  puzzle: Puzzle; letters: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
+function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer }:{
+  puzzle: Puzzle; letters: Record<string, string>; rebusEntries: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
   selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
   cellOwners?: Record<string, string>; colorByPlayer?: boolean;
@@ -2505,6 +2602,8 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
       <div className="grid relative" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
+          const rebusEntry = rebusEntries[key] || "";
+          const displayText = rebusEntry || ltr;
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
           
           // Color by player logic
@@ -2543,32 +2642,34 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
               "relative border border-border text-center align-middle select-none",
               cell.block ? "bg-black" : "",
               inWord && !cell.block && "",
+              cell.circled && "rounded-full",
               directionBorders,
             )}
             style={{
                width: `${cellSize}px`,
                height: `${cellSize}px`,
-               backgroundColor: cell.block ? 'black' : (inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 'var(--color-cell-background)')
+               backgroundColor: cell.block ? 'black' : (inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 'var(--color-cell-background)'),
+               border: cell.circled ? '2px solid #000' : undefined
              }}
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
                 <>
                   {/* Use invisible input on mobile, regular input on desktop */}
-                  <input value={ltr} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
+                  <input value={displayText} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
                            "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none z-10 pt-1",
                            "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
-                         style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}
-                         maxLength={1} />
+                         style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.25)}px` : `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}
+                         maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
                     "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )} style={{ fontSize: `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}>{ltr}</div>
+                  )} style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.25)}px` : `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
@@ -2599,18 +2700,16 @@ function CrosswordGrid({ puzzle, letters, sel, dir, onSelect, onType, checkLive,
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, onSwipeRight, onSwipeVertical, clue, onPrevClue, onNextClue, onToggleDir }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeVertical, clue, onPrevClue, onNextClue, onRebus }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
-  onEnter: () => void;
-  dir: Dir;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   onSwipeVertical?: () => void;
   clue?: { label: string; text: string } | null;
   onPrevClue?: () => void;
   onNextClue?: () => void;
-  onToggleDir?: () => void;
+  onRebus?: () => void;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -2671,13 +2770,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
             </Button>
             
             {/* Clue content */}
-            <div 
-              className="flex-1 min-w-0 cursor-pointer"
-              onClick={() => {
-                triggerHapticFeedback('light');
-                onToggleDir?.();
-              }}
-            >
+            <div className="flex-1 min-w-0">
               <div className="text-base text-muted-foreground leading-tight line-clamp-3">
                 {clue.text}
               </div>
@@ -2715,10 +2808,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onEnter, dir, onSwipeLeft, on
                     className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('light');
-                      onEnter();
+                      onRebus?.();
                     }}
                   >
-                    <span className="text-lg select-none">{dir === "across" ? "⇆" : "⇅"}</span>
+                    <span className="text-lg select-none">...</span>
                   </Button>
                 )}
                 {row.map((key) => (
@@ -3201,7 +3294,7 @@ function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:st
   );
 }
 
-// .puz parser (minimal, checksum-agnostic)
+// .puz parser with support for rebuses and circled cells
 function parsePuz(buf: ArrayBuffer): Puzzle {
   const dv = new DataView(buf); const w = dv.getUint8(0x2c), h = dv.getUint8(0x2d); if (!(w >= 1 && h >= 1 && w <= 64 && h <= 64)) throw new Error("Invalid width/height in .puz header");
   const clueCount = dv.getUint16(0x2e, true); let off = 0x34;
@@ -3218,7 +3311,90 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   const strings = readNullStrings(new Uint8Array(buf, off)); if (strings.length < 3) throw new Error(".puz missing title/author/copyright");
   const [title, author, copyright] = [strings[0] || "Untitled", strings[1] || "", strings[2] || ""];
   const cluesList = strings.slice(3, 3 + clueCount); const notes = strings.slice(3 + clueCount).join("\n");
-  const cells: Cell[] = []; for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const ch = sol[r*w + c]; const block = ch === "."; cells.push({ r, c, block, sol: block ? undefined : ch.toUpperCase() }); }
+  
+  // Calculate offset after strings section
+  let stringsLength = 0;
+  for (const str of strings) {
+    stringsLength += new TextEncoder().encode(str).length + 1; // +1 for null terminator
+  }
+  off += stringsLength;
+  
+  // Parse optional sections
+  const rebuses: Record<number, string> = {};
+  const circles = new Set<number>();
+  
+  // Parse optional sections if they exist
+  while (off < buf.byteLength) {
+    if (off + 8 > buf.byteLength) break; // Need at least 8 bytes for section header
+    
+    const sectionTitle = new TextDecoder("latin1").decode(new Uint8Array(buf, off, 4));
+    const sectionLength = dv.getUint16(off + 4, true);
+    const sectionChecksum = dv.getUint16(off + 6, true); // TODO: Implement checksum validation
+    void sectionChecksum; // Suppress unused variable warning
+    off += 8;
+    
+    if (off + sectionLength > buf.byteLength) break; // Section extends beyond file
+    
+    const sectionData = new Uint8Array(buf, off, sectionLength);
+    
+    if (sectionTitle === "GRBS") {
+      // Rebus grid section - maps cell indices to rebus keys
+      for (let i = 0; i < Math.min(sectionLength, w * h); i++) {
+        if (sectionData[i] > 0) {
+          // This cell has a rebus (non-zero value indicates rebus key)
+          const cellIndex = i;
+          const rebusKey = sectionData[i];
+          // We'll map the rebus key to actual text in RTBL section
+          rebuses[cellIndex] = rebusKey.toString();
+        }
+      }
+    } else if (sectionTitle === "RTBL") {
+      // Rebus table section - maps rebus keys to actual text
+      const rebusTable: Record<string, string> = {};
+      const rebusStrings = readNullStrings(sectionData);
+      for (const rebusEntry of rebusStrings) {
+        if (rebusEntry.includes(":")) {
+          const [key, value] = rebusEntry.split(":", 2);
+          rebusTable[key.trim()] = value.trim();
+        }
+      }
+      // Update rebuses map with actual text
+      for (const [cellIndex, rebusKey] of Object.entries(rebuses)) {
+        if (rebusTable[rebusKey]) {
+          rebuses[parseInt(cellIndex)] = rebusTable[rebusKey];
+        }
+      }
+    } else if (sectionTitle === "GEXT") {
+      // Grid extras section - includes circled cells
+      for (let i = 0; i < Math.min(sectionLength, w * h); i++) {
+        const flags = sectionData[i];
+        if (flags & 0x80) { // Bit 7 indicates circled cell
+          circles.add(i);
+        }
+      }
+    }
+    
+    off += sectionLength;
+    if (off % 2 === 1) off++; // Sections are word-aligned
+  }
+  
+  const cells: Cell[] = []; 
+  for (let r = 0; r < h; r++) {
+    for (let c = 0; c < w; c++) { 
+      const cellIndex = r * w + c;
+      const ch = sol[cellIndex]; 
+      const block = ch === "."; 
+      const cell: Cell = { 
+        r, 
+        c, 
+        block, 
+        sol: block ? undefined : ch.toUpperCase(),
+        circled: circles.has(cellIndex),
+        rebus: rebuses[cellIndex]
+      };
+      cells.push(cell);
+    }
+  }
   const numbered = numberGrid(cells, h, w);
   
   // Collect across and down starts in order
@@ -3248,7 +3424,18 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     }
   }
   
-  return { title, author, copyright, rows: h, cols: w, grid: numbered, clues: { across, down }, notes };
+  return { 
+    title, 
+    author, 
+    copyright, 
+    rows: h, 
+    cols: w, 
+    grid: numbered, 
+    clues: { across, down }, 
+    notes,
+    rebuses: Object.keys(rebuses).length > 0 ? rebuses : undefined,
+    circles: circles.size > 0 ? circles : undefined
+  };
 }
 
 function readNullStrings(bytes: Uint8Array): string[] {
