@@ -1414,9 +1414,24 @@ else if (msg.type === "timer_sync") {
           const next = nextCoord(puzzle, r, c, dir, +1);
           move(next.r, next.c);
         } else {
-          // Use comprehensive navigation logic for empty cells or last cell of word
+          // Use comprehensive navigation logic for empty cells or last cell of word.
+          // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
+          const TTL_MS = 10000;
+          const now = Date.now();
+          const occupied = new Set<string>();
+          // Live roster cursors
+          for (const u of roster) {
+            if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+          }
+          // Recent ghost cursors
+          for (const [uid, cur] of Object.entries(persistentCursors)) {
+            if (uid === selfId) continue;
+            const inRoster = !!roster.find(u => u.id === uid);
+            if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+          }
+          // Comprehensive navigation with peer avoidance
           const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
-          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
           
           if (nextEmpty) {
             // Update direction if it changed
@@ -2066,7 +2081,30 @@ const resetBoard = () => {
                       cellOwners={cellOwners}
                       colorByPlayer={colorByPlayer}
                       referencedCells={referencedCells}
-                      onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
+                      onSelect={(r, c) => {
+                        // Toggle direction if clicking current selection
+                        if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
+                        // If the cell is currently occupied by a peer, nudge to the next safe blank
+                        const TTL_MS = 10000, now = Date.now();
+                        const occupied = new Set<string>();
+                        for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+                        for (const [uid, cur] of Object.entries(persistentCursors)) {
+                          if (uid === selfId) continue;
+                          const inRoster = !!roster.find(u => u.id === uid);
+                          if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+                        }
+                        const key = `${r},${c}`;
+                        if (occupied.has(key)) {
+                          const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
+                          if (nav) {
+                            if (nav.dir !== dir) setDir(nav.dir);
+                            move(nav.r, nav.c);
+                            return;
+                          }
+                        }
+                        // Default behavior
+                        smartMove(r, c);
+                      }}
                       onType={onCellInput}
                     />
                 </div>
@@ -2182,7 +2220,30 @@ const resetBoard = () => {
                   cellOwners={cellOwners}
                   colorByPlayer={colorByPlayer}
                   referencedCells={referencedCells}
-                  onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
+                  onSelect={(r, c) => {
+                    // Toggle direction if clicking current selection
+                    if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
+                    // If the cell is currently occupied by a peer, nudge to the next safe blank
+                    const TTL_MS = 10000, now = Date.now();
+                    const occupied = new Set<string>();
+                    for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+                    for (const [uid, cur] of Object.entries(persistentCursors)) {
+                      if (uid === selfId) continue;
+                      const inRoster = !!roster.find(u => u.id === uid);
+                      if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+                    }
+                    const key = `${r},${c}`;
+                    if (occupied.has(key)) {
+                      const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
+                      if (nav) {
+                        if (nav.dir !== dir) setDir(nav.dir);
+                        move(nav.r, nav.c);
+                        return;
+                      }
+                    }
+                    // Default behavior
+                    smartMove(r, c);
+                  }}
                   onType={onCellInput}
                 />
             </div>
@@ -2478,9 +2539,24 @@ const resetBoard = () => {
             const next = nextCoord(puzzle, r, c, dir, +1);
             move(next.r, next.c);
           } else {
-            // Use comprehensive navigation logic for empty cells or last cell of word
+            // Use comprehensive navigation logic for empty cells or last cell of word.
+            // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
+            const TTL_MS = 10000;
+            const now = Date.now();
+            const occupied = new Set<string>();
+            // Live roster cursors
+            for (const u of roster) {
+              if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+            }
+            // Recent ghost cursors
+            for (const [uid, cur] of Object.entries(persistentCursors)) {
+              if (uid === selfId) continue;
+              const inRoster = !!roster.find(u => u.id === uid);
+              if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+            }
+            // Comprehensive navigation with peer avoidance
             const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
             
             if (nextEmpty) {
               // Update direction if it changed
@@ -3138,8 +3214,16 @@ function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: numb
 //   return null;
 // }
 
-// Helper to find next empty cell globally across the entire puzzle
-function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR: number, currentC: number, currentDir: Dir): { r: number; c: number; dir: Dir } | null {
+// Helper to find next empty cell globally across the entire puzzle.
+// Optional avoidSet skips cells currently occupied by peers (live or recent ghosts).
+function findNextEmptyCell(
+  p: Puzzle,
+  letters: Record<string, string>,
+  currentR: number,
+  currentC: number,
+  currentDir: Dir,
+  avoidSet?: Set<string>
+): { r: number; c: number; dir: Dir } | null {
   // First, try to find an empty cell in the current word from current position onwards
   const currentWordCells = cellsForWord(p, currentR, currentC, currentDir);
   const currentIndex = currentWordCells.findIndex(cell => cell.r === currentR && cell.c === currentC);
@@ -3147,7 +3231,7 @@ function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR:
   for (let i = currentIndex + 1; i < currentWordCells.length; i++) {
     const cell = currentWordCells[i];
     const key = `${cell.r},${cell.c}`;
-    if (!letters[key] || letters[key].trim() === '') {
+    if ((!letters[key] || letters[key].trim() === '') && !(avoidSet && avoidSet.has(key))) {
       return { r: cell.r, c: cell.c, dir: currentDir };
     }
   }
@@ -3162,24 +3246,44 @@ function findNextEmptyCell(p: Puzzle, letters: Record<string, string>, currentR:
     const laterClues = starts.filter(start => start.num > currentClueNum);
     for (const start of laterClues) {
       const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
-      if (blank) return { r: blank.r, c: blank.c, dir: currentDir };
+      if (blank) {
+        const k = `${blank.r},${blank.c}`;
+        if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
+      }
     }
   }
   
-  // If no empty cells in current direction after current position, switch direction and search from beginning
-  const otherDir = currentDir === "across" ? "down" : "across";
+  // Prefer the crossing word at the current cursor, if it exists and is incomplete.
+  const otherDir: Dir = currentDir === "across" ? "down" : "across";
+  {
+    const crossBlank = findNextBlankInWord(p, letters, currentR, currentC, otherDir);
+    if (crossBlank) {
+      const k = `${crossBlank.r},${crossBlank.c}`;
+      if (!avoidSet || !avoidSet.has(k)) {
+        return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
+      }
+    }
+  }
+
+  // If nothing local, switch direction and scan by number as before
   const otherStarts = startsForDir(p, otherDir).sort((a, b) => a.num - b.num);
   
   for (const start of otherStarts) {
     const blank = findNextBlankInWord(p, letters, start.r, start.c, otherDir);
-    if (blank) return { r: blank.r, c: blank.c, dir: otherDir };
+    if (blank) {
+      const k = `${blank.r},${blank.c}`;
+      if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: otherDir };
+    }
   }
   
   // If no empty cells in other direction, wrap back to beginning of current direction
   const currentStarts = startsForDir(p, currentDir).sort((a, b) => a.num - b.num);
   for (const start of currentStarts) {
     const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
-    if (blank) return { r: blank.r, c: blank.c, dir: currentDir };
+    if (blank) {
+      const k = `${blank.r},${blank.c}`;
+      if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
+    }
   }
   
   // If all cells are filled, just move to next cell in current direction
