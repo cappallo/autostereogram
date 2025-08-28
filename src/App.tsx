@@ -279,6 +279,20 @@ async function saveUserDisplayName(userId: string, displayName: string): Promise
   }
 }
 
+async function loadUserDisplayName(userId: string): Promise<string | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/user?user_id=${encodeURIComponent(userId)}`);
+    if (response.ok) {
+      const data = await response.json();
+      return data.display_name || null;
+    }
+    return null;
+  } catch (e) {
+    console.error('Failed to load user display name:', e);
+    return null;
+  }
+}
+
 // parseRoomName function removed - no longer using room name parsing approach
 
 // Migration function to clean up old localStorage keys
@@ -550,6 +564,23 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
     loadDefaultPuzzle();
   }, []); // Remove puzzle.title dependency to prevent re-triggering
 
+  // Load user's display name on startup
+  useEffect(() => {
+    const loadUserName = async () => {
+      try {
+        const savedName = await loadUserDisplayName(selfId);
+        if (savedName && savedName.trim()) {
+          setName(savedName.trim());
+          setTempName(savedName.trim());
+          setNameBook(prev => ({ ...prev, [selfId]: savedName.trim() }));
+        }
+      } catch (e) {
+        console.error('Failed to load user display name on startup:', e);
+      }
+    };
+    loadUserName();
+  }, [selfId]); // Only depend on selfId
+
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
   refreshCalendarDots(selectedSource, monthForCalendar);
@@ -747,7 +778,10 @@ else if (msg.type === "presence_state") {
   const selfUser = msg.users.find(u => u.id === selfId);
   if (selfUser) {
     const serverName = (selfUser.name || "").trim() || "Player";
-    setName(serverName);
+    // Only update name if it's different to prevent endless loop
+    if (serverName !== name) {
+      setName(serverName);
+    }
   }
 
   // 3) then update roster, preserving cursors and using server names
