@@ -3236,14 +3236,29 @@ function findNextEmptyCell(
     }
   }
   
-  // If no empty cell in current word, search all clues in current direction starting from current clue
+  // If no empty cell in current word, FIRST prefer the crossing clue at the cursor (human-expected step).
+  {
+    const otherDir: Dir = currentDir === "across" ? "down" : "across";
+    // Find the start of the current clue to use for crossing word lookup
+    const currentClue = clueFor(p, currentR, currentC, currentDir);
+    if (currentClue) {
+      const crossBlank = findNextBlankInWord(p, letters, currentClue.r, currentClue.c, otherDir);
+      if (crossBlank) {
+        const k = `${crossBlank.r},${crossBlank.c}`;
+        if (!avoidSet || !avoidSet.has(k)) {
+          return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
+        }
+      }
+    }
+  }
+
+  // Otherwise, search all clues in current direction starting from current clue, then WRAP.
   const currentClue = clueFor(p, currentR, currentC, currentDir);
   if (currentClue) {
-    const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
     const starts = startsForDir(p, currentDir).sort((a, b) => a.num - b.num);
-    
-    // Search clues after current clue in same direction
-    const laterClues = starts.filter(start => start.num > currentClueNum);
+    const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+    const idx = starts.findIndex(s => s.num === currentClueNum);
+    const laterClues = starts.slice(Math.max(0, idx + 1));
     for (const start of laterClues) {
       const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
       if (blank) {
@@ -3251,21 +3266,19 @@ function findNextEmptyCell(
         if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
       }
     }
-  }
-  
-  // Prefer the crossing word at the current cursor, if it exists and is incomplete.
-  const otherDir: Dir = currentDir === "across" ? "down" : "across";
-  {
-    const crossBlank = findNextBlankInWord(p, letters, currentR, currentC, otherDir);
-    if (crossBlank) {
-      const k = `${crossBlank.r},${crossBlank.c}`;
-      if (!avoidSet || !avoidSet.has(k)) {
-        return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
+    // WRAP within the same direction before switching
+    const earlierClues = starts.slice(0, Math.max(0, idx));
+    for (const start of earlierClues) {
+      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+      if (blank) {
+        const k = `${blank.r},${blank.c}`;
+        if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
       }
     }
   }
 
-  // If nothing local, switch direction and scan by number as before
+  // Finally, switch direction and scan by number
+  const otherDir: Dir = currentDir === "across" ? "down" : "across";
   const otherStarts = startsForDir(p, otherDir).sort((a, b) => a.num - b.num);
   
   for (const start of otherStarts) {
