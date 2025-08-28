@@ -442,6 +442,7 @@ export default function App() {
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
+  const [navMode, setNavMode] = useState<'classic' | 'cluster'>('cluster');
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -969,6 +970,47 @@ else if (msg.type === "timer_sync") {
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
   const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
+  // Precomputed deterministic "regional sweep" over clue starts
+  const buildSmartCycle = (puzzle: Puzzle) => {
+    const { rows, cols, grid } = puzzle;
+    const result: { r: number; c: number; dir: Dir; num: number }[] = [];
+    
+    // Collect all clue starts
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = idx(r, c, cols);
+        const cell = grid[i];
+        if (cell.block || !cell.num) continue;
+        
+        const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && 
+                            c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
+        const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && 
+                          r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
+        
+        if (startsAcross) result.push({ r, c, dir: 'across', num: cell.num });
+        if (startsDown) result.push({ r, c, dir: 'down', num: cell.num });
+      }
+    }
+    
+    // Sort by reading order: top-to-bottom, left-to-right, across before down
+    return result.sort((a, b) => {
+      if (a.r !== b.r) return a.r - b.r;
+      if (a.c !== b.c) return a.c - b.c;
+      if (a.dir !== b.dir) return a.dir === 'across' ? -1 : 1;
+      return a.num - b.num;
+    });
+  };
+  
+  const hasEmptyCellInClue = (puzzle: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir) => {
+    const cells = cellsForWord(puzzle, r, c, dir);
+    return cells.some(cell => {
+      const key = `${cell.r},${cell.c}`;
+      return !letters[key] || letters[key].trim() === '';
+    });
+  };
+
+  const smartCycle = useMemo(() => buildSmartCycle(puzzle), [puzzle]);
+
   // Timer utility functions (removed old definitions that used send before declaration)
 
   // Timer utility functions moved here to be defined before use
@@ -1121,49 +1163,77 @@ else if (msg.type === "timer_sync") {
 
   const jumpNextClue = useCallback((delta: 1 | -1) => {
     const { r, c } = sel;
-    
-    // Check if board is completely filled
+
+    // Helper to move to the first empty cell of a given clue start (falls back to start)
+    const jumpToClueStart = (sr: number, sc: number, sdir: Dir) => {
+      const cells = cellsForWord(puzzle, sr, sc, sdir);
+      const target = cells.find(cell => {
+        const k = `${cell.r},${cell.c}`;
+        return !letters[k] || letters[k].trim() === '';
+      }) || { r: sr, c: sc };
+      if (sdir !== dir) setDir(sdir);
+      move(target.r, target.c);
+    };
+
+    // If board is completely filled, keep existing simple wrap behavior
     const allCellsFilled = puzzle.grid.every(cell => {
       if (cell.block) return true;
-      const key = `${cell.r},${cell.c}`;
-      return letters[key] && letters[key].trim() !== '';
+      const k = `${cell.r},${cell.c}`;
+      return letters[k] && letters[k].trim() !== '';
     });
-    
     if (allCellsFilled) {
-      // If board is full, fall back to clue navigation
-      const { rows, cols, grid } = puzzle; const starts: { r: number; c: number; num: number }[] = [];
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const i = idx(r, c, cols), cell = grid[i]; if (cell.block || !cell.num) continue;
-        const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
-        const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
-        if ((dir === "across" && startsAcross) || (dir === "down" && startsDown)) starts.push({ r, c, num: cell.num });
+      // fall back to "classic" branch below
+    } else if (navMode === 'cluster') {
+      // -------- Regional deterministic cycle --------
+      // Build list of incomplete clue IDs (dir+num), in precomputed smart order
+      const incomplete = smartCycle.filter(cs =>
+        hasEmptyCellInClue(puzzle, letters, cs.r, cs.c, cs.dir)
+      );
+      if (incomplete.length === 0) return;
+
+      // Current clue (dir, num, start)
+      const cur = clueFor(puzzle, r, c, dir);
+      // Current index in the global smart order (use start r/c + dir/num for robustness)
+      const curIdx =
+        cur
+          ? smartCycle.findIndex(cs => cs.dir === (dir) &&
+                puzzle.grid[idx(cur.r, cur.c, puzzle.cols)].num === cs.num &&
+                cs.r === cur.r && cs.c === cur.c)
+          : -1;
+
+      // Starting scan index in smartCycle
+      let scan = curIdx >= 0 ? (curIdx + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length : 0;
+      // Find the next element of smartCycle that is incomplete
+      let picked: typeof smartCycle[number] | null = null;
+      for (let step = 0; step < smartCycle.length; step++) {
+        const cs = smartCycle[scan];
+        if (incomplete.some(ic => ic.dir === cs.dir && ic.num === cs.num)) { picked = cs; break; }
+        scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
       }
-      if (!starts.length) return;
-      const curIndex = starts.findIndex((s) => s.r === wordCells[0]?.r && s.c === wordCells[0]?.c);
-      const nextIndex = (curIndex + delta + starts.length) % starts.length;
-      const next = starts[nextIndex];
-      move(next.r, next.c);
-      return;
+      if (picked) {
+        jumpToClueStart(picked.r, picked.c, picked.dir);
+        return;
+      }
+      // If nothing matched (shouldn't happen), fall through to classic
     }
-    
-    // Navigate to next/previous clue with empty cells
+
+    // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
+    // (existing body preserved, only moved under "classic" branch)
+    // Navigate to next/previous clue with empty cells within the current orientation, then wrap/switch
     const currentClue = clueFor(puzzle, r, c, dir);
     if (!currentClue) return;
-    
+
     const currentNum = parseInt(currentClue.label.split(" ")[0]);
     const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
-    
-    // Find clues with empty cells
     const cluesWithEmptyCells = starts.filter(start => {
-      const wordCells = cellsForWord(puzzle, start.r, start.c, dir);
-      return wordCells.some(cell => {
+      const wcells = cellsForWord(puzzle, start.r, start.c, dir);
+      return wcells.some(cell => {
         const key = `${cell.r},${cell.c}`;
         return !letters[key] || letters[key].trim() === '';
       });
     });
-    
     if (cluesWithEmptyCells.length === 0) return;
-    
+
     const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
     let nextIdx;
     let shouldSwitchDirection = false;
@@ -1208,8 +1278,8 @@ else if (msg.type === "timer_sync") {
       const otherDir = dir === "across" ? "down" : "across";
       const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
       const otherCluesWithEmptyCells = otherStarts.filter(start => {
-        const wordCells = cellsForWord(puzzle, start.r, start.c, otherDir);
-        return wordCells.some(cell => {
+        const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
+        return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
           return !letters[key] || letters[key].trim() === '';
         });
@@ -1229,10 +1299,10 @@ else if (msg.type === "timer_sync") {
     }
     
     const nextClue = targetClues[nextIdx];
-    const wordCells = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
+    const wcells2 = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
     
     // Find first empty cell in the clue
-    const firstEmptyCell = wordCells.find(cell => {
+    const firstEmptyCell = wcells2.find(cell => {
       const key = `${cell.r},${cell.c}`;
       return !letters[key] || letters[key].trim() === '';
     });
@@ -1242,7 +1312,7 @@ else if (msg.type === "timer_sync") {
     } else {
       move(nextClue.r, nextClue.c);
     }
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle]);
 
 
 
@@ -1895,6 +1965,17 @@ const resetBoard = () => {
                         <span>Color letters by player</span>
                         <div onClick={(e) => e.stopPropagation()}>
                           <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
+                        </div>
+                      </div>
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setNavMode(navMode === 'classic' ? 'cluster' : 'classic')}
+                        role="menuitemcheckbox"
+                        aria-checked={navMode === 'cluster'}
+                      >
+                        <span>Smart navigation</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={navMode === 'cluster'} onCheckedChange={(checked) => setNavMode(checked ? 'cluster' : 'classic')} className="ml-2" />
                         </div>
                       </div>
                       <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
