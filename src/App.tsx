@@ -511,14 +511,15 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
 
   useEffect(() => { 
     // send user_update to server to avoid reconnect-based presence spam
+    // Only send if WebSocket is connected and we're not in the initial mount
     try {
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState === WebSocket.OPEN && wsConnected) {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color, ts: Date.now() } }));
       }
     } catch {}
     setNameBook(prev => ({ ...prev, [selfId]: name.trim() }));
-  }, [name, room, selfId, color]);
+  }, [name, room, selfId, color, wsConnected]);
 
   // Update tempName when name changes (for external updates), but not when we're actively changing it
   useEffect(() => {
@@ -920,7 +921,7 @@ else if (msg.type === "timer_sync") {
       }
       wsRef.current?.close(); 
     };
-  }, [WS_URL, room, selfId]);
+  }, [WS_URL, room]); // Remove selfId from dependencies as it doesn't change during session
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";

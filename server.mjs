@@ -345,7 +345,7 @@ function persistTimerForAllPresentUsers(roomId, seconds) {
 
 function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     // opts: { keepRunning?: boolean, broadcast?: boolean }
-    const { keepRunning = false, broadcast = true } = opts;
+    const { keepRunning = false, broadcast: shouldBroadcast = true } = opts;
     const roomTimer = getRoomTimer(roomId);
     const puzzleId = getPuzzleIdForRoom(roomId);
     if (!puzzleId) return roomTimer;
@@ -369,7 +369,7 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
         updateRoomTimer(roomId, maxSeconds, false, null);
     }
     persistTimerForAllPresentUsers(roomId, maxSeconds);
-    if (broadcast) {
+    if (shouldBroadcast) {
         broadcast(roomId, {
             type: 'timer_sync',
             action: anyRunning ? 'start' : 'pause',
@@ -1006,6 +1006,22 @@ wss.on('connection', (ws, req) => {
                 ts: Date.now()
             };
 
+            // Remove client from previous room if they were in one
+            if (client.room && client.room !== room) {
+                const oldRoomId = client.room;
+                roomSet(oldRoomId).delete(client);
+                // Update presence for the old room
+                if (roomSet(oldRoomId).size === 0) {
+                    // Stop timer when last player leaves room
+                    pauseRoomTimer(oldRoomId);
+                    rooms.delete(oldRoomId);
+                } else {
+                    pushPresence(oldRoomId);
+                }
+            }
+
+            // Set the new room and add client to it
+            client.room = room;
             roomSet(room).add(client);
             // Synchronize timer to the maximum among all present users (including the joiner)
             try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { console.error('[timer] join sync failed:', e); }
