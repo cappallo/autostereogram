@@ -1925,7 +1925,10 @@ const resetBoard = () => {
               {/* Clue text - fixed height scrollable area */}
               <div className="px-2 pt-1 flex-1 min-h-0">
                 <ScrollArea className="h-full">
-                  <p className="text-muted-foreground text-lg leading-relaxed break-words pr-4">
+                  <p 
+                    className="text-muted-foreground text-lg leading-relaxed break-words pr-4 cursor-pointer hover:text-foreground transition-colors"
+                    onClick={toggleDir}
+                  >
                     {curClue?.text ?? "Select a cell"}
                   </p>
                 </ScrollArea>
@@ -2806,7 +2809,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
             
             {/* Clue content */}
             <div className="flex-1 min-w-0">
-              <div className="text-base text-muted-foreground leading-tight line-clamp-3">
+              <div 
+                className="text-base text-muted-foreground leading-tight line-clamp-3 cursor-pointer hover:text-foreground transition-colors"
+                onClick={() => onSwipeVertical?.()}
+              >
                 {clue.text}
               </div>
             </div>
