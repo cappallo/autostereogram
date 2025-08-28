@@ -921,7 +921,7 @@ else if (msg.type === "timer_sync") {
       }
       wsRef.current?.close(); 
     };
-  }, [WS_URL, room]); // Remove selfId from dependencies as it doesn't change during session
+  }, [WS_URL, room,]);
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
