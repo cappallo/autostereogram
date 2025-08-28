@@ -10,6 +10,26 @@ import path from 'path';
 
 import * as emoji from 'node-emoji';
 
+// Centralized logging utility with timestamps
+function log(level, tag, message, ...args) {
+    const timestamp = new Date().toISOString();
+    const formattedMessage = `${timestamp} [${level.toUpperCase()}] [${tag}] ${message}`;
+    
+    if (level === 'error') {
+        console.error(formattedMessage, ...args);
+    } else {
+        console.log(formattedMessage, ...args);
+    }
+}
+
+// Convenience logging functions
+const logger = {
+    info: (tag, message, ...args) => log('info', tag, message, ...args),
+    error: (tag, message, ...args) => log('error', tag, message, ...args),
+    debug: (tag, message, ...args) => log('debug', tag, message, ...args),
+    warn: (tag, message, ...args) => log('warn', tag, message, ...args)
+};
+
 // Process emoji shortcodes in puzzle data using node-emoji library
 function processEmojiInPuzzle(puzzle) {
     if (!puzzle || typeof puzzle !== 'object') return puzzle;
@@ -70,7 +90,7 @@ const server = http.createServer();
 const wss = new WebSocketServer({ server });
 
 server.listen(PORT, () => {
-    console.log(`[server] listening on http://localhost:${PORT}`);
+    logger.info('server', `listening on http://localhost:${PORT}`);
 });
 
 const db = new Database('bossword.db');
@@ -193,7 +213,7 @@ function ensureColumn(table, column) {
             }
         }
     } catch (e) {
-        console.warn(`[migrate] skipped ${table}.${column}:`, e.message);
+        logger.warn('migrate', `skipped ${table}.${column}:`, e.message);
     }
 }
 ensureColumn('cells', 'owner_user_id');
@@ -401,7 +421,7 @@ function loadUserPuzzleState(userId, puzzleId) {
             timerSeconds: state.timer_seconds || 0
         };
     } catch (e) {
-        console.error('Error parsing saved puzzle state:', e);
+        logger.error('state', 'Error parsing saved puzzle state:', e);
         return null;
     }
 }
@@ -462,9 +482,9 @@ function cachePuzzle(source, date, fileData) {
                 cached_at = excluded.cached_at
         `).run(cacheId, source, date, filePath, fileData, Date.now());
 
-        console.log(`[cache] Cached puzzle: ${source} ${date}`);
+        logger.info('cache', `Cached puzzle: ${source} ${date}`);
     } catch (error) {
-        console.error(`[cache] Failed to cache puzzle ${source} ${date}:`, error);
+        logger.error('cache', `Failed to cache puzzle ${source} ${date}:`, error);
     }
 }
 
@@ -589,30 +609,30 @@ function broadcast(roomId, obj, exceptWs) {
 }
 
 function commitOp(roomId, type, payload, userId, opId) {
-    console.log(`[DEBUG] commitOp called: roomId=${roomId}, type=${type}, opId=${opId}`);
+    logger.debug('commitOp', `called: roomId=${roomId}, type=${type}, opId=${opId}`);
     const tx = db.transaction(() => {
         // de-dup
         const seen = db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
         if (seen) {
-            console.log(`[DEBUG] Operation ${opId} already seen, skipping`);
+            logger.debug('commitOp', `Operation ${opId} already seen, skipping`);
             return { skipped: true };
         }
 
         // bump seq
         const row = db.prepare(`SELECT seq FROM rooms WHERE id = ?`).get(roomId);
         const nextSeq = (row?.seq ?? 0) + 1;
-        console.log(`[DEBUG] Room ${roomId} current seq: ${row?.seq ?? 0}, next seq: ${nextSeq}`);
+        logger.debug('commitOp', `Room ${roomId} current seq: ${row?.seq ?? 0}, next seq: ${nextSeq}`);
 
         // apply
         if (type === 'set_cell') {
             const { r, c, val } = payload;
-            console.log(`[DEBUG] Saving cell: room=${roomId} r=${r} c=${c} val='${val}' seq=${nextSeq}`);
+            logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' seq=${nextSeq}`);
             const ownerId = val.trim() ? userId : null; // Only set owner if cell has content
             const result = db.prepare(`
         INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) VALUES(?,?,?,?,?,?)
         ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id
       `).run(roomId, r, c, val, nextSeq, ownerId);
-            console.log(`[DEBUG] Database insert result:`, result);
+            logger.debug('commitOp', `Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle, source, publishDate } = payload;
 
@@ -632,7 +652,7 @@ function commitOp(roomId, type, payload, userId, opId) {
 
                         saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, timerSeconds);
                     } catch (e) {
-                        console.error('Error saving current puzzle state:', e);
+                        logger.error('commitOp', 'Error saving current puzzle state:', e);
                     }
                 }
             }
@@ -720,7 +740,7 @@ server.on('request', async (req, res) => {
                 // Check cache first
                 const cachedPuzzle = getCachedPuzzle(source, date);
                 if (cachedPuzzle) {
-                    console.log(`[cache] Serving cached puzzle: ${source} ${date}`);
+                    logger.info('cache', `Serving cached puzzle: ${source} ${date}`);
                     res.writeHead(200, {
                         'Content-Type': 'application/octet-stream',
                         'Content-Length': cachedPuzzle.length
@@ -729,7 +749,7 @@ server.on('request', async (req, res) => {
                     return;
                 }
 
-                console.log(`[download] Downloading new puzzle: ${source} ${date}`);
+                logger.info('download', `Downloading new puzzle: ${source} ${date}`);
                 // Execute xword-dl command
                 const child = spawn('xword-dl', [source, '--date', date], {
                     stdio: ['pipe', 'pipe', 'pipe'],
@@ -1024,7 +1044,7 @@ wss.on('connection', (ws, req) => {
             client.room = room;
             roomSet(room).add(client);
             // Synchronize timer to the maximum among all present users (including the joiner)
-            try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { console.error('[timer] join sync failed:', e); }
+            try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { logger.error('timer', 'join sync failed:', e); }
             // authoritative snapshot (after timer sync)
             ws.send(JSON.stringify(snapshot(room, client.user?.id)));
             // broadcast presence (incl. sender)
@@ -1036,26 +1056,26 @@ wss.on('connection', (ws, req) => {
 
         if (msg.type === 'op:set_cell') {
             const { opId, epoch, r, c, val } = msg;
-            console.log(`[DEBUG] Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', room=${client.room}`);
+            logger.debug('websocket', `Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', room=${client.room}`);
             const roomRow = getRoomRow(client.room);
-            console.log(`[DEBUG] Room row for ${client.room}:`, roomRow);
+            logger.debug('websocket', `Room row for ${client.room}:`, roomRow);
             if (!roomRow || roomRow.epoch !== epoch) {
-                console.log(`[DEBUG] Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
+                logger.debug('websocket', `Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
                 ws.send(JSON.stringify(snapshot(client.room, client.user?.id)));
                 return;
             }
             const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
-            console.log(`[DEBUG] commitOp result:`, res);
+            logger.debug('websocket', `commitOp result:`, res);
             if (res.skipped) return;
 
             // Auto-start timer when cell is changed (if not already running)
-            console.log(`[DEBUG] Attempting to start timer for room ${client.room}`);
+            logger.debug('timer', `Attempting to start timer for room ${client.room}`);
             const timerStarted = startRoomTimer(client.room);
-            console.log(`[DEBUG] Timer start result: ${timerStarted}`);
+            logger.debug('timer', `Timer start result: ${timerStarted}`);
             if (timerStarted) {
                 // Broadcast timer start to all players
                 const timer = getRoomTimer(client.room);
-                console.log(`[DEBUG] Broadcasting timer start: seconds=${timer.elapsedSeconds}, isRunning=${timer.isRunning}`);
+                logger.debug('timer', `Broadcasting timer start: seconds=${timer.elapsedSeconds}, isRunning=${timer.isRunning}`);
                 broadcast(client.room, {
                     type: 'timer_sync',
                     action: 'start',
@@ -1070,11 +1090,11 @@ wss.on('connection', (ws, req) => {
                 const currentTimer = getRoomTimer(client.room);
                 persistTimerForAllPresentUsers(client.room, currentTimer.elapsedSeconds);
             } catch (e) {
-                console.error('[timer] Failed to persist timer after cell change:', e);
+                logger.error('timer', 'Failed to persist timer after cell change:', e);
             }
 
             const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
-            console.log(`[DEBUG] Broadcasting commit message:`, commit);
+            logger.debug('websocket', `Broadcasting commit message:`, commit);
             // broadcast to everyone (including sender, for ordered reconciliation)
             broadcast(client.room, commit, ws);
             ws.send(JSON.stringify(commit));
@@ -1110,7 +1130,7 @@ wss.on('connection', (ws, req) => {
                 // Partially filled puzzle: sync to max seconds across present users,
                 // and preserve the prior running state (wasRunning) without double-broadcast
                 try { syncTimerToMaxAmongPresent(client.room, { keepRunning: wasRunning, broadcast: false }); }
-                catch (e) { console.error('[timer] load sync failed:', e); }
+                catch (e) { logger.error('timer', 'load sync failed:', e); }
             }
 
             // Now build the snapshot AFTER the timer has been aligned, so it contains the correct time/state
@@ -1192,7 +1212,7 @@ wss.on('connection', (ws, req) => {
                 const name = (msg.name || client.user?.name || 'Player').toString().trim().slice(0, 50);
                 // Validate that we have proper puzzle metadata before logging solve
                 if (!msg.source || !msg.date) {
-                    console.error('Cannot log solve: missing puzzle metadata', {
+                    logger.error('solve', 'Cannot log solve: missing puzzle metadata', {
                         solveId,
                         source: msg.source,
                         date: msg.date,
