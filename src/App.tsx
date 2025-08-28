@@ -3067,7 +3067,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
       {/* Keyboard */}
       <div 
         className="bg-background border-t p-2" 
-        style={{paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom))', touchAction: 'none'}}
+        style={{paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))', touchAction: 'none'}}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onTouchMove={(e) => {  e.stopPropagation(); }}
