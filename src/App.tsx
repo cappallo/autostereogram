@@ -1074,12 +1074,12 @@ else if (msg.type === "timer_sync") {
     if (isMobileChatOpen) {
       // Scroll to bottom when opening chat
       setTimeout(() => {
-        chatEndMobileRef.current?.scrollIntoView({ behavior: 'instant' });
+        chatEndMobileRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 100);
     } else {
       // Scroll to top when closing chat
       setTimeout(() => {
-        window.scrollTo({ top: 0, behavior: 'instant' });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }, 100);
     }
   }, [isMobileChatOpen]);
