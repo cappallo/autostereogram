@@ -1567,6 +1567,13 @@ else if (msg.type === "timer_sync") {
   }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput]);
 
   const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  
+  // Calculate referenced cells for the current clue
+  const referencedCells = useMemo(() => {
+    if (!curClue?.text) return [];
+    const references = parseClueReferences(curClue.text);
+    return getCellsForClueReferences(puzzle, references);
+  }, [curClue?.text, puzzle]);
 
 const resetBoard = () => {
   send({ type: "op:reset_puzzle", opId: nanoid() });
@@ -1977,6 +1984,7 @@ const resetBoard = () => {
                       persistentCursors={persistentCursors}
                       cellOwners={cellOwners}
                       colorByPlayer={colorByPlayer}
+                      referencedCells={referencedCells}
                       onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
                       onType={onCellInput}
                     />
@@ -2092,6 +2100,7 @@ const resetBoard = () => {
                   persistentCursors={persistentCursors}
                   cellOwners={cellOwners}
                   colorByPlayer={colorByPlayer}
+                  referencedCells={referencedCells}
                   onSelect={(r, c) => { if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across")); smartMove(r, c); }}
                   onType={onCellInput}
                 />
@@ -2681,11 +2690,11 @@ const resetBoard = () => {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer }:{
+function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells }:{
   puzzle: Puzzle; letters: Record<string, string>; rebusEntries: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
   selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
-  cellOwners?: Record<string, string>; colorByPlayer?: boolean;
+  cellOwners?: Record<string, string>; colorByPlayer?: boolean; referencedCells?: Array<{ r: number; c: number }>;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -2704,6 +2713,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
           const rebusEntry = rebusEntries[key] || "";
           const displayText = rebusEntry || ltr;
           const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
+          const isReferenced = referencedCells?.some((ref) => ref.r === cell.r && ref.c === cell.c) || false;
           
           // Color by player logic
           const ownerId = cellOwners?.[key];
@@ -2747,7 +2757,11 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
             style={{
                width: `${cellSize}px`,
                height: `${cellSize}px`,
-               backgroundColor: cell.block ? 'black' : (inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 'var(--color-cell-background)'),
+               backgroundColor: cell.block ? 'black' : (
+                 inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 
+                 isReferenced && !cell.block ? 'rgba(59, 130, 246, 0.1)' : // Light blue shade for referenced cells
+                 'var(--color-cell-background)'
+               ),
                border: cell.circled ? '2px solid #000' : undefined
              }}
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
@@ -3114,6 +3128,89 @@ function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: num
   // Return the last cell of that word
   const wordCells = cellsForWord(p, prevClue.r, prevClue.c, dir);
   return wordCells[wordCells.length - 1] || null;
+}
+
+// Helper to parse clue references from clue text
+function parseClueReferences(clueText: string): Array<{ num: number; dir: Dir }> {
+  if (!clueText) return [];
+  
+  const references: Array<{ num: number; dir: Dir }> = [];
+  
+  // Pattern 1: "51d", "23a", "5-Down", "12-Across" etc.
+  const singleRefPattern = /\b(\d+)[-\s]?([ad]|across|down)\b/gi;
+  let match;
+  while ((match = singleRefPattern.exec(clueText)) !== null) {
+    const num = parseInt(match[1]);
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = (dirStr === 'a' || dirStr === 'across') ? 'across' : 'down';
+    references.push({ num, dir });
+  }
+  
+  // Pattern 2: "3-, 45-, and 67-Across" or "12-, 34-, and 56-Down" (without "as in" prefix)
+  const multiRefPattern = /(?<!\bas\s+in\s+)\b(.+?)-(across|down)\b/gi;
+  while ((match = multiRefPattern.exec(clueText)) !== null) {
+    const numbersStr = match[1];
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+    
+    // Only process if it contains multiple numbers or commas/"and"
+    if (numbersStr.includes(',') || numbersStr.includes('and') || (numbersStr.match(/\d+/g) || []).length > 1) {
+      const numberMatches = numbersStr.match(/\d+/g);
+      if (numberMatches) {
+        for (const numStr of numberMatches) {
+          const num = parseInt(numStr);
+          references.push({ num, dir });
+        }
+      }
+    }
+  }
+  
+  // Pattern 3: "as in 3-, 45-, and 67-Across" (with "as in" prefix)
+  const asInPattern = /\bas\s+in\s+(.+?)-(across|down)\b/gi;
+  while ((match = asInPattern.exec(clueText)) !== null) {
+    const numbersStr = match[1];
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+    
+    const numberMatches = numbersStr.match(/\d+/g);
+    if (numberMatches) {
+      for (const numStr of numberMatches) {
+        const num = parseInt(numStr);
+        references.push({ num, dir });
+      }
+    }
+  }
+  
+  // Remove duplicates
+  const uniqueRefs = references.filter((ref, index, arr) => 
+    arr.findIndex(r => r.num === ref.num && r.dir === ref.dir) === index
+  );
+  
+  return uniqueRefs;
+}
+
+// Helper to find all cells for referenced clues
+function getCellsForClueReferences(p: Puzzle, references: Array<{ num: number; dir: Dir }>): Array<{ r: number; c: number }> {
+  const cells: Array<{ r: number; c: number }> = [];
+  
+  for (const ref of references) {
+    // Find the starting position for this clue number and direction
+    const starts = startsForDir(p, ref.dir);
+    const clueStart = starts.find(start => start.num === ref.num);
+    
+    if (clueStart) {
+      // Get all cells for this word
+      const wordCells = cellsForWord(p, clueStart.r, clueStart.c, ref.dir);
+      cells.push(...wordCells);
+    }
+  }
+  
+  // Remove duplicates
+  const uniqueCells = cells.filter((cell, index, arr) => 
+    arr.findIndex(c => c.r === cell.r && c.c === cell.c) === index
+  );
+  
+  return uniqueCells;
 }
 
 function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
