@@ -442,6 +442,10 @@ export default function App() {
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
+  const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
+  const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
+  // Centralized flag to control unread message indicator visibility
+  const [showUnreadIndicator, _setShowUnreadIndicator] = useState(true);
   const [newRoomName, setNewRoomName] = useState("");
   const [selectedSource, setSelectedSource] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
@@ -826,6 +830,10 @@ else if (msg.type === "chat") {
     if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
       const toastId = `${m.from}-${m.at}`;
       setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
+      // Set unread messages flag if chat is closed on mobile
+      if (!isMobileChatOpen) {
+        setHasUnreadMessages(true);
+      }
       setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
       triggerHapticFeedback('light');
       lastSeenChatAtRef.current = m.at;
@@ -1060,6 +1068,21 @@ else if (msg.type === "timer_sync") {
     
     return () => clearInterval(watchdog);
   }, [pauseTimer, timerIsRunning]);
+
+  // Auto-scroll mobile chat when opening/closing
+  useEffect(() => {
+    if (isMobileChatOpen) {
+      // Scroll to bottom when opening chat
+      setTimeout(() => {
+        chatEndMobileRef.current?.scrollIntoView({ behavior: 'instant' });
+      }, 100);
+    } else {
+      // Scroll to top when closing chat
+      setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }, 100);
+    }
+  }, [isMobileChatOpen]);
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
@@ -2239,45 +2262,83 @@ const resetBoard = () => {
             {/* Combined Chat and Players panel for mobile */}
             <Card className="flex-1 flex flex-col py-2">
               <CardContent className="flex flex-col flex-1 min-h-0 px-3 py-1">
-                {/* Players row at top */}
-                <div className="flex flex-wrap gap-1 my-0">
-                  {roster.map((u, index) => (
-                    <span 
-                      key={`${u.id}-${index}`} 
-                      className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm" 
-                      style={{ backgroundColor: u.color }}
-                    >
-                      <Avatar className="h-3 w-3">
-                        <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
-                          {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
-                        </AvatarFallback>
-                      </Avatar>
-                      {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
-                    </span>
-                  ))}
-                  {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
-                </div>
-                
-                {/* Chat input in middle */}
-                <div className="mb-3">
-                  <ChatInput onSend={(t) => t && sendChat(t)} />
-                </div>
-                
-                {/* Chat messages at bottom */}
-                <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
-                  <div className="space-y-3" ref={chatScrollRefMobile}>
-                    {chat.map((m, i) => (
-                      <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
-                        <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
-                        <div>
-                          <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
-                          <div className="text-sm">{m.text}</div>
-                        </div>
-                      </div>
+                {/* Players row with chat toggle button */}
+                <div className="flex items-center justify-between my-0">
+                  <div className="flex flex-wrap gap-1">
+                    {roster.map((u, index) => (
+                      <span 
+                        key={`${u.id}-${index}`} 
+                        className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm" 
+                        style={{ backgroundColor: u.color }}
+                      >
+                        <Avatar className="h-3 w-3">
+                          <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
+                            {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
+                          </AvatarFallback>
+                        </Avatar>
+                        {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                      </span>
                     ))}
-                    <div ref={chatEndMobileRef} />
+                    {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
                   </div>
-                </ScrollArea>
+                  
+                  {/* Chat toggle button */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const newChatOpen = !isMobileChatOpen;
+                      setIsMobileChatOpen(newChatOpen);
+                      
+                      // Clear unread messages when opening chat
+                      if (newChatOpen) {
+                        setHasUnreadMessages(false);
+                        // Scroll to bottom after opening
+                        setTimeout(() => {
+                          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                        }, 100);
+                      } else {
+                        // Scroll to top when closing
+                        setTimeout(() => {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }, 100);
+                      }
+                    }}
+                    className={`ml-2 h-8 px-2 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'ring-2 ring-blue-500 bg-blue-50 border-blue-300' : ''}`}
+                  >
+                    <MessageSquare className={`h-4 w-4 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'text-blue-600' : ''}`} />
+                    {isMobileChatOpen ? " Hide" : " Chat"}
+                    {hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator && (
+                      <span className="ml-1 h-2 w-2 bg-blue-500 rounded-full animate-pulse" />
+                    )}
+                  </Button>
+                </div>
+                
+                {/* Collapsible chat section */}
+                {isMobileChatOpen && (
+                  <>
+                    {/* Chat input */}
+                    <div className="mb-3 mt-3">
+                      <ChatInput onSend={(t) => t && sendChat(t)} />
+                    </div>
+                    
+                    {/* Chat messages */}
+                    <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
+                      <div className="space-y-3" ref={chatScrollRefMobile}>
+                        {chat.map((m, i) => (
+                          <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
+                            <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
+                            <div>
+                              <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
+                              <div className="text-sm">{m.text}</div>
+                            </div>
+                          </div>
+                        ))}
+                        <div ref={chatEndMobileRef} />
+                      </div>
+                    </ScrollArea>
+                  </>
+                )}
               </CardContent>
             </Card>
           </div>
