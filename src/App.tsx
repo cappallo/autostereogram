@@ -165,10 +165,10 @@ function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
 function randomColor(seed: string, _isDark: boolean = false) { 
   // Define default colors in order: teal, orange, purple, blue, green, indigo
   const defaultColors = [
-    '#0d9488', // teal-600
-    '#ea580c', // orange-600  
-    '#9333ea', // purple-600
     '#2563eb', // blue-600
+    '#ea580c', // orange-600  
+    '#0d9488', // teal-600
+    '#9333ea', // purple-600
     '#16a34a', // green-600
     '#4f46e5', // indigo-600
   ];
