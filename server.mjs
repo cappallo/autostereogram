@@ -234,17 +234,23 @@ function presenceList(roomId) {
 }
 
 function presenceState(roomId) {
-    const out = [];
+    const userMap = new Map();
     for (const c of roomSet(roomId)) {
         const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#0d9488', ts: Date.now() };
-        out.push({
+        const userEntry = {
             id: u.id,
             name: (u.name || '').trim() || u.id.slice(0, 8),
             color: u.color || '#0d9488',
             ts: u.ts || Date.now(),
-        });
+        };
+        
+        // Keep only the user with the latest timestamp for each ID
+        const existing = userMap.get(u.id);
+        if (!existing || userEntry.ts > existing.ts) {
+            userMap.set(u.id, userEntry);
+        }
     }
-    return out;
+    return Array.from(userMap.values());
 }
 
 function pushPresence(roomId) {
