@@ -442,7 +442,7 @@ export default function App() {
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
-  const [navMode, setNavMode] = useState<'classic' | 'cluster'>('cluster');
+  const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>('dirty');
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -1215,7 +1215,7 @@ else if (msg.type === "timer_sync") {
         return;
       }
       // If nothing matched (shouldn't happen), fall through to classic
-    }
+    } else if (navMode === 'classic') {
 
     // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
     // (existing body preserved, only moved under "classic" branch)
@@ -1312,6 +1312,69 @@ else if (msg.type === "timer_sync") {
     } else {
       move(nextClue.r, nextClue.c);
     }
+  } else {
+    
+    // -------- Simple behavior --------
+    // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
+    const currentClue = clueFor(puzzle, r, c, dir);
+    if (!currentClue) return;
+
+    const currentNum = parseInt(currentClue.label.split(" ")[0]);
+    
+    // Get all clue starts for both directions, sorted by number
+    const acrossStarts = startsForDir(puzzle, "across").sort((a, b) => a.num - b.num);
+    const downStarts = startsForDir(puzzle, "down").sort((a, b) => a.num - b.num);
+    
+    // Create a combined list of all clues, prioritizing across when numbers are the same
+    const allClues: Array<{num: number, r: number, c: number, dir: Dir}> = [];
+    
+    // Merge the two lists, giving priority to across when numbers match
+    let acrossIdx = 0, downIdx = 0;
+    while (acrossIdx < acrossStarts.length || downIdx < downStarts.length) {
+      const acrossClue = acrossIdx < acrossStarts.length ? acrossStarts[acrossIdx] : null;
+      const downClue = downIdx < downStarts.length ? downStarts[downIdx] : null;
+      
+      if (!acrossClue) {
+        allClues.push({...downClue!, dir: "down"});
+        downIdx++;
+      } else if (!downClue) {
+        allClues.push({...acrossClue, dir: "across"});
+        acrossIdx++;
+      } else if (acrossClue.num < downClue.num) {
+        allClues.push({...acrossClue, dir: "across"});
+        acrossIdx++;
+      } else if (downClue.num < acrossClue.num) {
+        allClues.push({...downClue, dir: "down"});
+        downIdx++;
+      } else {
+        // Same number - add across first, then down
+        allClues.push({...acrossClue, dir: "across"});
+        allClues.push({...downClue, dir: "down"});
+        acrossIdx++;
+        downIdx++;
+      }
+    }
+    
+    // Find current clue in the combined list
+    const currentIdx = allClues.findIndex(clue => 
+      clue.num === currentNum && clue.dir === dir
+    );
+    
+    if (currentIdx === -1) return;
+    
+    // Calculate next index with wrapping
+    const nextIdx = (currentIdx + delta + allClues.length) % allClues.length;
+    const nextClue = allClues[nextIdx];
+    
+    // Switch direction if needed
+    if (nextClue.dir !== dir) {
+      setDir(nextClue.dir);
+    }
+    
+    // Move to the start of the next clue
+    move(nextClue.r, nextClue.c);
+  }
+
   }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle]);
 
 
@@ -1982,16 +2045,19 @@ const resetBoard = () => {
                           <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
                         </div>
                       </div>
-                      <div
-                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                        onClick={() => setNavMode(navMode === 'classic' ? 'cluster' : 'classic')}
-                        role="menuitemcheckbox"
-                        aria-checked={navMode === 'cluster'}
-                      >
-                        <span>Smart navigation</span>
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <Switch checked={navMode === 'cluster'} onCheckedChange={(checked) => setNavMode(checked ? 'cluster' : 'classic')} className="ml-2" />
-                        </div>
+                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                        <span>Navigation</span>
+                        <select 
+                          value={navMode} 
+                          onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
+                          className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <option value="dirty">Dirty</option>
+                          <option value="cluster">Cluster</option>
+                          <option value="classic">Classic</option>
+                          <option value="simple">Simple</option>
+                        </select>
                       </div>
                       <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
                         <span>Theme</span>
