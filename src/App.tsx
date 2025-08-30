@@ -371,10 +371,6 @@ export default function App() {
     console.log(`[DEBUG] Room change effect completed for room: ${room}`);
   }, [room]);
 
-  // Letters are now loaded from server state only (localStorage persistence removed)
-  const [name, setName] = useState("");
-  const [tempName, setTempName] = useState(name);
-  const [isChangingName, setIsChangingName] = useState(false);
   // Important: persist user ID across sessions but generate new one if not found
   const [selfId] = useState(() => {
     let id = localStorage.getItem("rcw_id");
@@ -384,6 +380,11 @@ export default function App() {
     }
     return id;
   });
+  
+  // Letters are now loaded from server state only (localStorage persistence removed)
+  const [name, setName] = useState(selfId); // Initialize with full user ID instead of empty string
+  const [tempName, setTempName] = useState(name);
+  const [isChangingName, setIsChangingName] = useState(false);
   const color = useMemo(() => randomColor(selfId), [selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
@@ -527,9 +528,18 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
           setName(savedName.trim());
           setTempName(savedName.trim());
           setNameBook(prev => ({ ...prev, [selfId]: savedName.trim() }));
+        } else {
+          // If no saved name, use the full selfId as default
+          setName(selfId);
+          setTempName(selfId);
+          setNameBook(prev => ({ ...prev, [selfId]: selfId }));
         }
       } catch (e) {
         console.error('Failed to load user display name on startup:', e);
+        // On error, also default to full selfId
+        setName(selfId);
+        setTempName(selfId);
+        setNameBook(prev => ({ ...prev, [selfId]: selfId }));
       }
     };
     loadUserName();
@@ -1978,11 +1988,13 @@ const resetBoard = () => {
       setName(trimmedName);
       setTempName(trimmedName);
       
-      // Save to server
-      try {
-        await saveUserDisplayName(selfId, trimmedName);
-      } catch (error) {
-        console.error('Failed to save display name to server:', error);
+      // Save to server only if the display name is not equal to the user ID
+      if (trimmedName !== selfId) {
+        try {
+          await saveUserDisplayName(selfId, trimmedName);
+        } catch (error) {
+          console.error('Failed to save display name to server:', error);
+        }
       }
     } else {
       // Revert to current name if invalid or unchanged
