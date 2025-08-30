@@ -592,7 +592,7 @@ function loadUserPuzzleState(userId, puzzleId) {
 }
 
 // Save user display name
-function saveUserDisplayName(userId, displayName) {
+async function saveUserDisplayName(userId, displayName) {
     if (!userId || !displayName) return;
 
     const trimmedName = displayName.trim();
@@ -608,7 +608,7 @@ function saveUserDisplayName(userId, displayName) {
 }
 
 // Load user display name
-function loadUserDisplayName(userId) {
+async function loadUserDisplayName(userId) {
     if (!userId) return null;
 
     const user = db.prepare(`
@@ -1123,7 +1123,7 @@ server.on('request', async (req, res) => {
                 return;
             }
 
-            const displayName = loadUserDisplayName(String(user_id));
+            const displayName = await loadUserDisplayName(String(user_id));
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ user_id: String(user_id), display_name: displayName }));
         } catch (e) {
@@ -1138,7 +1138,7 @@ server.on('request', async (req, res) => {
         try {
             let body = '';
             req.on('data', chunk => { body += chunk; });
-            req.on('end', () => {
+            req.on('end', async () => {
                 try {
                     const { user_id, display_name } = JSON.parse(body);
                     if (!user_id || !display_name) {
@@ -1147,7 +1147,7 @@ server.on('request', async (req, res) => {
                         return;
                     }
 
-                    saveUserDisplayName(String(user_id), String(display_name));
+                    await saveUserDisplayName(String(user_id), String(display_name));
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ success: true }));
                 } catch (parseError) {
@@ -1180,13 +1180,13 @@ wss.on('connection', (ws, req) => {
             let userName = 'Player';
             const userId = user?.id || client.id;
             
-            const savedName = loadUserDisplayName(userId);
+            const savedName = await loadUserDisplayName(userId);
             if (savedName && savedName.trim()) {
                 userName = savedName.trim();
             } else {
                 // Generate a new random name and save it
                 userName = randomName();
-                saveUserDisplayName(userId, userName);
+                await saveUserDisplayName(userId, userName);
             }
 
             client.user = {
@@ -1485,7 +1485,7 @@ wss.on('connection', (ws, req) => {
 
             // Save display name to database if user has an ID and name
             if (client.user?.id && client.user?.name) {
-                saveUserDisplayName(client.user.id, client.user.name);
+                await saveUserDisplayName(client.user.id, client.user.name);
             }
 
             pushPresence(client.room);
