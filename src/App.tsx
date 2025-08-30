@@ -293,6 +293,11 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
   }
 }
 
+function randomRoomName() {
+    const A = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
+    return A[Math.floor(Math.random() * A.length)];
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
@@ -304,15 +309,31 @@ export default function App() {
     let r = url.searchParams.get("room");
     console.log('[DEBUG] Initial room from URL:', r);
     if (!r) { 
-      // Default to 'default' room if not specified in URL
-      r = "default"; 
+      // Use random room name if not specified in URL
+      r = randomRoomName(); 
       url.searchParams.set("room", r); 
       history.replaceState(null, "", url.toString()); 
-      console.log('[DEBUG] No room in URL, defaulting to:', r);
+      console.log('[DEBUG] No room in URL, using random name:', r);
     }
     console.log('[DEBUG] Final room set to:', r);
     return r;
   });
+
+  // Track if we should show the room sharing tooltip (for randomly generated rooms)
+  const [showRoomTooltip, setShowRoomTooltip] = useState(() => {
+    const url = new URL(window.location.href);
+    return !url.searchParams.get("room"); // Show tooltip if no room was in original URL
+  });
+
+  // Auto-hide the room tooltip after 5 seconds
+  useEffect(() => {
+    if (showRoomTooltip) {
+      const timer = setTimeout(() => {
+        setShowRoomTooltip(false);
+      }, 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [showRoomTooltip]);
 
   // Update URL when room changes
   useEffect(() => {
@@ -2117,10 +2138,13 @@ const resetBoard = () => {
         <header className="flex items-center justify-between gap-4 pb-4">
           <div className="flex items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
-            <TooltipProvider><Tooltip><TooltipTrigger asChild>
+            <TooltipProvider><Tooltip open={showRoomTooltip}><TooltipTrigger asChild>
               <button 
                 className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
-                onClick={() => navigator.clipboard.writeText(window.location.href)}
+                onClick={() => {
+                  navigator.clipboard.writeText(window.location.href);
+                  setShowRoomTooltip(false);
+                }}
               >
                 {room}
               </button>
