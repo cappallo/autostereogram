@@ -309,37 +309,56 @@ export default function App() {
     let r = url.searchParams.get("room");
     console.log('[DEBUG] Initial room from URL:', r);
     if (!r) { 
-      // Use random room name if not specified in URL
-      r = randomRoomName(); 
-      url.searchParams.set("room", r); 
-      history.replaceState(null, "", url.toString()); 
-      console.log('[DEBUG] No room in URL, using random name:', r);
+      // Check localStorage for saved room
+      const savedRoom = localStorage.getItem('bossword-room');
+      if (savedRoom) {
+        r = savedRoom;
+        console.log('[DEBUG] No room in URL, using saved room:', r);
+      } else {
+        // Use random room name if not specified in URL or localStorage
+        r = randomRoomName(); 
+        console.log('[DEBUG] No room in URL or localStorage, using random name:', r);
+      }
     }
     console.log('[DEBUG] Final room set to:', r);
     return r;
   });
 
-  // Track if we should show the room sharing tooltip (for randomly generated rooms)
+  // Track if we should show the room sharing tooltip (for room changes that don't match localStorage)
   const [showRoomTooltip, setShowRoomTooltip] = useState(() => {
     const url = new URL(window.location.href);
-    return !url.searchParams.get("room"); // Show tooltip if no room was in original URL
+    const urlRoom = url.searchParams.get("room");
+    const savedRoom = localStorage.getItem('bossword-room');
+    
+    // Show tooltip only if no room in URL AND no saved room (meaning a new random room will be generated)
+    // OR if URL room differs from saved room
+    return (!urlRoom && !savedRoom) || (savedRoom !== null && urlRoom !== null && urlRoom !== savedRoom);
   });
 
-  // Auto-hide the room tooltip after 5 seconds
+  // Auto-hide the room tooltip after 8 seconds
   useEffect(() => {
     if (showRoomTooltip) {
       const timer = setTimeout(() => {
         setShowRoomTooltip(false);
-      }, 5000);
+      }, 8000);
       return () => clearTimeout(timer);
     }
   }, [showRoomTooltip]);
 
-  // Update URL when room changes
+  // Show tooltip when room changes to something different from localStorage
+  useEffect(() => {
+    const savedRoom = localStorage.getItem('bossword-room');
+    if (savedRoom !== null && room !== savedRoom) {
+      setShowRoomTooltip(true);
+    }
+  }, [room]);
+
+  // Update URL and localStorage when room changes
   useEffect(() => {
     const url = new URL(window.location.href);
     url.searchParams.set("room", room);
     history.replaceState(null, "", url.toString());
+    localStorage.setItem("bossword-room", room);
   }, [room]);
 
   // Reset timer when room changes (no persistence)
@@ -2253,7 +2272,11 @@ const resetBoard = () => {
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { setShowChangeRoomDialog(true); setShowSettingsMenu(false); }}
+                        onClick={() => { 
+                          setNewRoomName(room); // Prepopulate with current room name
+                          setShowChangeRoomDialog(true); 
+                          setShowSettingsMenu(false); 
+                        }}
                         role="menuitem"
                       >
                         <Home className="size-4 mr-2" />
