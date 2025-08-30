@@ -293,61 +293,10 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
   }
 }
 
-// parseRoomName function removed - no longer using room name parsing approach
-
-// Migration function to clean up old localStorage keys
-function migrateLocalStorage() {
-  // Check if migration has already been done
-  if (localStorage.getItem('crossoff-migration-done')) {
-    return;
-  }
-
-  // Clean up all old keys that are no longer needed
-  const keysToRemove = [
-    'bossword-last-room',
-    'bossword-last-source',
-    'bossword-last-date', 
-    'bossword-puzzle-source',
-    'bossword-puzzle-date',
-    'bossword-checkLive',
-    'crossoff-last-room',
-    'crossoff-last-source',
-    'crossoff-last-date',
-    'crossoff-puzzle-source', 
-    'crossoff-puzzle-date',
-    'crossoff-checkLive',
-    'rcw_name'
-  ];
-  
-  keysToRemove.forEach(key => {
-    localStorage.removeItem(key);
-  });
-
-  // Clean up old room-specific keys that are no longer needed
-  const allKeys = Object.keys(localStorage);
-  allKeys.forEach(key => {
-    // Preserve theme-related keys (ui-theme, etc.)
-    if (!key.includes('theme') && 
-        (key.startsWith('bossword-timer-elapsed-') || 
-         key.startsWith('bossword-letters-') || 
-         key.startsWith('bossword-cursors-') ||
-         key.startsWith('crossoff-timer-elapsed-') ||
-         key.startsWith('crossoff-letters-') ||
-         key.startsWith('crossoff-cursors-'))) {
-      localStorage.removeItem(key);
-    }
-  });
-
-  // Mark migration as complete
-  localStorage.setItem('crossoff-migration-done', 'true');
-}
-
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
 export default function App() {
-  // Run migration on app startup
-  migrateLocalStorage();
   const { theme: _theme } = useTheme();
   // Room + identity
   const [room, setRoom] = useState(() => {
@@ -444,7 +393,7 @@ export default function App() {
   const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>(() => {
     const saved = localStorage.getItem('bossword-nav-mode');
-    return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'dirty';
+    return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
   });
   const [dirtyClues, setDirtyClues] = useState<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
