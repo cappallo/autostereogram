@@ -14,7 +14,7 @@ import * as emoji from 'node-emoji';
 function log(level, tag, message, ...args) {
     const timestamp = new Date().toISOString();
     const formattedMessage = `${timestamp} [${level.toUpperCase()}] [${tag}] ${message}`;
-    
+
     if (level === 'error') {
         console.error(formattedMessage, ...args);
     } else {
@@ -29,51 +29,30 @@ const logger = {
     debug: (tag, message, ...args) => log('debug', tag, message, ...args),
     warn: (tag, message, ...args) => log('warn', tag, message, ...args)
 };
+// --- add a few handy aliases used by crosswords ---
+if (typeof emoji.addAlias === 'function') {
+    emoji.addAlias('diamond_suit', 'diamonds');
+    emoji.addAlias('heart_suit', 'hearts');
+    emoji.addAlias('spade_suit', 'spades');
+    emoji.addAlias('club_suit', 'clubs');
+}
 
-// Process emoji shortcodes in puzzle data using node-emoji library
+// Deep emojify helper
+function emojifyDeep(v) {
+    if (typeof v === 'string') return emoji.emojify(v);
+    if (Array.isArray(v)) return v.map(emojifyDeep);
+    if (v && typeof v === 'object') {
+        const out = {};
+        for (const [k, val] of Object.entries(v)) out[k] = emojifyDeep(val);
+        return out;
+    }
+    return v;
+}
+
+// Process emoji shortcodes anywhere in the puzzle object
 function processEmojiInPuzzle(puzzle) {
     if (!puzzle || typeof puzzle !== 'object') return puzzle;
-
-    const processed = { ...puzzle };
-
-    // Process text fields that might contain emoji shortcodes
-    if (processed.title) processed.title = emoji.emojify(processed.title);
-    if (processed.author) processed.author = emoji.emojify(processed.author);
-    if (processed.copyright) processed.copyright = emoji.emojify(processed.copyright);
-    if (processed.notes) processed.notes = emoji.emojify(processed.notes);
-
-    // Process clues
-    if (processed.clues) {
-        processed.clues = { ...processed.clues };
-
-        // Process across clues
-        if (processed.clues.across) {
-            processed.clues.across = { ...processed.clues.across };
-            for (const [key, clue] of Object.entries(processed.clues.across)) {
-                if (clue && clue.text) {
-                    processed.clues.across[key] = {
-                        ...clue,
-                        text: emoji.emojify(clue.text)
-                    };
-                }
-            }
-        }
-
-        // Process down clues
-        if (processed.clues.down) {
-            processed.clues.down = { ...processed.clues.down };
-            for (const [key, clue] of Object.entries(processed.clues.down)) {
-                if (clue && clue.text) {
-                    processed.clues.down[key] = {
-                        ...clue,
-                        text: emoji.emojify(clue.text)
-                    };
-                }
-            }
-        }
-    }
-
-    return processed;
+    return emojifyDeep(puzzle);
 }
 
 // Server-side random name generation
@@ -243,7 +222,7 @@ function presenceState(roomId) {
             color: u.color || '#0d9488',
             ts: u.ts || Date.now(),
         };
-        
+
         // Keep only the user with the latest timestamp for each ID
         const existing = userMap.get(u.id);
         if (!existing || userEntry.ts > existing.ts) {
