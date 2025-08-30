@@ -62,6 +62,159 @@ function randomName() {
     return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`;
 }
 
+// Helper functions for parsePuz
+function numberGrid(grid, rows, cols) {
+  let num = 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r * cols + c];
+      if (cell.block) continue;
+      
+      const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
+      const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
+      const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
+      const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
+      
+      if ((needsAcross && hasAcross) || (needsDown && hasDown)) {
+        cell.num = num++;
+      }
+    }
+  }
+  return grid;
+}
+
+function startsForDir(grid, rows, cols, dir) {
+  const starts = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r * cols + c];
+      if (cell.block || !cell.num) continue;
+      
+      if (dir === "across") {
+        const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
+        const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
+        if (needsAcross && hasAcross) {
+          starts.push({ r, c, num: cell.num });
+        }
+      } else {
+        const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
+        const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
+        if (needsDown && hasDown) {
+          starts.push({ r, c, num: cell.num });
+        }
+      }
+    }
+  }
+  return starts;
+}
+
+// parsePuz function for parsing .puz files
+function parsePuz(buf) {
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const dec = new TextDecoder("latin1");
+
+  // helper: does an extra section start at `off`?
+  const looksLikeExtraAt = (off) => {
+    if (off + 8 > bytes.length) return false;
+    for (let i = 0; i < 4; i++) {
+      const b = bytes[off + i];
+      if (b < 0x41 || b > 0x5A) return false; // A–Z only
+    }
+    const len = dv.getUint16(off + 4, true);
+    const end = off + 8 + len;
+    return end <= bytes.length; // payload fits
+  };
+
+  // Basic header sanity
+  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
+  if (magic !== "ACROSS&DOWN") {
+    throw new Error("Not a .puz file (missing ACROSS&DOWN)");
+  }
+
+  const cols = bytes[0x2C];
+  const rows = bytes[0x2D];
+  const nClues = dv.getUint16(0x2E, true);
+
+  if (!rows || !cols) throw new Error("Invalid .puz dimensions");
+
+  // Read solution + state boards
+  let off = 0x34;
+  const boardLen = rows * cols;
+
+  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+  off += boardLen;
+
+  // Player state exists but is irrelevant for parsing shape/meta; skip it.
+  off += boardLen;
+
+  // Read the NUL-terminated strings: title, author, copyright, clues..., notes
+  const readCString = () => {
+    let end = off;
+    while (end < bytes.length && bytes[end] !== 0x00) end++;
+    const s = dec.decode(bytes.subarray(off, end));
+    off = end + 1; // consume NUL
+    return s;
+  };
+
+  const title = readCString();
+  const author = readCString();
+  const copyright = readCString();
+
+  const clueStrings = [];
+  for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
+
+  let notes = "";
+  if (bytes[off] === 0x00) {
+    // explicit empty notepad present
+    off += 1;
+  } else if (!looksLikeExtraAt(off)) {
+    // real notepad string present
+    notes = readCString();
+  } // else: notepad omitted entirely; leave notes = ""
+
+  // Build initial grid from solution string ('.' = block)
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = solStr[r * cols + c];
+      const block = ch === ".";
+      grid.push({ r, c, block, sol: block ? undefined : ch });
+    }
+  }
+
+  // Assign numbers
+  const numbered = numberGrid(grid, rows, cols);
+
+  // Build clues object
+  const clues = { across: {}, down: {} };
+  const acrossStarts = startsForDir(numbered, rows, cols, "across");
+  const downStarts = startsForDir(numbered, rows, cols, "down");
+  
+  let clueIndex = 0;
+  for (const start of acrossStarts) {
+    if (clueIndex < clueStrings.length) {
+      clues.across[start.num] = clueStrings[clueIndex++];
+    }
+  }
+  for (const start of downStarts) {
+    if (clueIndex < clueStrings.length) {
+      clues.down[start.num] = clueStrings[clueIndex++];
+    }
+  }
+
+  return {
+    title,
+    author,
+    copyright,
+    rows,
+    cols,
+    grid: numbered,
+    clues,
+    notes
+  };
+}
+
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 
 // Create HTTP server
@@ -241,31 +394,58 @@ function getRoomRow(roomId) {
     return row || null;
 }
 
-function createRoomIfMissing(roomId) {
+async function createRoomIfMissing(roomId) {
     const now = Date.now();
     let row = getRoomRow(roomId);
     if (!row) {
-        const rows = 9, cols = 10;
         const epoch = randomUUID();
+        const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+        
+        try {
+            // Try to fetch today's LA Times Mini
+            logger.info('room-creation', `Fetching today's LA Times Mini for new room: ${roomId}`);
+            
+            // Check cache first
+            let puzzleData = getCachedPuzzle('latm', today);
+            
+            if (!puzzleData) {
+                // Download using shared function
+                puzzleData = await downloadPuzzleWithXwordDl('latm', today);
+            }
+            
+            // Parse the puzzle data
+            const puzzle = parsePuz(puzzleData);
+            const processedPuzzle = processEmojiInPuzzle(puzzle);
+            
+            logger.info('room-creation', `Successfully loaded LA Times Mini: ${processedPuzzle.title}`);
+            
+            db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                .run(roomId, epoch, JSON.stringify(processedPuzzle), now, 'latm', today, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '');
+                
+        } catch (error) {
+            // Fallback to empty demo puzzle if LA Times Mini fetch fails
+            logger.warn('room-creation', `Failed to fetch LA Times Mini, falling back to demo puzzle: ${error.message}`);
+            
+            const rows = 9, cols = 10;
+            const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
+                r: Math.floor(i / cols),
+                c: i % cols,
+                block: false,   // all white to start
+            }));
 
-        const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
-            r: Math.floor(i / cols),
-            c: i % cols,
-            block: false,   // all white to start
-        }));
+            const emptyPuzzle = {
+                title: "Realtime Demo",
+                author: "Bossword",
+                rows,
+                cols,
+                grid: emptyGrid,
+                clues: { across: {}, down: {} },
+            };
 
-        const emptyPuzzle = {
-            title: "Realtime Demo",
-            author: "Bossword",
-            rows,
-            cols,
-            grid: emptyGrid,
-            clues: { across: {}, down: {} },
-        };
-
-        db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date) VALUES (?, ?, 0, ?, ?, ?, ?)`)
-            .run(roomId, epoch, JSON.stringify(emptyPuzzle), now, 'demo', new Date().toISOString().split('T')[0]);
-
+            db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date) VALUES (?, ?, 0, ?, ?, ?, ?)`)
+                .run(roomId, epoch, JSON.stringify(emptyPuzzle), now, 'demo', today);
+        }
+        
         row = getRoomRow(roomId);
     }
     return row;
@@ -473,6 +653,52 @@ function cachePuzzle(source, date, fileData) {
     }
 }
 
+// Shared function to download puzzle using xword-dl
+function downloadPuzzleWithXwordDl(source, date) {
+    return new Promise((resolve, reject) => {
+        logger.info('download', `Downloading puzzle: ${source} ${date}`);
+        const child = spawn('xword-dl', [source, '--date', date], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            cwd: process.cwd()
+        });
+        
+        let errorData = '';
+        
+        child.stderr.on('data', (data) => {
+            errorData += data.toString();
+        });
+        
+        child.on('close', async (code) => {
+            if (code === 0) {
+                try {
+                    // Find the downloaded .puz file
+                    const files = fs.readdirSync('.');
+                    const puzzleFile = files.find(file => file.endsWith('.puz') && file.includes(date.replace(/-/g, '')));
+                    
+                    if (puzzleFile) {
+                        const puzzleData = fs.readFileSync(puzzleFile);
+                        // Cache the puzzle
+                        cachePuzzle(source, date, puzzleData);
+                        // Clean up the downloaded file
+                        fs.unlinkSync(puzzleFile);
+                        resolve(puzzleData);
+                    } else {
+                        reject(new Error('Puzzle file not found after download'));
+                    }
+                } catch (fileError) {
+                    reject(new Error(`Failed to read puzzle file: ${fileError.message}`));
+                }
+            } else {
+                reject(new Error(`Failed to download puzzle: ${errorData || 'Unknown error'}`));
+            }
+        });
+        
+        child.on('error', (err) => {
+            reject(new Error(`xword-dl process error: ${err.message}`));
+        });
+    });
+}
+
 // Timer management functions
 function getRoomTimer(roomId) {
     const roomRow = getRoomRow(roomId);
@@ -553,8 +779,8 @@ function syncRoomTimerWithUsers(roomId, userTimers) {
     return { elapsedSeconds: maxSeconds, isRunning: anyRunning };
 }
 
-function snapshot(roomId, userId = null) {
-    const roomRow = createRoomIfMissing(roomId);
+async function snapshot(roomId, userId = null) {
+    const roomRow = await createRoomIfMissing(roomId);
     const puzzle = JSON.parse(roomRow.puzzle_json);
 
     // Get timer state from room
@@ -734,73 +960,28 @@ server.on('request', async (req, res) => {
                     return;
                 }
 
-                logger.info('download', `Downloading new puzzle: ${source} ${date}`);
-                // Execute xword-dl command
-                const child = spawn('xword-dl', [source, '--date', date], {
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    cwd: process.cwd()
-                });
-
-                let errorData = '';
-
-                child.stderr.on('data', (data) => {
-                    errorData += data.toString();
-                });
-
-                child.on('close', async (code) => {
-                    if (code === 0) {
-                        try {
-                            // Find the downloaded .puz file
-                            const files = fs.readdirSync('.');
-                            const puzzleFile = files.find(file => file.endsWith('.puz') && file.includes(date.replace(/-/g, '')));
-
-                            if (puzzleFile) {
-                                const puzzleData = fs.readFileSync(puzzleFile);
-
-                                // Cache the puzzle for future use
-                                cachePuzzle(source, date, puzzleData);
-
-                                res.writeHead(200, {
-                                    'Content-Type': 'application/octet-stream',
-                                    'Content-Length': puzzleData.length
-                                });
-                                res.end(puzzleData);
-
-                                // Clean up the downloaded file
-                                fs.unlinkSync(puzzleFile);
-                            } else {
-
-                                // Best-effort: mark this date/source as "fetched" for calendar dots
-                                try {
-                                    db.prepare(`INSERT INTO fetches(id, source, date, at)
-                                              VALUES(?,?,?,?)`)
-                                        .run(randomUUID(), String(source), String(date), Date.now());
-                                } catch { }
-                                res.writeHead(500, { 'Content-Type': 'application/json' });
-                                res.end(JSON.stringify({
-                                    error: 'Puzzle file not found after download'
-                                }));
-                            }
-                        } catch (fileError) {
-                            res.writeHead(500, { 'Content-Type': 'application/json' });
-                            res.end(JSON.stringify({
-                                error: `Failed to read puzzle file: ${fileError.message}`
-                            }));
-                        }
-                    } else {
-                        res.writeHead(500, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({
-                            error: `Failed to download puzzle: ${errorData || 'Unknown error'}`
-                        }));
-                    }
-                });
-
-                child.on('error', (err) => {
+                // Use shared download function
+                try {
+                    const puzzleData = await downloadPuzzleWithXwordDl(source, date);
+                    
+                    res.writeHead(200, {
+                        'Content-Type': 'application/octet-stream',
+                        'Content-Length': puzzleData.length
+                    });
+                    res.end(puzzleData);
+                } catch (downloadError) {
+                    // Best-effort: mark this date/source as "fetched" for calendar dots
+                    try {
+                        db.prepare(`INSERT INTO fetches(id, source, date, at)
+                                  VALUES(?,?,?,?)`)
+                            .run(randomUUID(), String(source), String(date), Date.now());
+                    } catch { }
+                    
                     res.writeHead(500, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({
-                        error: `Failed to execute xword-dl: ${err.message}`
+                        error: downloadError.message
                     }));
-                });
+                }
 
             } catch (error) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -981,7 +1162,7 @@ server.on('request', async (req, res) => {
 wss.on('connection', (ws, req) => {
     const client = { id: randomUUID(), ws, room: null, user: null };
 
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
         let msg; try { msg = JSON.parse(data) } catch { return; }
 
         if (msg.type === 'hello') {
@@ -1028,7 +1209,7 @@ wss.on('connection', (ws, req) => {
             // Synchronize timer to the maximum among all present users (including the joiner)
             try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { logger.error('timer', 'join sync failed:', e); }
             // authoritative snapshot (after timer sync)
-            ws.send(JSON.stringify(snapshot(room, client.user?.id)));
+            ws.send(JSON.stringify(await snapshot(room, client.user?.id)));
             // broadcast presence (incl. sender)
             pushPresence(room);
             return;
@@ -1043,7 +1224,7 @@ wss.on('connection', (ws, req) => {
             logger.debug('websocket', `Room row for ${client.room}:`, roomRow);
             if (!roomRow || roomRow.epoch !== epoch) {
                 logger.debug('websocket', `Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
-                ws.send(JSON.stringify(snapshot(client.room, client.user?.id)));
+                ws.send(JSON.stringify(await snapshot(client.room, client.user?.id)));
                 return;
             }
             const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
@@ -1116,7 +1297,7 @@ wss.on('connection', (ws, req) => {
             }
 
             // Now build the snapshot AFTER the timer has been aligned, so it contains the correct time/state
-            const snap = snapshot(client.room, client.user?.id);
+            const snap = await snapshot(client.room, client.user?.id);
 
             // Broadcast authoritative epoch (includes correct timerSeconds / timerIsRunning)
             broadcast(client.room, { type: 'epoch', ...snap }, ws);
@@ -1130,14 +1311,14 @@ wss.on('connection', (ws, req) => {
             resetRoomTimer(client.room);
 
             const res = commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
-            const snap = snapshot(client.room, client.user?.id); // new epoch + cleared letters
+            const snap = await snapshot(client.room, client.user?.id); // new epoch + cleared letters
             broadcast(client.room, { type: 'epoch', ...snap });
             return;
         }
 
         if (msg.type === 'state') {
             // client asked for a fresh snapshot (manual resync)
-            ws.send(JSON.stringify(snapshot(client.room, client.user?.id)));
+            ws.send(JSON.stringify(await snapshot(client.room, client.user?.id)));
             return;
         }
 
