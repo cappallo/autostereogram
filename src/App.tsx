@@ -1316,17 +1316,25 @@ else if (msg.type === "timer_sync") {
     
     // -------- Simple behavior --------
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
+    // Skip fully-completed clues unless the entire puzzle is complete.
     const currentClue = clueFor(puzzle, r, c, dir);
     if (!currentClue) return;
 
     const currentNum = parseInt(currentClue.label.split(" ")[0]);
+    
+    // Check if the entire puzzle is complete
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return letters[k] && letters[k].trim() !== '';
+    });
     
     // Get all clue starts for both directions, sorted by number
     const acrossStarts = startsForDir(puzzle, "across").sort((a, b) => a.num - b.num);
     const downStarts = startsForDir(puzzle, "down").sort((a, b) => a.num - b.num);
     
     // Create a combined list of all clues, prioritizing across when numbers are the same
-    const allClues: Array<{num: number, r: number, c: number, dir: Dir}> = [];
+    let allClues: Array<{num: number, r: number, c: number, dir: Dir}> = [];
     
     // Merge the two lists, giving priority to across when numbers match
     let acrossIdx = 0, downIdx = 0;
@@ -1352,6 +1360,49 @@ else if (msg.type === "timer_sync") {
         allClues.push({...downClue, dir: "down"});
         acrossIdx++;
         downIdx++;
+      }
+    }
+    
+    // If puzzle is not complete, filter out completed clues
+    if (!allCellsFilled) {
+      allClues = allClues.filter(clue => {
+        const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
+        return wcells.some(cell => {
+          const key = `${cell.r},${cell.c}`;
+          return !letters[key] || letters[key].trim() === '';
+        });
+      });
+      
+      // If no incomplete clues found, fall back to all clues
+      if (allClues.length === 0) {
+        // Rebuild the full list
+        allClues = [];
+        acrossIdx = 0;
+        downIdx = 0;
+        while (acrossIdx < acrossStarts.length || downIdx < downStarts.length) {
+          const acrossClue = acrossIdx < acrossStarts.length ? acrossStarts[acrossIdx] : null;
+          const downClue = downIdx < downStarts.length ? downStarts[downIdx] : null;
+          
+          if (!acrossClue) {
+            allClues.push({...downClue!, dir: "down"});
+            downIdx++;
+          } else if (!downClue) {
+            allClues.push({...acrossClue, dir: "across"});
+            acrossIdx++;
+          } else if (acrossClue.num < downClue.num) {
+            allClues.push({...acrossClue, dir: "across"});
+            acrossIdx++;
+          } else if (downClue.num < acrossClue.num) {
+            allClues.push({...downClue, dir: "down"});
+            downIdx++;
+          } else {
+            // Same number - add across first, then down
+            allClues.push({...acrossClue, dir: "across"});
+            allClues.push({...downClue, dir: "down"});
+            acrossIdx++;
+            downIdx++;
+          }
+        }
       }
     }
     
