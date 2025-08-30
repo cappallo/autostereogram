@@ -1311,13 +1311,21 @@ else if (msg.type === "timer_sync") {
       
       // Navigate to the first clue in dirtyClues with empty cells, removing completed ones
       if (dirtyClues.length > 0) {
+        // If user flipped direction mid-detour, follow their lead
+        if (dirtyResumeRef.current && dirtyResumeRef.current.delta !== delta) {
+          dirtyResumeRef.current.delta = delta;
+        }
+
         let foundValidClue = false;
         let currentDirtyClues = [...dirtyClues];
+        const takeFromHead = delta === 1;
         
         while (currentDirtyClues.length > 0 && !foundValidClue) {
-          // Parse the first dirty clue ID to get number and direction
-          const firstDirtyClue = currentDirtyClues[0];
-          const [numStr, dirStr] = firstDirtyClue.split('-');
+          // Pick from head for Next, tail for Prev
+          const pickedDirtyClue = takeFromHead
+            ? currentDirtyClues[0]
+            : currentDirtyClues[currentDirtyClues.length - 1];
+          const [numStr, dirStr] = pickedDirtyClue.split('-');
           const clueNum = parseInt(numStr);
           const clueDir: Dir = dirStr as Dir;
           
@@ -1334,20 +1342,21 @@ else if (msg.type === "timer_sync") {
             });
             
             if (firstEmptyCell) {
-              // Pre-prune this dirty entry deterministically
-              setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
+              // Don't prune here; we only remove when the clue is complete.
               move(firstEmptyCell.r, firstEmptyCell.c, clueDir);
               foundValidClue = true;
               return;
             } else {
-              // This clue is completed, remove it from dirtyClues and try the next one
-              currentDirtyClues = currentDirtyClues.slice(1);
-              setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
+              // Completed—drop it from the same end we picked
+              if (takeFromHead) currentDirtyClues.shift();
+              else currentDirtyClues.pop();
+              setDirtyClues(prev => prev.filter(id => id !== pickedDirtyClue));
             }
           } else {
-            // Clue not found, remove it from the list
-            currentDirtyClues = currentDirtyClues.slice(1);
-            setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
+            // Invalid—also drop from the same end
+            if (takeFromHead) currentDirtyClues.shift();
+            else currentDirtyClues.pop();
+            setDirtyClues(prev => prev.filter(id => id !== pickedDirtyClue));
           }
         }
         
@@ -1663,16 +1672,15 @@ else if (msg.type === "timer_sync") {
           return !letter || letter === ' ';
         });
         
-        if (hasBlank) {
-          const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
-          const crossClueId = `${crossClueNum}-${crossDir}`;
-          setDirtyClues(prev => {
-            if (!prev.includes(crossClueId)) {
-              return [...prev, crossClueId];
-            }
-            return prev;
-          });
-        }
+        const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
+        const crossClueId = `${crossClueNum}-${crossDir}`;
+        setDirtyClues(prev => {
+          if (hasBlank) {
+            return prev.includes(crossClueId) ? prev : [...prev, crossClueId];
+          }
+          // finished—drop if present
+          return prev.filter(id => id !== crossClueId);
+        });
       }
     }
     lastActivityRef.current = Date.now();
