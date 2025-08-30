@@ -241,6 +241,21 @@ function randomRoomName() {
     return A[Math.floor(Math.random() * A.length)];
 }
 
+// Fetch IP-based room name from server
+async function fetchIPBasedRoomName(): Promise<string> {
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/room-for-ip`);
+        if (response.ok) {
+            const data = await response.json();
+            return data.room;
+        }
+    } catch (error) {
+        console.warn('[DEBUG] Failed to fetch IP-based room name, falling back to random:', error);
+    }
+    // Fallback to random room name if API fails
+    return randomRoomName();
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
@@ -258,14 +273,30 @@ export default function App() {
         r = savedRoom;
         console.log('[DEBUG] No room in URL, using saved room:', r);
       } else {
-        // Use random room name if not specified in URL or localStorage
+        // Use temporary random room name, will be replaced by IP-based room
         r = randomRoomName(); 
-        console.log('[DEBUG] No room in URL or localStorage, using random name:', r);
+        console.log('[DEBUG] No room in URL or localStorage, using temporary random name:', r);
       }
     }
     console.log('[DEBUG] Final room set to:', r);
     return r;
   });
+
+  // Fetch IP-based room name when no room is specified
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const urlRoom = url.searchParams.get("room");
+    const savedRoom = localStorage.getItem('bossword-room');
+    
+    // Only fetch IP-based room if no room in URL and no saved room
+    if (!urlRoom && !savedRoom) {
+      console.log('[DEBUG] Fetching IP-based room name...');
+      fetchIPBasedRoomName().then(ipBasedRoom => {
+        console.log('[DEBUG] Got IP-based room name:', ipBasedRoom);
+        setRoom(ipBasedRoom);
+      });
+    }
+  }, []); // Run only on mount
 
   // Track if we should show the room sharing tooltip (for room changes that don't match localStorage)
   const [showRoomTooltip, setShowRoomTooltip] = useState(() => {

@@ -1,7 +1,7 @@
 // Authoritative Bossword server with SQLite op-log
 import { WebSocketServer } from 'ws';
 import Database from 'better-sqlite3';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import http from 'http';
 import url from 'url';
 import { spawn } from 'child_process';
@@ -60,6 +60,20 @@ function randomName() {
     const A = ["Swift", "Acrobatic", "Quixotic", "Radioactive", "Luminous", "Effervescent", "Quantum", "Agitated", "Galactic", "Stanky", "Ginormous", "Pusillanimous", "Sketchy", "Janky", "False", "Bold"];
     const B = ["Planet", "Robot", "Nugget", "Void", "Nebula", "Overmind", "Mystery Box", "Particle", "Transistor", "Freedom Fighter", "Hellraiser", "Poltroon", "Truth", "Lynx"];
     return `${A[Math.floor(Math.random() * A.length)]} ${B[Math.floor(Math.random() * B.length)]}`;
+}
+
+// Generate consistent room name based on IP address
+function roomNameForIP(ipAddress) {
+    const roomNames = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
+    
+    // Create hash from IP address
+    const hash = createHash('sha256').update(ipAddress).digest('hex');
+    
+    // Convert first 8 characters of hash to integer and use as index
+    const hashInt = parseInt(hash.substring(0, 8), 16);
+    const index = hashInt % roomNames.length;
+    
+    return roomNames[index];
 }
 
 // Helper functions for parsePuz
@@ -999,7 +1013,35 @@ server.on('request', async (req, res) => {
         return;
     }
 
-    // Default 404 response
+    // ---- Get room name based on IP address ----
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/room-for-ip') {
+        try {
+            // Get client IP address, handling proxies
+            let clientIP = req.connection.remoteAddress || 
+                          req.socket.remoteAddress || 
+                          (req.connection.socket ? req.connection.socket.remoteAddress : null);
+            
+            // Handle IPv6-mapped IPv4 addresses
+            if (clientIP && clientIP.startsWith('::ffff:')) {
+                clientIP = clientIP.substring(7);
+            }
+            
+            // Fallback for localhost/development
+            if (!clientIP || clientIP === '127.0.0.1' || clientIP === '::1') {
+                clientIP = '127.0.0.1';
+            }
+            
+            const roomName = roomNameForIP(clientIP);
+            
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ room: roomName, ip: clientIP }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(e?.message || e) }));
+        }
+        return;
+    }
+
     // ---- Stats: list solves (optionally filtered) ----
     if (req.method === 'GET' && parsedUrl.pathname === '/api/solves') {
         try {
