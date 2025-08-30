@@ -69,7 +69,7 @@ type Puzzle = {
   source?: string;
   publishDate?: string;
   rebuses?: Record<number, string>; // Map of rebus key to rebus string
-  circles?: Set<number>; // Set of cell indices that are circled
+  circles?: Record<string, true>; // Set of cell indices that are circled
 };
 
 type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
@@ -4181,13 +4181,18 @@ if (bytes[off] === 0x00) {
     }
   }
 
-  // Apply circles from GEXT (bit 0x80)
-  const circles = new Set<number>();
+  // Apply circles from GEXT (treat 0x80 and 0x40 as "circle")
+  const circleMap: Record<string, true> = {};
   if (gext) {
+    const CIRCLE_MASK = 0x80 | 0x40;
     for (let i = 0; i < boardLen; i++) {
-      if ((gext[i] & 0x80) !== 0) {
-        numbered[i].circled = true;
-        circles.add(i);
+      if ((gext[i] & CIRCLE_MASK) !== 0) {
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const cell = numbered[i] as any;
+        cell.circled = true;   // your original name
+        cell.circle  = true;   // compatibility alias some UIs expect
+        circleMap[`${r},${c}`] = true;
       }
     }
   }
@@ -4243,18 +4248,18 @@ if (bytes[off] === 0x00) {
   }
 
   // Final puzzle object
-  const puzzle: Puzzle = {
-    title,
-    author,
-    copyright,
-    rows,
-    cols,
-    grid: numbered,
-    clues: { across, down },
-    notes: notes || undefined,
-    rebuses: Object.keys(rebusTable).length ? rebusTable : undefined,
-    circles: circles.size ? circles : undefined,
-  };
+const puzzle: Puzzle = {
+  title,
+  author,
+  copyright,
+  rows,
+  cols,
+  grid: numbered,
+  clues: { across, down },
+  notes: notes || undefined,
+  rebuses: Object.keys(rebusTable).length ? rebusTable : undefined,
+  circles: Object.keys(circleMap).length ? circleMap : undefined, // JSON-safe
+};
 
   return puzzle;
 }
