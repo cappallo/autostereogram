@@ -626,7 +626,14 @@ function getCachedPuzzle(source, date) {
         WHERE source = ? AND date = ?
     `).get(source, date);
 
-    return cached ? cached.file_data : null;
+    if (!cached) return null;
+    
+    // Convert Buffer to ArrayBuffer for DataView compatibility
+    const buffer = cached.file_data;
+    if (buffer instanceof Buffer) {
+        return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    }
+    return buffer;
 }
 
 function cachePuzzle(source, date, fileData) {
