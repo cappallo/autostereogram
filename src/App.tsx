@@ -4237,7 +4237,7 @@ if (bytes[off] === 0x00) {
   }
 
   // Build Across/Down clue maps from the clueStrings list.
-  // Order: Across in reading order, then Down in reading order.
+  // Order: Numerical order with Across before Down when numbers are the same.
   const across: Record<number, string> = {};
   const down: Record<number, string> = {};
   const startsAcross: Array<{ num: number; r: number; c: number }> = [];
@@ -4261,13 +4261,27 @@ if (bytes[off] === 0x00) {
     }
   }
 
-  // Assign in Across-then-Down sequence
+  // Sort both arrays by number
+  startsAcross.sort((a, b) => a.num - b.num);
+  startsDown.sort((a, b) => a.num - b.num);
+
+  // Assign clues in numerical order: when same number, across comes before down
   let ci = 0;
-  for (const a of startsAcross) {
-    if (ci < clueStrings.length) across[a.num] = clueStrings[ci++];
-  }
-  for (const d of startsDown) {
-    if (ci < clueStrings.length) down[d.num] = clueStrings[ci++];
+  const allNumbers = new Set([...startsAcross.map(s => s.num), ...startsDown.map(s => s.num)]);
+  const sortedNumbers = Array.from(allNumbers).sort((a, b) => a - b);
+  
+  for (const num of sortedNumbers) {
+    // Check if this number has an across clue
+    const acrossStart = startsAcross.find(s => s.num === num);
+    if (acrossStart && ci < clueStrings.length) {
+      across[num] = clueStrings[ci++];
+    }
+    
+    // Check if this number has a down clue
+    const downStart = startsDown.find(s => s.num === num);
+    if (downStart && ci < clueStrings.length) {
+      down[num] = clueStrings[ci++];
+    }
   }
 
   // Final puzzle object
