@@ -382,10 +382,10 @@ function presenceList(roomId) {
 function presenceState(roomId) {
     const userMap = new Map();
     for (const c of roomSet(roomId)) {
-        const u = c.user || { id: c.id, name: c.id.slice(0, 8), color: '#0d9488', ts: Date.now() };
+        const u = c.user || { id: c.id, name: c.id, color: '#0d9488', ts: Date.now() };
         const userEntry = {
             id: u.id,
-            name: (u.name || '').trim() || u.id.slice(0, 8),
+            name: (u.name || '').trim() || u.id,
             color: u.color || '#0d9488',
             ts: u.ts || Date.now(),
         };
@@ -1222,13 +1222,18 @@ wss.on('connection', (ws, req) => {
             let userName = 'Player';
             const userId = user?.id || client.id;
             
+            logger.debug('[hello]', `Processing hello for userId: ${userId}`);
+            
             const savedName = await loadUserDisplayName(userId);
             if (savedName && savedName.trim()) {
                 userName = savedName.trim();
+                logger.debug('[hello]', `Found saved name: ${userName}`);
             } else {
                 // Generate a new random name and save it
                 userName = randomName();
+                logger.debug('[hello]', `Generated new name: ${userName}`);
                 await saveUserDisplayName(userId, userName);
+                logger.debug('[hello]', `Saved new name for userId: ${userId}`);
             }
 
             client.user = {
@@ -1237,6 +1242,8 @@ wss.on('connection', (ws, req) => {
                 color: user?.color,
                 ts: Date.now()
             };
+            
+            logger.debug('[hello]', `Final client.user: ${JSON.stringify(client.user)}`);
 
             // Remove client from previous room if they were in one
             if (client.room && client.room !== room) {
@@ -1525,9 +1532,12 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'user_update') {
             client.user = msg.user || client.user;
 
-            // Save display name to database if user has an ID and name
-            if (client.user?.id && client.user?.name) {
+            // Save display name to database if user has an ID and name, but only if name is not the user ID
+            if (client.user?.id && client.user?.name && client.user.name.trim() !== client.user.id) {
                 await saveUserDisplayName(client.user.id, client.user.name);
+                logger.debug('[user_update]', `Saved display name: ${client.user.name} for userId: ${client.user.id}`);
+            } else if (client.user?.id && client.user?.name && client.user.name.trim() === client.user.id) {
+                logger.debug('[user_update]', `Skipped saving display name (same as user ID): ${client.user.name} for userId: ${client.user.id}`);
             }
 
             pushPresence(client.room);
