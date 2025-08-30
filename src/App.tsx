@@ -443,7 +443,7 @@ export default function App() {
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>('dirty');
-  const dirtyCluesRef = useRef<string[]>([]);
+  const [dirtyClues, setDirtyClues] = useState<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -1136,7 +1136,7 @@ else if (msg.type === "timer_sync") {
       if (newClue) {
         const newClueNum = parseInt(newClue.label.split(" ")[0]);
         const newClueId = `${newClueNum}-${dir}`;
-        dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== newClueId);
+        setDirtyClues(prev => prev.filter(id => id !== newClueId));
       }
     }
     
@@ -1226,16 +1226,17 @@ else if (msg.type === "timer_sync") {
         jumpToClueStart(picked.r, picked.c, picked.dir);
         return;
       }
-      // If nothing matched (shouldn't happen), fall through to simple
+      // If nothing matched (shouldn't happen), fall through to classic
     } else if (navMode === 'dirty') {
       // -------- Dirty navigation mode --------
       // Navigate to the first clue in dirtyClues with empty cells, removing completed ones
-      if (dirtyCluesRef.current.length > 0) {
+      if (dirtyClues.length > 0) {
         let foundValidClue = false;
+        let currentDirtyClues = [...dirtyClues];
         
-        while (dirtyCluesRef.current.length > 0 && !foundValidClue) {
+        while (currentDirtyClues.length > 0 && !foundValidClue) {
           // Parse the first dirty clue ID to get number and direction
-          const firstDirtyClue = dirtyCluesRef.current[0];
+          const firstDirtyClue = currentDirtyClues[0];
           const [numStr, dirStr] = firstDirtyClue.split('-');
           const clueNum = parseInt(numStr);
           const clueDir: Dir = dirStr as Dir;
@@ -1261,12 +1262,14 @@ else if (msg.type === "timer_sync") {
               foundValidClue = true;
               return;
             } else {
-              // This clue is completed, remove it from the ref
-              dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== firstDirtyClue);
+              // This clue is completed, remove it from dirtyClues and try the next one
+              currentDirtyClues = currentDirtyClues.slice(1);
+              setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
             }
           } else {
-            // Clue not found, remove it from the ref
-            dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== firstDirtyClue);
+            // Clue not found, remove it from the list
+            currentDirtyClues = currentDirtyClues.slice(1);
+            setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
           }
         }
         
@@ -1497,7 +1500,7 @@ else if (msg.type === "timer_sync") {
     }
   
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyClues]);
 
 
 
@@ -1562,9 +1565,12 @@ else if (msg.type === "timer_sync") {
         if (hasBlank) {
           const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
           const crossClueId = `${crossClueNum}-${crossDir}`;
-          if (!dirtyCluesRef.current.includes(crossClueId)) {
-            dirtyCluesRef.current = [...dirtyCluesRef.current, crossClueId];
-          }
+          setDirtyClues(prev => {
+            if (!prev.includes(crossClueId)) {
+              return [...prev, crossClueId];
+            }
+            return prev;
+          });
         }
       }
     }
@@ -1635,20 +1641,32 @@ else if (msg.type === "timer_sync") {
             const inRoster = !!roster.find(u => u.id === uid);
             if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
           }
-          // Comprehensive navigation with peer avoidance
+          // Check if current word will be completed after this input
           const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
-          const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+          const currentWordCells = cellsForWord(puzzle, r, c, dir);
+          const isWordCompleted = currentWordCells.every(cell => {
+            const key = `${cell.r},${cell.c}`;
+            return updatedLetters[key] && updatedLetters[key].trim() !== '';
+          });
           
-          if (nextEmpty) {
-            // Update direction if it changed
-            if (nextEmpty.dir !== dir) {
-              setDir(nextEmpty.dir);
-            }
-            move(nextEmpty.r, nextEmpty.c);
+          if (isWordCompleted) {
+            // Word is completed, use navigation mode logic like the 'next' button
+            jumpNextClue(1);
           } else {
-            // Fallback to simple next coordinate if no empty cell found
-            const next = nextCoord(puzzle, r, c, dir, +1);
-            move(next.r, next.c);
+            // Word not completed, use comprehensive navigation with peer avoidance
+            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+            
+            if (nextEmpty) {
+              // Update direction if it changed
+              if (nextEmpty.dir !== dir) {
+                setDir(nextEmpty.dir);
+              }
+              move(nextEmpty.r, nextEmpty.c);
+            } else {
+              // Fallback to simple next coordinate if no empty cell found
+              const next = nextCoord(puzzle, r, c, dir, +1);
+              move(next.r, next.c);
+            }
           }
         }
         e.preventDefault(); 
