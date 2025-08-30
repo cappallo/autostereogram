@@ -1600,8 +1600,21 @@ else if (msg.type === "timer_sync") {
   const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
   const [colorByPlayer, setColorByPlayer] = useState<boolean>(() => {
     const saved = localStorage.getItem('bossword-color-by-player');
-    return saved === 'true';
+    return saved === null ? true : saved === 'true';
   });
+
+  // Determine if color by player should actually be applied
+  const shouldColorByPlayer = useMemo(() => {
+    if (!colorByPlayer) return false;
+    
+    // Check if there are multiple players in the room
+    const multiplePlayersInRoom = roster.length > 1;
+    
+    // Check if there are cells owned by players other than the current user
+    const hasOtherPlayerCells = Object.values(cellOwners).some(ownerId => ownerId && ownerId !== selfId);
+    
+    return multiplePlayersInRoom || hasOtherPlayerCells;
+  }, [colorByPlayer, roster.length, cellOwners, selfId]);
 
   // Persist navMode to localStorage
   useEffect(() => {
@@ -2446,7 +2459,7 @@ const resetBoard = () => {
                       name={name}
                       persistentCursors={persistentCursors}
                       cellOwners={cellOwners}
-                      colorByPlayer={colorByPlayer}
+                      colorByPlayer={shouldColorByPlayer}
                       referencedCells={referencedCells}
                       onSelect={(r, c) => {
                         cancelDirtyResume();
@@ -2586,7 +2599,7 @@ const resetBoard = () => {
                   name={name}
                   persistentCursors={persistentCursors}
                   cellOwners={cellOwners}
-                  colorByPlayer={colorByPlayer}
+                  colorByPlayer={shouldColorByPlayer}
                   referencedCells={referencedCells}
                   onSelect={(r, c) => {
                     // Toggle direction if clicking current selection
