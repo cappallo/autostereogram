@@ -2333,14 +2333,6 @@ const resetBoard = () => {
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
-                        role="menuitem"
-                      >
-                        <Upload className="size-4 mr-2" />
-                        Upload puzzle
-                      </button>
-                      <button
-                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
                         onClick={() => { 
                           setNewRoomName(room); // Prepopulate with current room name
                           setShowChangeRoomDialog(true); 
@@ -2351,6 +2343,7 @@ const resetBoard = () => {
                         <Home className="size-4 mr-2" />
                         Join room
                       </button>
+
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
                         onClick={() => { setShowStatsDialog(true); setShowSettingsMenu(false); }}
@@ -2358,6 +2351,14 @@ const resetBoard = () => {
                       >
                         <BarChart3 className="size-4 mr-2" />
                         Global stats
+                      </button>
+                                                                  <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Upload className="size-4 mr-2" />
+                        Upload puzzle
                       </button>
                       
                       <div className="border-t border-border my-1"></div>
