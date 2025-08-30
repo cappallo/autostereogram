@@ -990,22 +990,19 @@ wss.on('connection', (ws, req) => {
 
             // Determine user name: check database first, then generate if needed
             let userName = 'Player';
-            if (user?.id) {
-                const savedName = loadUserDisplayName(user.id);
-                if (savedName && savedName.trim()) {
-                    userName = savedName.trim();
-                } else {
-                    // Generate a new random name and save it
-                    userName = randomName();
-                    saveUserDisplayName(user.id, userName);
-                }
+            const userId = user?.id || client.id;
+            
+            const savedName = loadUserDisplayName(userId);
+            if (savedName && savedName.trim()) {
+                userName = savedName.trim();
             } else {
-                // No user ID provided, generate a random name
+                // Generate a new random name and save it
                 userName = randomName();
+                saveUserDisplayName(userId, userName);
             }
 
             client.user = {
-                id: user?.id || client.id,
+                id: userId,
                 name: userName.toString().slice(0, 50),
                 color: user?.color,
                 ts: Date.now()
