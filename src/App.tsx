@@ -548,16 +548,36 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
       // Only load default puzzle if we don't have one yet
       if (puzzle.title === "Sample Puzzle") {
         try {
-          const response = await fetch('/Inside Jokes.puz');
+          // Get today's date in YYYY-MM-DD format
+          const today = new Date().toISOString().slice(0, 10);
+          
+          // Try to fetch today's LA Times Mini
+          const response = await fetch('/api/download-puzzle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: 'latm', date: today })
+          });
+          
           if (response.ok) {
             const buf = await response.arrayBuffer();
             const parsed = parsePuz(buf);
-            setPuzzle(parsed);
-            setLetters({});
-            setRebusEntries({});
+            
+            // Send the puzzle to the server with proper metadata
+            send({ 
+              type: "op:load_puzzle", 
+              opId: nanoid(), 
+              puzzle: parsed,
+              source: "latm",
+              publishDate: today
+            });
+            
+            setHasUserInput(false); // Reset user input flag for new puzzle
+            console.log("Loaded today's LA Times Mini as default puzzle");
+          } else {
+            console.log("Today's LA Times Mini not available, using sample puzzle");
           }
         } catch (e) {
-          console.log("Default puzzle not found, using sample puzzle");
+          console.log("Failed to load today's LA Times Mini, using sample puzzle:", e);
         }
       }
     };
