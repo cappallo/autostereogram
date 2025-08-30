@@ -44,7 +44,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2 } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -427,6 +427,7 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
   const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
@@ -2200,6 +2201,99 @@ const resetBoard = () => {
               </TooltipTrigger>
               <TooltipContent>About puzzle</TooltipContent>
             </Tooltip></TooltipProvider>
+            {/* Settings menu */}
+            <div className="relative">
+              <TooltipProvider><Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="outline" size="sm" onClick={() => setShowSettingsDropdown(!showSettingsDropdown)} aria-haspopup="menu" aria-expanded={showSettingsDropdown}>
+                    <Settings className="size-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Settings</TooltipContent>
+              </Tooltip></TooltipProvider>
+              {showSettingsDropdown && (
+                <>
+                  {/* Click-away overlay */}
+                  <div className="fixed inset-0 z-40" onClick={() => {
+                    handleNameChange();
+                    setShowSettingsDropdown(false);
+                  }} />
+                  <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
+                    <div className="py-1" role="menu">
+                      <div className="px-3 py-2 text-sm">
+                        <label className="block text-xs text-muted-foreground mb-1" htmlFor="settings-player-name-input">Player name</label>
+                        <Input 
+                          id="settings-player-name-input" 
+                          value={tempName} 
+                          onChange={(e) => setTempName(e.target.value)}
+                          onFocus={() => setIsChangingName(true)}
+                          onBlur={() => {
+                            handleNameChange();
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleNameChange();
+                              setShowSettingsDropdown(false);
+                            } else if (e.key === 'Escape') {
+                              setTempName(name);
+                              setIsChangingName(false);
+                              setShowSettingsDropdown(false);
+                            }
+                          }}
+                          placeholder="Your name" 
+                        />
+                      </div>
+                      
+                      
+                      
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setColorByPlayer(!colorByPlayer)}
+                        role="menuitemcheckbox"
+                        aria-checked={colorByPlayer}
+                      >
+                        <span>Color letters by player</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                        <span>Navigation</span>
+                        <select 
+                          value={navMode} 
+                          onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
+                          className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <option value="dirty">Dirty</option>
+                          <option value="cluster">Cluster</option>
+                          <option value="classic">Classic</option>
+                          <option value="simple">Simple</option>
+                        </select>
+                      </div>
+
+
+                      {/* Autocheck toggle */}
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setCheckLive(!checkLive)}
+                        role="menuitemcheckbox"
+                        aria-checked={checkLive}
+                      >
+                        <span>Autocheck</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
+                        </div>
+                      </div>
+                                            <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                        <span>Dark mode</span>
+                        <ThemeToggle />
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
             {/* Hamburger menu (custom popover for better mobile support) */}
             <div className="relative">
               <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
@@ -2214,29 +2308,6 @@ const resetBoard = () => {
                   }} />
                   <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
                     <div className="py-1" role="menu">
-                      <div className="px-3 py-2 text-sm">
-                        <label className="block text-xs text-muted-foreground mb-1" htmlFor="player-name-input">Player name</label>
-                        <Input 
-                          id="player-name-input" 
-                          value={tempName} 
-                          onChange={(e) => setTempName(e.target.value)}
-                          onFocus={() => setIsChangingName(true)}
-                          onBlur={() => {
-                            handleNameChange();
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              handleNameChange();
-                              setShowSettingsMenu(false);
-                            } else if (e.key === 'Escape') {
-                              setTempName(name);
-                              setIsChangingName(false);
-                              setShowSettingsMenu(false);
-                            }
-                          }}
-                          placeholder="Your name" 
-                        />
-                      </div>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
                         onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
@@ -2290,48 +2361,6 @@ const resetBoard = () => {
                         <BarChart3 className="size-4 mr-2" />
                         Stats
                       </button>
-
-                      {/* Do NOT wrap Switch (button) in a button to avoid nested buttons */}
-                      <div
-                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                        onClick={() => setCheckLive(!checkLive)}
-                        role="menuitemcheckbox"
-                        aria-checked={checkLive}
-                      >
-                        <span>Autocheck</span>
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
-                        </div>
-                      </div>
-                      <div
-                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                        onClick={() => setColorByPlayer(!colorByPlayer)}
-                        role="menuitemcheckbox"
-                        aria-checked={colorByPlayer}
-                      >
-                        <span>Color letters by player</span>
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
-                        <span>Navigation</span>
-                        <select 
-                          value={navMode} 
-                          onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
-                          className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <option value="dirty">Dirty</option>
-                          <option value="cluster">Cluster</option>
-                          <option value="classic">Classic</option>
-                          <option value="simple">Simple</option>
-                        </select>
-                      </div>
-                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
-                        <span>Theme</span>
-                        <ThemeToggle />
-                      </div>
                     </div>
                   </div>
                 </>
