@@ -443,6 +443,7 @@ export default function App() {
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>('dirty');
+  const [dirtyClues, setDirtyClues] = useState<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -1129,10 +1130,20 @@ else if (msg.type === "timer_sync") {
   // onCellInput moved after solvedPct definition to fix dependency order
 
   const move = useCallback((r: number, c: number) => { 
+    // Remove the newly selected clue from dirtyClues if present
+    if (puzzle) {
+      const newClue = clueFor(puzzle, r, c, dir);
+      if (newClue) {
+        const newClueNum = parseInt(newClue.label.split(" ")[0]);
+        const newClueId = `${newClueNum}-${dir}`;
+        setDirtyClues(prev => prev.filter(id => id !== newClueId));
+      }
+    }
+    
     setSel({ r, c }); 
     send({ type: "cursor", from: selfId, r, c, dir }); 
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir, ts: Date.now() } }));
-  }, [dir, selfId, send, setPersistentCursors]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle]);
   
   const smartMove = useCallback((r: number, c: number) => { 
     // If clicking on a cell that already has a letter, position at that cell
@@ -1215,6 +1226,28 @@ else if (msg.type === "timer_sync") {
         return;
       }
       // If nothing matched (shouldn't happen), fall through to classic
+    } else if (navMode === 'dirty') {
+      // -------- Dirty navigation mode --------
+      // Navigate to the first clue in dirtyClues, falling back to simple mode if empty
+      if (dirtyClues.length > 0) {
+        // Parse the first dirty clue ID to get number and direction
+        const firstDirtyClue = dirtyClues[0];
+        const [numStr, dirStr] = firstDirtyClue.split('-');
+        const clueNum = parseInt(numStr);
+        const clueDir: Dir = dirStr as Dir;
+        
+        // Find the start position of this clue
+        const starts = startsForDir(puzzle, clueDir);
+        const clueStart = starts.find(start => start.num === clueNum);
+        
+        if (clueStart) {
+          jumpToClueStart(clueStart.r, clueStart.c, clueDir);
+          return;
+        }
+      }
+      
+      // Fall back to simple mode if dirtyClues is empty or clue not found
+      // (We'll implement simple mode logic here by falling through)
     } else if (navMode === 'classic') {
 
     // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
@@ -1426,7 +1459,7 @@ else if (msg.type === "timer_sync") {
     move(nextClue.r, nextClue.c);
   }
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyClues]);
 
 
 
@@ -1473,6 +1506,30 @@ else if (msg.type === "timer_sync") {
         // Use authoritative room metadata instead of local puzzle object
         if (currentPuzzleSource && currentPuzzleDate) {
           void recordPuzzleStarted(selfId, currentPuzzleSource, currentPuzzleDate);
+        }
+      }
+      
+      // Add cross-clue to dirtyClues if it exists, isn't already tracked, and has at least one blank
+      const crossDir = dir === 'across' ? 'down' : 'across';
+      const crossClue = clueFor(puzzle, r, c, crossDir);
+      
+      if (crossClue) {
+        const crossClueCells = cellsForWord(puzzle, crossClue.r, crossClue.c, crossDir);
+        const hasBlank = crossClueCells.some(cell => {
+          const cellKey = keyOf(cell.r, cell.c);
+          const letter = letters[cellKey];
+          return !letter || letter === ' ';
+        });
+        
+        if (hasBlank) {
+          const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
+          const crossClueId = `${crossClueNum}-${crossDir}`;
+          setDirtyClues(prev => {
+            if (!prev.includes(crossClueId)) {
+              return [...prev, crossClueId];
+            }
+            return prev;
+          });
         }
       }
     }
