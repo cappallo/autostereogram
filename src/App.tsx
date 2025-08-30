@@ -483,6 +483,7 @@ export default function App() {
   const lastSeenChatAtRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(Date.now());
   const solveLoggedRef = useRef<string | null>(null); // keyed by epoch
+  const dirtyResumeRef = useRef<null | { anchor: { num: number; dir: Dir }, delta: 1 | -1 }>(null);
   const [chatToasts, setChatToasts] = useState<{ id: string; name: string; text: string }[]>([]);
   // Track the "current room" for message gating
   const roomRef = useRef(room);
@@ -672,6 +673,9 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              setLetters(msg.letters || {});
              setRebusEntries(msg.rebusEntries || {});
              setCellOwners(msg.cellOwners || {});
+             // Reset dirty clues when receiving snapshot/epoch from server
+             setDirtyClues([]);
+             dirtyResumeRef.current = null;
              
              // Update current puzzle metadata - ensure we always have values
              const snapshotSource = msg.source || sanitizedPuzzle.source || '';
@@ -910,7 +914,10 @@ else if (msg.type === "timer_sync") {
             });
             setPuzzle(np); 
             setLetters({});
-            setRebusEntries({}); 
+            setRebusEntries({});
+            // Reset dirty clues when receiving a new puzzle
+             setDirtyClues([]);
+             dirtyResumeRef.current = null; 
             
             // Show about box when receiving puzzle from any player
             setShowAboutPuzzleDialog(true);
@@ -1132,20 +1139,22 @@ else if (msg.type === "timer_sync") {
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
-  const move = useCallback((r: number, c: number) => { 
+  const move = useCallback((r: number, c: number, effectiveDir?: Dir) => {
+    const d = effectiveDir ?? dir;
     // Remove the newly selected clue from dirtyClues if present
     if (puzzle) {
-      const newClue = clueFor(puzzle, r, c, dir);
+      const newClue = clueFor(puzzle, r, c, d);
       if (newClue) {
         const newClueNum = parseInt(newClue.label.split(" ")[0]);
-        const newClueId = `${newClueNum}-${dir}`;
+        const newClueId = `${newClueNum}-${d}`;
         setDirtyClues(prev => prev.filter(id => id !== newClueId));
       }
     }
     
     setSel({ r, c }); 
-    send({ type: "cursor", from: selfId, r, c, dir }); 
-    setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir, ts: Date.now() } }));
+    if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
+    send({ type: "cursor", from: selfId, r, c, dir: d }); 
+    setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
   }, [dir, selfId, send, setPersistentCursors, puzzle]);
   
   const smartMove = useCallback((r: number, c: number) => { 
@@ -1175,7 +1184,10 @@ else if (msg.type === "timer_sync") {
   }, [move, get, puzzle, dir, letters]);
   const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
 
-  const jumpNextClue = useCallback((delta: 1 | -1) => {
+  const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
+
+  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string,string>) => {
+    const L = lettersSnapshot ?? letters;
     const { r, c } = sel;
 
     // Helper to move to the first empty cell of a given clue start (falls back to start)
@@ -1183,17 +1195,73 @@ else if (msg.type === "timer_sync") {
       const cells = cellsForWord(puzzle, sr, sc, sdir);
       const target = cells.find(cell => {
         const k = `${cell.r},${cell.c}`;
-        return !letters[k] || letters[k].trim() === '';
+        return !L[k] || L[k].trim() === '';
       }) || { r: sr, c: sc };
-      if (sdir !== dir) setDir(sdir);
-      move(target.r, target.c);
+      move(target.r, target.c, sdir);
+    };
+
+    // Helper to resume from anchor position
+    const resumeFromAnchor = (
+      info: { anchor: { num: number; dir: Dir }, delta: 1 | -1 },
+      L: Record<string,string>
+    ) => {
+      const { num: anchorNum, dir: anchorDir } = info.anchor;
+      const d = info.delta;
+
+      const allCellsFilled = puzzle.grid.every(cell => cell.block || (L[`${cell.r},${cell.c}`] && L[`${cell.r},${cell.c}`].trim() !== ''));
+
+      // Build Across+Down list with Across-first tie-break
+      const acrossStarts = startsForDir(puzzle, "across").sort((a,b)=>a.num-b.num);
+      const downStarts   = startsForDir(puzzle, "down").sort((a,b)=>a.num-b.num);
+      const merge: Array<{num:number,r:number,c:number,dir:Dir}> = [];
+      let ai=0, di=0;
+      while (ai<acrossStarts.length || di<downStarts.length) {
+        const A = ai<acrossStarts.length ? acrossStarts[ai] : null;
+        const D = di<downStarts.length   ? downStarts[di]   : null;
+        if (!A) { merge.push({...D!,dir:'down'}); di++; continue; }
+        if (!D) { merge.push({...A,dir:'across'}); ai++; continue; }
+        if (A.num < D.num) { merge.push({...A,dir:'across'}); ai++; }
+        else if (D.num < A.num) { merge.push({...D,dir:'down'}); di++; }
+        else { merge.push({...A,dir:'across'}); merge.push({...D,dir:'down'}); ai++; di++; }
+      }
+
+      let list = merge;
+      if (!allCellsFilled) {
+        // Keep incomplete clues, but ALWAYS keep the anchor even if it's complete
+        list = merge.filter(clue => {
+          if (clue.num === anchorNum && clue.dir === anchorDir) return true;
+          const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
+          return wcells.some(cell => {
+            const k = `${cell.r},${cell.c}`;
+            return !L[k] || L[k].trim() === '';
+          });
+        });
+        if (list.length === 0) list = merge; // extreme corner: everything filled now
+      }
+
+      const idx = list.findIndex(clue => clue.num === anchorNum && clue.dir === anchorDir);
+      if (idx === -1) {
+        // Anchor vanished (grid changed heavily). Fall back to current-selection simple.
+        return false;
+      }
+      const nextIdx = (idx + d + list.length) % list.length;
+      const next = list[nextIdx];
+
+      const wcells = cellsForWord(puzzle, next.r, next.c, next.dir);
+      const firstBlank = wcells.find(cell => {
+        const k = `${cell.r},${cell.c}`;
+        return !L[k] || L[k].trim() === '';
+      });
+
+      move((firstBlank?.r ?? next.r), (firstBlank?.c ?? next.c), next.dir);
+      return true;
     };
 
     // If board is completely filled, keep existing simple wrap behavior
     const allCellsFilled = puzzle.grid.every(cell => {
       if (cell.block) return true;
       const k = `${cell.r},${cell.c}`;
-      return letters[k] && letters[k].trim() !== '';
+      return L[k] && L[k].trim() !== '';
     });
 
     if (allCellsFilled) {
@@ -1202,7 +1270,7 @@ else if (msg.type === "timer_sync") {
       // -------- Regional deterministic cycle --------
       // Build list of incomplete clue IDs (dir+num), in precomputed smart order
       const incomplete = smartCycle.filter(cs =>
-        hasEmptyCellInClue(puzzle, letters, cs.r, cs.c, cs.dir)
+        hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
       );
       if (incomplete.length === 0) return;
 
@@ -1232,6 +1300,15 @@ else if (msg.type === "timer_sync") {
       // If nothing matched (shouldn't happen), fall through to classic
     } else if (navMode === 'dirty') {
       // -------- Dirty navigation mode --------
+      // Record anchor when first entering dirty queue
+      if (dirtyResumeRef.current === null && dirtyClues.length > 0) {
+        const currentClue = clueFor(puzzle, r, c, dir);
+        if (currentClue) {
+          const currentNum = parseInt(currentClue.label.split(" ")[0]);
+          dirtyResumeRef.current = { anchor: { num: currentNum, dir }, delta: delta };
+        }
+      }
+      
       // Navigate to the first clue in dirtyClues with empty cells, removing completed ones
       if (dirtyClues.length > 0) {
         let foundValidClue = false;
@@ -1253,15 +1330,13 @@ else if (msg.type === "timer_sync") {
             const clueCells = cellsForWord(puzzle, clueStart.r, clueStart.c, clueDir);
             const firstEmptyCell = clueCells.find(cell => {
               const key = `${cell.r},${cell.c}`;
-              return !letters[key] || letters[key].trim() === '';
+              return !L[key] || L[key].trim() === '';
             });
             
             if (firstEmptyCell) {
-              // Found a clue with empty cells, navigate to the first empty cell
-              if (clueDir !== dir) {
-                setDir(clueDir);
-              }
-              move(firstEmptyCell.r, firstEmptyCell.c);
+              // Pre-prune this dirty entry deterministically
+              setDirtyClues(prev => prev.filter(id => id !== firstDirtyClue));
+              move(firstEmptyCell.r, firstEmptyCell.c, clueDir);
               foundValidClue = true;
               return;
             } else {
@@ -1281,8 +1356,15 @@ else if (msg.type === "timer_sync") {
       }
       
       // Fall back to simple mode if dirtyClues is empty or clue not found
+        // Try to resume from anchor if available
+        if (dirtyResumeRef.current) {
+          const used = resumeFromAnchor(dirtyResumeRef.current, L);
+          dirtyResumeRef.current = null;
+          if (used) return;
+        }
       // (We'll implement simple mode logic here by falling through)
     } else if (navMode === 'classic') {
+      cancelDirtyResume();
 
     // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
     // (existing body preserved, only moved under "classic" branch)
@@ -1296,7 +1378,7 @@ else if (msg.type === "timer_sync") {
       const wcells = cellsForWord(puzzle, start.r, start.c, dir);
       return wcells.some(cell => {
         const key = `${cell.r},${cell.c}`;
-        return !letters[key] || letters[key].trim() === '';
+        return !L[key] || L[key].trim() === '';
       });
     });
     if (cluesWithEmptyCells.length === 0) return;
@@ -1348,7 +1430,7 @@ else if (msg.type === "timer_sync") {
         const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
-          return !letters[key] || letters[key].trim() === '';
+          return !L[key] || L[key].trim() === '';
         });
       });
       
@@ -1371,13 +1453,13 @@ else if (msg.type === "timer_sync") {
     // Find first empty cell in the clue
     const firstEmptyCell = wcells2.find(cell => {
       const key = `${cell.r},${cell.c}`;
-      return !letters[key] || letters[key].trim() === '';
+      return !L[key] || L[key].trim() === '';
     });
     
     if (firstEmptyCell) {
-      move(firstEmptyCell.r, firstEmptyCell.c);
+      move(firstEmptyCell.r, firstEmptyCell.c, targetDir);
     } else {
-      move(nextClue.r, nextClue.c);
+      move(nextClue.r, nextClue.c, targetDir);
     }
     return;
   } 
@@ -1385,6 +1467,7 @@ else if (msg.type === "timer_sync") {
     // -------- Simple behavior --------
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
     // Skip fully-completed clues unless the entire puzzle is complete.
+    if (navMode !== 'dirty') cancelDirtyResume();
     const currentClue = clueFor(puzzle, r, c, dir);
     if (!currentClue) return;
 
@@ -1567,6 +1650,8 @@ else if (msg.type === "timer_sync") {
       }
       
       // Add cross-clue to dirtyClues if it exists, isn't already tracked, and has at least one blank
+      // Use post-update letters to check for blanks
+      const updatedLetters = { ...letters, [`${r},${c}`]: val };
       const crossDir = dir === 'across' ? 'down' : 'across';
       const crossClue = clueFor(puzzle, r, c, crossDir);
       
@@ -1574,7 +1659,7 @@ else if (msg.type === "timer_sync") {
         const crossClueCells = cellsForWord(puzzle, crossClue.r, crossClue.c, crossDir);
         const hasBlank = crossClueCells.some(cell => {
           const cellKey = keyOf(cell.r, cell.c);
-          const letter = letters[cellKey];
+          const letter = updatedLetters[cellKey];
           return !letter || letter === ' ';
         });
         
@@ -1667,7 +1752,7 @@ else if (msg.type === "timer_sync") {
           
           if (isWordCompleted) {
             // Word is completed, use navigation mode logic like the 'next' button
-            jumpNextClue(1);
+            jumpNextClue(1, updatedLetters);
           } else {
             // Word not completed, use comprehensive navigation with peer avoidance
             const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
@@ -1968,6 +2053,9 @@ const resetBoard = () => {
       setRoom(newRoomName.trim());
       setShowChangeRoomDialog(false);
       setNewRoomName("");
+      // Reset dirty clues when changing rooms
+      setDirtyClues([]);
+      dirtyResumeRef.current = null;
     }
   };
 
@@ -2325,6 +2413,7 @@ const resetBoard = () => {
                       colorByPlayer={colorByPlayer}
                       referencedCells={referencedCells}
                       onSelect={(r, c) => {
+                        cancelDirtyResume();
                         // Toggle direction if clicking current selection
                         if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
                         // If the cell is currently occupied by a peer, nudge to the next safe blank
@@ -2797,20 +2886,32 @@ const resetBoard = () => {
               const inRoster = !!roster.find(u => u.id === uid);
               if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
             }
-            // Comprehensive navigation with peer avoidance
+            // Check if current word will be completed after this input
             const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+            const currentWordCells = cellsForWord(puzzle, r, c, dir);
+            const isWordCompleted = currentWordCells.every(cell => {
+              const key = `${cell.r},${cell.c}`;
+              return updatedLetters[key] && updatedLetters[key].trim() !== '';
+            });
             
-            if (nextEmpty) {
-              // Update direction if it changed
-              if (nextEmpty.dir !== dir) {
-                setDir(nextEmpty.dir);
-              }
-              move(nextEmpty.r, nextEmpty.c);
+            if (isWordCompleted) {
+              // Word is completed, use navigation mode logic like the 'next' button
+              jumpNextClue(1, updatedLetters);
             } else {
-              // Fallback to simple next coordinate if no empty cell found
-              const next = nextCoord(puzzle, r, c, dir, +1);
-              move(next.r, next.c);
+              // Comprehensive navigation with peer avoidance
+              const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+              
+              if (nextEmpty) {
+                // Update direction if it changed
+                if (nextEmpty.dir !== dir) {
+                  setDir(nextEmpty.dir);
+                }
+                move(nextEmpty.r, nextEmpty.c);
+              } else {
+                // Fallback to simple next coordinate if no empty cell found
+                const next = nextCoord(puzzle, r, c, dir, +1);
+                move(next.r, next.c);
+              }
             }
           }
         }}
