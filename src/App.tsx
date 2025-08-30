@@ -4043,182 +4043,221 @@ function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:st
   );
 }
 
-// .puz parser with support for rebuses and circled cells
+// ─────────────────────────────────────────────────────────────────────────────
+// Drop-in replacement: robust Across Lite .puz parser with proper
+// **rebus (GRBS/RTBL)** and **circle (GEXT)** support per spec.
+// Paste this into src/App.tsx (replace any existing parsePuz).
+//
+// Spec references:
+// - GRBS: per-cell rebus index board (0 = none, 1+n maps to RTBL key n)
+// - RTBL: ASCII table " n:TEXT;..." (keys are two chars, leading space allowed)
+// - GEXT: per-cell bitmask; 0x80 = circled (also 0x10/0x20 incorrect, 0x40 given)
+//
+// Strings are ISO-8859-1 (latin1). Notes string is present (can be empty).
+// Clue list order is Across (reading order) then Down (reading order).
+// ─────────────────────────────────────────────────────────────────────────────
+
 function parsePuz(buf: ArrayBuffer): Puzzle {
-  const dv = new DataView(buf); const w = dv.getUint8(0x2c), h = dv.getUint8(0x2d); if (!(w >= 1 && h >= 1 && w <= 64 && h <= 64)) throw new Error("Invalid width/height in .puz header");
-  const clueCount = dv.getUint16(0x2e, true); let off = 0x34;
-  
-  // Try UTF-8 first, fallback to Latin-1 for solution string
-  let sol: string;
-  try {
-    sol = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(buf, off, w*h));
-  } catch {
-    sol = new TextDecoder("latin1").decode(new Uint8Array(buf, off, w*h));
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const dec = new TextDecoder("latin1");
+
+  // helper: does an extra section start at `off`?
+const looksLikeExtraAt = (off: number) => {
+  if (off + 8 > bytes.length) return false;
+  for (let i = 0; i < 4; i++) {
+    const b = bytes[off + i];
+    if (b < 0x41 || b > 0x5A) return false; // A–Z only
   }
-  off += w*h; off += w*h; // ignore current fill
-  
-  const strings = readNullStrings(new Uint8Array(buf, off)); if (strings.length < 3) throw new Error(".puz missing title/author/copyright");
-  const [title, author, copyright] = [strings[0] || "Untitled", strings[1] || "", strings[2] || ""];
-  const cluesList = strings.slice(3, 3 + clueCount); const notes = strings.slice(3 + clueCount).join("\n");
-  
-  // Calculate offset after strings section
-  let stringsLength = 0;
-  for (const str of strings) {
-    stringsLength += new TextEncoder().encode(str).length + 1; // +1 for null terminator
+  const len = dv.getUint16(off + 4, true);
+  const end = off + 8 + len;
+  return end <= bytes.length; // payload fits
+};
+
+  // Basic header sanity
+  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
+  if (magic !== "ACROSS&DOWN") {
+    throw new Error("Not a .puz file (missing ACROSS&DOWN)");
   }
-  off += stringsLength;
-  
-  // Parse optional sections
-  const rebuses: Record<number, string> = {};
-  const circles = new Set<number>();
-  
-  // Parse optional sections if they exist
-  while (off < buf.byteLength) {
-    if (off + 8 > buf.byteLength) break; // Need at least 8 bytes for section header
-    
-    const sectionTitle = new TextDecoder("latin1").decode(new Uint8Array(buf, off, 4));
-    const sectionLength = dv.getUint16(off + 4, true);
-    const sectionChecksum = dv.getUint16(off + 6, true); // TODO: Implement checksum validation
-    void sectionChecksum; // Suppress unused variable warning
-    off += 8;
-    
-    if (off + sectionLength > buf.byteLength) break; // Section extends beyond file
-    
-    const sectionData = new Uint8Array(buf, off, sectionLength);
-    
-    if (sectionTitle === "GRBS") {
-      // Rebus grid section - maps cell indices to rebus keys
-      for (let i = 0; i < Math.min(sectionLength, w * h); i++) {
-        if (sectionData[i] > 0) {
-          // This cell has a rebus (non-zero value indicates rebus key)
-          const cellIndex = i;
-          const rebusKey = sectionData[i];
-          // We'll map the rebus key to actual text in RTBL section
-          rebuses[cellIndex] = rebusKey.toString();
-        }
-      }
-    } else if (sectionTitle === "RTBL") {
-      // Rebus table section - maps rebus keys to actual text
-      const rebusTable: Record<string, string> = {};
-      const rebusStrings = readNullStrings(sectionData);
-      for (const rebusEntry of rebusStrings) {
-        if (rebusEntry.includes(":")) {
-          const [key, value] = rebusEntry.split(":", 2);
-          rebusTable[key.trim()] = value.trim();
-        }
-      }
-      // Update rebuses map with actual text
-      for (const [cellIndex, rebusKey] of Object.entries(rebuses)) {
-        if (rebusTable[rebusKey]) {
-          rebuses[parseInt(cellIndex)] = rebusTable[rebusKey];
-        }
-      }
-    } else if (sectionTitle === "GEXT") {
-      // Grid extras section - includes circled cells
-      for (let i = 0; i < Math.min(sectionLength, w * h); i++) {
-        const flags = sectionData[i];
-        if (flags & 0x80) { // Bit 7 indicates circled cell
-          circles.add(i);
-        }
-      }
-    }
-    
-    off += sectionLength;
-    if (off % 2 === 1) off++; // Sections are word-aligned
-  }
-  
-  const cells: Cell[] = []; 
-  for (let r = 0; r < h; r++) {
-    for (let c = 0; c < w; c++) { 
-      const cellIndex = r * w + c;
-      const ch = sol[cellIndex]; 
-      const block = ch === "."; 
-      const cell: Cell = { 
-        r, 
-        c, 
-        block, 
-        sol: block ? undefined : ch.toUpperCase(),
-        circled: circles.has(cellIndex),
-        rebus: rebuses[cellIndex]
-      };
-      cells.push(cell);
-    }
-  }
-  const numbered = numberGrid(cells, h, w);
-  
-  // Collect across and down starts in order
-  const acrossStarts: { r: number; c: number; num: number }[] = [], downStarts: { r: number; c: number; num: number }[] = [];
-  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { 
-    const cell = numbered[idx(r, c, w)]; if (cell.block || !cell.num) continue; 
-    const sa = (c === 0 || numbered[idx(r, c - 1, w)].block) && c + 1 < w && !numbered[idx(r, c + 1, w)].block; 
-    const sd = (r === 0 || numbered[idx(r - 1, c, w)].block) && r + 1 < h && !numbered[idx(r + 1, c, w)].block; 
-    if (sa) acrossStarts.push({ r, c, num: cell.num });
-    if (sd) downStarts.push({ r, c, num: cell.num });
-  }
-  
-  // .puz format stores clues numerically: for each number, across comes before down
-  const across: Record<number, string> = {}, down: Record<number, string> = {}; let i = 0;
-  const allNumbers = [...new Set([...acrossStarts.map(s => s.num), ...downStarts.map(s => s.num)])].sort((a, b) => a - b);
-  
-  for (const num of allNumbers) {
-    // If this number has an across clue, assign it first
-    const acrossStart = acrossStarts.find(s => s.num === num);
-    if (acrossStart && i < cluesList.length) {
-      across[num] = cluesList[i++] ?? `(${wordLen(numbered, acrossStart.r, acrossStart.c, w, "across")} letters)`;
-    }
-    // If this number has a down clue, assign it next
-    const downStart = downStarts.find(s => s.num === num);
-    if (downStart && i < cluesList.length) {
-      down[num] = cluesList[i++] ?? `(${wordLen(numbered, downStart.r, downStart.c, w, "down")} letters)`;
-    }
-  }
-  
-  return { 
-    title, 
-    author, 
-    copyright, 
-    rows: h, 
-    cols: w, 
-    grid: numbered, 
-    clues: { across, down }, 
-    notes,
-    rebuses: Object.keys(rebuses).length > 0 ? rebuses : undefined,
-    circles: circles.size > 0 ? circles : undefined
+
+  const cols = bytes[0x2C];
+  const rows = bytes[0x2D];
+  const nClues = dv.getUint16(0x2E, true);
+
+  if (!rows || !cols) throw new Error("Invalid .puz dimensions");
+
+  // Read solution + state boards
+  let off = 0x34;
+  const boardLen = rows * cols;
+
+  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+  off += boardLen;
+
+  // Player state exists but is irrelevant for parsing shape/meta; skip it.
+  off += boardLen;
+
+  // Read the NUL-terminated strings: title, author, copyright, clues..., notes
+  const readCString = (): string => {
+    let end = off;
+    while (end < bytes.length && bytes[end] !== 0x00) end++;
+    const s = dec.decode(bytes.subarray(off, end));
+    off = end + 1; // consume NUL
+    return s;
   };
-}
 
-function readNullStrings(bytes: Uint8Array): string[] {
-  const out: string[] = []; let cur: number[] = [];
-  for (let i = 0; i < bytes.length; i++) { 
-    const b = bytes[i]; 
-    if (b === 0) { 
-      // Try UTF-8 first, fallback to Latin-1 if it fails
-      let decoded: string;
-      try {
-        decoded = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(cur));
-      } catch {
-        decoded = new TextDecoder("latin1").decode(new Uint8Array(cur));
+  const title = readCString();
+  const author = readCString();
+  const copyright = readCString();
+
+  const clueStrings: string[] = [];
+  for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
+
+let notes = "";
+if (bytes[off] === 0x00) {
+  // explicit empty notepad present
+  off += 1;
+} else if (!looksLikeExtraAt(off)) {
+  // real notepad string present
+  notes = readCString();
+} // else: notepad omitted entirely; leave notes = ""
+
+  // Build initial grid from solution string ('.' = block)
+  const grid: Cell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = solStr[r * cols + c];
+      const block = ch === ".";
+      grid.push({ r, c, block, sol: block ? undefined : ch });
+    }
+  }
+
+  // Assign numbers now; we'll map clues after extras are parsed (for robustness)
+  const numbered = numberGrid(grid, rows, cols);
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Extra sections (GRBS/RTBL/GEXT/LTIM/RUSR …)
+  // Each section = 4-char tag, uint16 length, uint16 checksum, `length` bytes, NUL
+  // ───────────────────────────────────────────────────────────────────────────
+  type RebusTable = Record<number, string>;
+  let rebusIndexBoard: Uint8Array | null = null; // GRBS
+  let rebusTable: RebusTable = {};               // RTBL
+  let gext: Uint8Array | null = null;            // GEXT
+
+  const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
+
+  while (off + 8 <= bytes.length) {
+    const tag = dec.decode(bytes.subarray(off, off + 4));
+    if (!likelyTag(tag)) break; // no more sections
+    off += 4;
+
+    const len = dv.getUint16(off, true); off += 2;
+    /* const cksum = */ dv.getUint16(off, true); off += 2; // checksum not enforced here
+
+    if (off + len > bytes.length) break; // corrupt/EOF guard
+    const data = bytes.subarray(off, off + len);
+    off += len;
+
+    // Consume trailing NUL if present (spec says data is NUL-terminated)
+    if (off < bytes.length && bytes[off] === 0x00) off += 1;
+
+    if (tag === "GRBS") {
+      // One byte per cell: 0 = not rebus; 1+n => use RTBL key n
+      if (data.length === boardLen) rebusIndexBoard = new Uint8Array(data);
+    } else if (tag === "RTBL") {
+      // ASCII like " 0:HEART; 1:DIAMOND;17:CLUB;23:SPADE;"
+      const s = dec.decode(data);
+      const parts = s.split(";").map((p) => p.trim()).filter(Boolean);
+      for (const part of parts) {
+        const [kRaw, val] = part.split(":");
+        if (typeof val !== "string") continue;
+        const key = parseInt(kRaw.trim(), 10);
+        if (!Number.isNaN(key)) rebusTable[key] = val;
       }
-      out.push(decoded); 
-      cur = []; 
+    } else if (tag === "GEXT") {
+      // One byte per cell: 0x80 = circled (0x40 given, 0x20/0x10 incorrect markers)
+      if (data.length === boardLen) gext = new Uint8Array(data);
     } else {
-      cur.push(b); 
+      // LTIM/RUSR/… ignored by this app
     }
   }
-  if (cur.length) {
-    // Try UTF-8 first, fallback to Latin-1 if it fails
-    let decoded: string;
-    try {
-      decoded = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(cur));
-    } catch {
-      decoded = new TextDecoder("latin1").decode(new Uint8Array(cur));
-    }
-    out.push(decoded);
-  }
-  return out;
-}
 
-function wordLen(grid: Cell[], r: number, c: number, cols: number, dir: Dir) { let n = 0; if (dir === "across") { for (let cc = c; cc < cols && !grid[idx(r, cc, cols)].block; cc++) n++; } else { for (let rr = r; grid[idx(rr, c, cols)] && !grid[idx(rr, c, cols)].block; rr++) n++; } return n; }
+  // Apply circles from GEXT (bit 0x80)
+  const circles = new Set<number>();
+  if (gext) {
+    for (let i = 0; i < boardLen; i++) {
+      if ((gext[i] & 0x80) !== 0) {
+        numbered[i].circled = true;
+        circles.add(i);
+      }
+    }
+  }
+
+  // Apply rebus mapping from GRBS+RTBL to cells and expose the table on puzzle
+  // GRBS byte value v: 0 => no rebus; v >= 1 => use RTBL key (v - 1)
+  if (rebusIndexBoard) {
+    for (let i = 0; i < boardLen; i++) {
+      const v = rebusIndexBoard[i];
+      if (v > 0) {
+        const key = v - 1;
+        const text = rebusTable[key];
+        if (text) {
+          numbered[i].rebus = text; // full multi-char solution for that cell
+          // Keep `sol` as the first letter; AcrossLite does this too.
+        }
+      }
+    }
+  }
+
+  // Build Across/Down clue maps from the clueStrings list.
+  // Order: Across in reading order, then Down in reading order.
+  const across: Record<number, string> = {};
+  const down: Record<number, string> = {};
+  const startsAcross: Array<{ num: number; r: number; c: number }> = [];
+  const startsDown: Array<{ num: number; r: number; c: number }> = [];
+
+  const isBlock = (r: number, c: number) => r < 0 || c < 0 || r >= rows || c >= cols
+    ? true
+    : numbered[r * cols + c].block;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const cell = numbered[i];
+      if (cell.block || !cell.num) continue;
+
+      const startsA = (c === 0 || isBlock(r, c - 1)) && c + 1 < cols && !isBlock(r, c + 1);
+      const startsD = (r === 0 || isBlock(r - 1, c)) && r + 1 < rows && !isBlock(r + 1, c);
+
+      if (startsA) startsAcross.push({ num: cell.num!, r, c });
+      if (startsD) startsDown.push({ num: cell.num!, r, c });
+    }
+  }
+
+  // Assign in Across-then-Down sequence
+  let ci = 0;
+  for (const a of startsAcross) {
+    if (ci < clueStrings.length) across[a.num] = clueStrings[ci++];
+  }
+  for (const d of startsDown) {
+    if (ci < clueStrings.length) down[d.num] = clueStrings[ci++];
+  }
+
+  // Final puzzle object
+  const puzzle: Puzzle = {
+    title,
+    author,
+    copyright,
+    rows,
+    cols,
+    grid: numbered,
+    clues: { across, down },
+    notes: notes || undefined,
+    rebuses: Object.keys(rebusTable).length ? rebusTable : undefined,
+    circles: circles.size ? circles : undefined,
+  };
+
+  return puzzle;
+}
 
 // ──────────────────────────────────────────────────────────────────────────
 // Self-tests (run in dev only). These are quick sanity checks and do not affect runtime.
