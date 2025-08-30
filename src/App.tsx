@@ -1396,9 +1396,14 @@ else if (msg.type === "timer_sync") {
       }
     }
     
-    // If puzzle is not complete, filter out completed clues
+    // If puzzle is not complete, filter out completed clues, but always keep the current clue
     if (!allCellsFilled) {
       allClues = allClues.filter(clue => {
+        // Always include the current clue, even if it's completed
+        if (clue.num === currentNum && clue.dir === dir) {
+          return true;
+        }
+        
         const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
@@ -1455,8 +1460,18 @@ else if (msg.type === "timer_sync") {
       setDir(nextClue.dir);
     }
     
-    // Move to the start of the next clue
-    move(nextClue.r, nextClue.c);
+    // Find first blank cell in the target clue, or move to start if no blanks
+    const nextClueCells = cellsForWord(puzzle, nextClue.r, nextClue.c, nextClue.dir);
+    const firstBlankCell = nextClueCells.find(cell => {
+      const key = `${cell.r},${cell.c}`;
+      return !letters[key] || letters[key].trim() === '';
+    });
+    
+    if (firstBlankCell) {
+      move(firstBlankCell.r, firstBlankCell.c);
+    } else {
+      move(nextClue.r, nextClue.c);
+    }
   }
 
   }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyClues]);
