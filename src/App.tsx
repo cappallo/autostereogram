@@ -443,7 +443,7 @@ export default function App() {
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>('dirty');
-  const [dirtyClues, setDirtyClues] = useState<string[]>([]);
+  const dirtyCluesRef = useRef<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -1136,7 +1136,7 @@ else if (msg.type === "timer_sync") {
       if (newClue) {
         const newClueNum = parseInt(newClue.label.split(" ")[0]);
         const newClueId = `${newClueNum}-${dir}`;
-        setDirtyClues(prev => prev.filter(id => id !== newClueId));
+        dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== newClueId);
       }
     }
     
@@ -1192,6 +1192,7 @@ else if (msg.type === "timer_sync") {
       const k = `${cell.r},${cell.c}`;
       return letters[k] && letters[k].trim() !== '';
     });
+
     if (allCellsFilled) {
       // fall back to "classic" branch below
     } else if (navMode === 'cluster') {
@@ -1225,25 +1226,52 @@ else if (msg.type === "timer_sync") {
         jumpToClueStart(picked.r, picked.c, picked.dir);
         return;
       }
-      // If nothing matched (shouldn't happen), fall through to classic
+      // If nothing matched (shouldn't happen), fall through to simple
     } else if (navMode === 'dirty') {
       // -------- Dirty navigation mode --------
-      // Navigate to the first clue in dirtyClues, falling back to simple mode if empty
-      if (dirtyClues.length > 0) {
-        // Parse the first dirty clue ID to get number and direction
-        const firstDirtyClue = dirtyClues[0];
-        const [numStr, dirStr] = firstDirtyClue.split('-');
-        const clueNum = parseInt(numStr);
-        const clueDir: Dir = dirStr as Dir;
+      // Navigate to the first clue in dirtyClues with empty cells, removing completed ones
+      if (dirtyCluesRef.current.length > 0) {
+        let foundValidClue = false;
         
-        // Find the start position of this clue
-        const starts = startsForDir(puzzle, clueDir);
-        const clueStart = starts.find(start => start.num === clueNum);
-        
-        if (clueStart) {
-          jumpToClueStart(clueStart.r, clueStart.c, clueDir);
-          return;
+        while (dirtyCluesRef.current.length > 0 && !foundValidClue) {
+          // Parse the first dirty clue ID to get number and direction
+          const firstDirtyClue = dirtyCluesRef.current[0];
+          const [numStr, dirStr] = firstDirtyClue.split('-');
+          const clueNum = parseInt(numStr);
+          const clueDir: Dir = dirStr as Dir;
+          
+          // Find the start position of this clue
+          const starts = startsForDir(puzzle, clueDir);
+          const clueStart = starts.find(start => start.num === clueNum);
+          
+          if (clueStart) {
+            // Check if this clue has any empty cells
+            const clueCells = cellsForWord(puzzle, clueStart.r, clueStart.c, clueDir);
+            const firstEmptyCell = clueCells.find(cell => {
+              const key = `${cell.r},${cell.c}`;
+              return !letters[key] || letters[key].trim() === '';
+            });
+            
+            if (firstEmptyCell) {
+              // Found a clue with empty cells, navigate to the first empty cell
+              if (clueDir !== dir) {
+                setDir(clueDir);
+              }
+              move(firstEmptyCell.r, firstEmptyCell.c);
+              foundValidClue = true;
+              return;
+            } else {
+              // This clue is completed, remove it from the ref
+              dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== firstDirtyClue);
+            }
+          } else {
+            // Clue not found, remove it from the ref
+            dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== firstDirtyClue);
+          }
         }
+        
+        // If we found a valid clue, we already returned above
+        // If no valid clues found, fall through to simple mode
       }
       
       // Fall back to simple mode if dirtyClues is empty or clue not found
@@ -1345,7 +1373,8 @@ else if (msg.type === "timer_sync") {
     } else {
       move(nextClue.r, nextClue.c);
     }
-  } else {
+    return;
+  } 
     
     // -------- Simple behavior --------
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
@@ -1354,13 +1383,7 @@ else if (msg.type === "timer_sync") {
     if (!currentClue) return;
 
     const currentNum = parseInt(currentClue.label.split(" ")[0]);
-    
-    // Check if the entire puzzle is complete
-    const allCellsFilled = puzzle.grid.every(cell => {
-      if (cell.block) return true;
-      const k = `${cell.r},${cell.c}`;
-      return letters[k] && letters[k].trim() !== '';
-    });
+  
     
     // Get all clue starts for both directions, sorted by number
     const acrossStarts = startsForDir(puzzle, "across").sort((a, b) => a.num - b.num);
@@ -1472,9 +1495,9 @@ else if (msg.type === "timer_sync") {
     } else {
       move(nextClue.r, nextClue.c);
     }
-  }
+  
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyClues]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle]);
 
 
 
@@ -1539,12 +1562,9 @@ else if (msg.type === "timer_sync") {
         if (hasBlank) {
           const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
           const crossClueId = `${crossClueNum}-${crossDir}`;
-          setDirtyClues(prev => {
-            if (!prev.includes(crossClueId)) {
-              return [...prev, crossClueId];
-            }
-            return prev;
-          });
+          if (!dirtyCluesRef.current.includes(crossClueId)) {
+            dirtyCluesRef.current = [...dirtyCluesRef.current, crossClueId];
+          }
         }
       }
     }
