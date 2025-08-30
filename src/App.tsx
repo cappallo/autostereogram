@@ -3257,10 +3257,10 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
           
           return (
             <div key={i} className={cn(
-              "relative border border-border text-center align-middle select-none",
+              "relative text-center align-middle select-none",
+              cell.circled ? "circled-cell" : "border border-border",
               cell.block ? "bg-black" : "",
               inWord && !cell.block && "",
-              cell.circled && "rounded-full",
               directionBorders,
             )}
             style={{
@@ -3270,8 +3270,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                  inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 
                  isReferenced && !cell.block ? 'rgba(59, 130, 246, 0.1)' : // Light blue shade for referenced cells
                  'var(--color-cell-background)'
-               ),
-               border: cell.circled ? '2px solid #000' : undefined
+               )
              }}
             onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
               {!cell.block && (
@@ -3784,7 +3783,26 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
       block: !!cell?.block,
       sol: cell?.sol,
       num: cell?.num,
+      circled: cell?.circled, // preserve existing circled state
     }));
+  }
+
+  // Apply circles data from server if available
+  if (p.circles && Object.keys(p.circles).length > 0) {
+    grid = grid.map((cell) => {
+      const cellKey = `${cell.r},${cell.c}`;
+      const isCircled = p.circles?.[cellKey] === true;
+      
+      if (isCircled) {
+        return {
+          ...cell,
+          circled: true,
+          circle: true // compatibility alias
+        };
+      }
+      
+      return cell;
+    });
   }
 
   return {
@@ -4183,18 +4201,23 @@ if (bytes[off] === 0x00) {
 
   // Apply circles from GEXT (treat 0x80 and 0x40 as "circle")
   const circleMap: Record<string, true> = {};
+  console.log('GEXT data available:', !!gext, 'length:', gext?.length);
   if (gext) {
     const CIRCLE_MASK = 0x80 | 0x40;
+    console.log('Checking GEXT data for circles, boardLen:', boardLen);
     for (let i = 0; i < boardLen; i++) {
-      if ((gext[i] & CIRCLE_MASK) !== 0) {
+      const gextValue = gext[i];
+      if ((gextValue & CIRCLE_MASK) !== 0) {
         const r = Math.floor(i / cols);
         const c = i % cols;
         const cell = numbered[i] as any;
         cell.circled = true;   // your original name
         cell.circle  = true;   // compatibility alias some UIs expect
         circleMap[`${r},${c}`] = true;
+        console.log('Found circled cell at', r, c, 'GEXT value:', gextValue.toString(16));
       }
     }
+    console.log('Total circled cells found:', Object.keys(circleMap).length);
   }
 
   // Apply rebus mapping from GRBS+RTBL to cells and expose the table on puzzle
