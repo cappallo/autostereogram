@@ -2245,6 +2245,21 @@ const resetBoard = () => {
                       </div>
                       
                       
+                      {/* Navigation mode */}
+                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                        <span>Navigation</span>
+                        <select 
+                          value={navMode} 
+                          onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
+                          className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <option value="simple">Simple</option>
+                          <option value="classic">Classic</option>
+                          <option value="cluster">Cluster</option>
+                          <option value="dirty">Dirty</option>
+                        </select>
+                      </div>
                       
                       <div
                         className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
@@ -2257,20 +2272,6 @@ const resetBoard = () => {
                           <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
                         </div>
                       </div>
-                      <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
-                        <span>Navigation</span>
-                        <select 
-                          value={navMode} 
-                          onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
-                          className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <option value="dirty">Dirty</option>
-                          <option value="cluster">Cluster</option>
-                          <option value="classic">Classic</option>
-                          <option value="simple">Simple</option>
-                        </select>
-                      </div>
 
 
                       {/* Autocheck toggle */}
@@ -2280,7 +2281,7 @@ const resetBoard = () => {
                         role="menuitemcheckbox"
                         aria-checked={checkLive}
                       >
-                        <span>Autocheck</span>
+                        <span>Show mistakes</span>
                         <div onClick={(e) => e.stopPropagation()}>
                           <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
                         </div>
@@ -2309,13 +2310,13 @@ const resetBoard = () => {
                   <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
                     <div className="py-1" role="menu">
                       <button
-                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        className="flex items-center w-full px-3 py-2 text-sm font-bold  hover:bg-primary/20 text-primary hover:text-primary"
                         onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
                         role="menuitem"
                         disabled={isDownloading}
                       >
                         <Search className="size-4 mr-2" />
-                        {isDownloading ? "Downloading..." : "Choose a puzzle"}
+                        {isDownloading ? "Downloading..." : "Choose puzzle"}
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
@@ -2323,23 +2324,7 @@ const resetBoard = () => {
                         role="menuitem"
                       >
                         <Upload className="size-4 mr-2" />
-                        Load .puz
-                      </button>
-                      <button
-                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { resetBoard(); setShowSettingsMenu(false); }}
-                        role="menuitem"
-                      >
-                        <RotateCcw className="size-4 mr-2" />
-                        Reset puzzle
-                      </button>
-                      <button
-                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => { clearChat(); setShowSettingsMenu(false); }}
-                        role="menuitem"
-                      >
-                        <Trash2 className="size-4 mr-2" />
-                        Clear chat
+                        Upload puzzle
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
@@ -2351,7 +2336,7 @@ const resetBoard = () => {
                         role="menuitem"
                       >
                         <Home className="size-4 mr-2" />
-                        Change room
+                        Join room
                       </button>
                       <button
                         className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
@@ -2359,7 +2344,25 @@ const resetBoard = () => {
                         role="menuitem"
                       >
                         <BarChart3 className="size-4 mr-2" />
-                        Stats
+                        Global stats
+                      </button>
+                      
+                      <div className="border-t border-border my-1"></div>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { clearChat(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <Trash2 className="size-4 mr-2" />
+                        Clear chat
+                      </button>
+                      <button
+                        className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => { resetBoard(); setShowSettingsMenu(false); }}
+                        role="menuitem"
+                      >
+                        <RotateCcw className="size-4 mr-2" />
+                        Reset puzzle
                       </button>
                     </div>
                   </div>
