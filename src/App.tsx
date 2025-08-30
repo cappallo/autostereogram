@@ -442,7 +442,10 @@ export default function App() {
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
-  const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>('dirty');
+  const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>(() => {
+    const saved = localStorage.getItem('bossword-nav-mode');
+    return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'dirty';
+  });
   const [dirtyClues, setDirtyClues] = useState<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
@@ -1513,7 +1516,20 @@ else if (msg.type === "timer_sync") {
   const [hasUserInput, setHasUserInput] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
   const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
-  const [colorByPlayer, setColorByPlayer] = useState<boolean>(false);
+  const [colorByPlayer, setColorByPlayer] = useState<boolean>(() => {
+    const saved = localStorage.getItem('bossword-color-by-player');
+    return saved === 'true';
+  });
+
+  // Persist navMode to localStorage
+  useEffect(() => {
+    localStorage.setItem('bossword-nav-mode', navMode);
+  }, [navMode]);
+
+  // Persist colorByPlayer to localStorage
+  useEffect(() => {
+    localStorage.setItem('bossword-color-by-player', colorByPlayer.toString());
+  }, [colorByPlayer]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
