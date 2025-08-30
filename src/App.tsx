@@ -91,45 +91,6 @@ type WSIncoming =
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
   | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string };
 
-
-// Note: WSOutgoing type omitted to reduce type friction; messages are simple JSON objects keyed by `type`.
-
-// ──────────────────────────────────────────────────────────────────────────
-// Sample fallback puzzle (used until a .puz is loaded or a peer shares one)
-const SAMPLE_PUZZLE: Puzzle = (() => {
-  const layout = [
-    "....#....#",
-    "..#......#",
-    ".....#....",
-    "#....#....",
-    "....#..#..",
-    "....#....#",
-    "..#....#..",
-    "....#.....",
-    "#....#....",
-  ];
-  const sol = [
-    "TEAM#PLAY#",
-    "AI#ONLINE#",
-    "SHARE#GRID",
-    "#TOUR#EDIT",
-    "WORD#ID#TO",
-    "CHAT#SYNC#",
-    "AR#ROOM#US",
-    "TIMER#CURSE",
-    "#CLUE#LIVE",
-  ];
-  const rows = layout.length, cols = layout[0].length;
-  const grid: Cell[] = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const ch = layout[r][c]; const isBlock = ch === "#"; const letter = sol[r][c];
-    grid.push({ r, c, block: isBlock, sol: isBlock ? undefined : letter });
-  }
-  const numbered = numberGrid(grid, rows, cols);
-  const clues = buildPlaceholderClues(numbered, rows, cols);
-  return { title: "Realtime Demo", author: "You + Friends", rows, cols, grid: numbered, clues };
-})();
-
 // ──────────────────────────────────────────────────────────────────────────
 // Utils: numbering, indexing, clues, colors
 
@@ -144,24 +105,6 @@ function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
     if (startsAcross || startsDown) { count += 1; g[i].num = count; }
   }
   return g;
-}
-
-function buildPlaceholderClues(grid: Cell[], rows: number, cols: number) {
-  const across: Record<number, string> = {}, down: Record<number, string> = {};
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const i = idx(r, c, cols), cell = grid[i]; if (cell.block) continue;
-    const startsAcross = (c === 0 || grid[idx(r, c - 1, cols)].block) && c + 1 < cols && !grid[idx(r, c + 1, cols)].block;
-    const startsDown = (r === 0 || grid[idx(r - 1, c, cols)].block) && r + 1 < rows && !grid[idx(r + 1, c, cols)].block;
-    if (cell.num && startsAcross) {
-      let len = 0; for (let cc = c; cc < cols && !grid[idx(r, cc, cols)].block; cc++) len++;
-      across[cell.num] = `Across placeholder (${len})`;
-    }
-    if (cell.num && startsDown) {
-      let len = 0; for (let rr = r; rr < rows && !grid[idx(rr, c, cols)].block; rr++) len++;
-      down[cell.num] = `Down placeholder (${len})`;
-    }
-  }
-  return { across, down };
 }
 
 function randomColor(seed: string, _isDark: boolean = false) { 
@@ -412,7 +355,7 @@ export default function App() {
   });
   const color = useMemo(() => randomColor(selfId), [selfId]);
 
-  const [puzzle, setPuzzle] = useState<Puzzle>(SAMPLE_PUZZLE);
+  const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
   const [letters, setLetters] = useState<Record<string, string>>({});
   const [rebusPopupOpen, setRebusPopupOpen] = useState(false);
@@ -542,47 +485,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
     }
   }, [name, isChangingName]);
 
-  // Load default puzzle on startup only once
-  useEffect(() => {
-    const loadDefaultPuzzle = async () => {
-      // Only load default puzzle if we don't have one yet
-      if (puzzle.title === "Sample Puzzle") {
-        try {
-          // Get today's date in YYYY-MM-DD format
-          const today = new Date().toISOString().slice(0, 10);
-          
-          // Try to fetch today's LA Times Mini
-          const response = await fetch('/api/download-puzzle', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ source: 'latm', date: today })
-          });
-          
-          if (response.ok) {
-            const buf = await response.arrayBuffer();
-            const parsed = parsePuz(buf);
-            
-            // Send the puzzle to the server with proper metadata
-            send({ 
-              type: "op:load_puzzle", 
-              opId: nanoid(), 
-              puzzle: parsed,
-              source: "latm",
-              publishDate: today
-            });
-            
-            setHasUserInput(false); // Reset user input flag for new puzzle
-            console.log("Loaded today's LA Times Mini as default puzzle");
-          } else {
-            console.log("Today's LA Times Mini not available, using sample puzzle");
-          }
-        } catch (e) {
-          console.log("Failed to load today's LA Times Mini, using sample puzzle:", e);
-        }
-      }
-    };
-    loadDefaultPuzzle();
-  }, []); // Remove puzzle.title dependency to prevent re-triggering
+  // No client-side default puzzle loading - server handles defaults
 
   // Load user's display name on startup
   useEffect(() => {
@@ -742,7 +645,7 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
              if (hasExistingLetters) {
                // Puzzle metadata is now managed through server state
-               if (puzzle.source && puzzle.publishDate) {
+               if (puzzle?.source && puzzle?.publishDate) {
                  void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
                }
              }
@@ -992,7 +895,8 @@ else if (msg.type === "timer_sync") {
   const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
   // Precomputed deterministic "regional sweep" over clue starts
-  const buildSmartCycle = (puzzle: Puzzle) => {
+  const buildSmartCycle = (puzzle: Puzzle | null) => {
+    if (!puzzle) return [];
     const { rows, cols, grid } = puzzle;
     const result: { r: number; c: number; dir: Dir; num: number }[] = [];
     
@@ -1150,6 +1054,7 @@ else if (msg.type === "timer_sync") {
   // onCellInput moved after solvedPct definition to fix dependency order
 
   const move = useCallback((r: number, c: number, effectiveDir?: Dir) => {
+    if (!puzzle) return;
     const d = effectiveDir ?? dir;
     // Remove the newly selected clue from dirtyClues if present
     if (puzzle) {
@@ -1168,6 +1073,7 @@ else if (msg.type === "timer_sync") {
   }, [dir, selfId, send, setPersistentCursors, puzzle]);
   
   const smartMove = useCallback((r: number, c: number) => { 
+    if (!puzzle) return;
     // If clicking on a cell that already has a letter, position at that cell
     const currentLetter = get(r, c);
     if (currentLetter) {
@@ -1197,6 +1103,7 @@ else if (msg.type === "timer_sync") {
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
   const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string,string>) => {
+    if (!puzzle) return;
     const L = lettersSnapshot ?? letters;
     const { r, c } = sel;
 
@@ -1215,6 +1122,7 @@ else if (msg.type === "timer_sync") {
       info: { anchor: { num: number; dir: Dir }, delta: 1 | -1 },
       L: Record<string,string>
     ) => {
+      if (!puzzle) return;
       const { num: anchorNum, dir: anchorDir } = info.anchor;
       const d = info.delta;
 
@@ -1647,8 +1555,8 @@ else if (msg.type === "timer_sync") {
   }, [colorByPlayer]);
 
   const solvedPct = useMemo(() => {
-    const total = puzzle.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
-    for (const cell of puzzle.grid) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+    const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
+    for (const cell of puzzle?.grid || []) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
     return { filled, total, correct };
   }, [puzzle, letters]);
 
@@ -1658,6 +1566,7 @@ else if (msg.type === "timer_sync") {
       console.log('[DEBUG] Ignoring input - not synced with server epoch yet');
       return;
     }
+    if (!puzzle) return;
     
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     const currentVal = get(r, c) || '';
@@ -1740,7 +1649,7 @@ else if (msg.type === "timer_sync") {
   // Keyboard handling
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (!(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
+      if (!puzzle || !(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
         const currentLetter = get(r, c);
@@ -1861,6 +1770,7 @@ else if (msg.type === "timer_sync") {
 
   // Check for grid completion and show feedback
   useEffect(() => {
+    if (!puzzle) return;
     const currentLettersStr = JSON.stringify(letters);
     if (currentLettersStr === lastCompletionCheck) return;
     
@@ -2005,13 +1915,13 @@ else if (msg.type === "timer_sync") {
     }
     
     setLastCompletionCheck(currentLettersStr);
-  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput]);
+  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput, puzzle]);
 
-  const curClue = useMemo(() => clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  const curClue = useMemo(() => puzzle && clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   
   // Calculate referenced cells for the current clue
   const referencedCells = useMemo(() => {
-    if (!curClue?.text) return [];
+    if (!curClue?.text || !puzzle) return [];
     const references = parseClueReferences(curClue.text);
     return getCellsForClueReferences(puzzle, references);
   }, [curClue?.text, puzzle]);
@@ -2096,8 +2006,8 @@ const resetBoard = () => {
        // Show manual selection dialog (room name parsing no longer used)
        const today = new Date().toISOString().slice(0,10);
        // Use current puzzle's source and date if available, otherwise fall back to puzzle object, then defaults
-       const defaultSource = currentPuzzleSource || puzzle.source || 'lat';
-       const defaultDate = currentPuzzleDate || puzzle.publishDate || today;
+       const defaultSource = currentPuzzleSource || puzzle?.source || 'lat';
+       const defaultDate = currentPuzzleDate || puzzle?.publishDate || today;
         setSelectedSource(defaultSource);
         setSelectedDate(defaultDate);
         setMonthForCalendar(defaultDate.slice(0,7));
@@ -2185,6 +2095,22 @@ const resetBoard = () => {
     );
   }
 
+  // Show loading spinner while waiting for puzzle from server
+  if (!puzzle) {
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+          <p className="text-muted-foreground">
+            Loading puzzle...
+          </p>
+          <p className="text-sm text-muted-foreground mt-2">
+            Server is preparing today's puzzle
+          </p>
+        </div>
+      </div>
+    );
+  } else {
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0">
       <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
@@ -3255,7 +3181,7 @@ const resetBoard = () => {
       {/* Stats Dialog */}
       <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
     </div>
-  );
+  );}
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -3572,7 +3498,8 @@ function nextCoord(p: Puzzle, r: number, c: number, dir: Dir, step: 1 | -1) {
   while (true) { if (dir === "across") cc += step; else rr += step; if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) return { r, c }; if (!grid[idx(rr, cc, cols)].block) return { r: rr, c: cc }; }
 }
 
-function cellsForWord(p: Puzzle, r: number, c: number, dir: Dir) {
+function cellsForWord(p: Puzzle | null, r: number, c: number, dir: Dir) {
+  if (!p) return [];
   const { rows, cols, grid } = p; if (grid[idx(r, c, cols)].block) return [];
   let startR = r, startC = c; if (dir === "across") { while (startC - 1 >= 0 && !grid[idx(r, startC - 1, cols)].block) startC--; } else { while (startR - 1 >= 0 && !grid[idx(startR - 1, c, cols)].block) startR--; }
   const cells: { r: number; c: number }[] = []; if (dir === "across") { for (let cc = startC; cc < cols && !grid[idx(r, cc, cols)].block; cc++) cells.push({ r, c: cc }); } else { for (let rr = startR; rr < rows && !grid[idx(rr, c, cols)].block; rr++) cells.push({ r: rr, c }); }
