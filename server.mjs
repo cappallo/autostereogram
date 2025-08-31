@@ -973,11 +973,18 @@ server.on('request', async (req, res) => {
                 const cachedPuzzle = getCachedPuzzle(source, date);
                 if (cachedPuzzle) {
                     logger.info('cache', `Serving cached puzzle: ${source} ${date}`);
+                    const contentLength = cachedPuzzle.byteLength || cachedPuzzle.length;
+
                     res.writeHead(200, {
                         'Content-Type': 'application/octet-stream',
-                        'Content-Length': cachedPuzzle.length
+                        'Content-Length': contentLength
                     });
-                    res.end(cachedPuzzle);
+                    
+                    // Convert ArrayBuffer to Buffer for res.end()
+                    const responseBuffer = cachedPuzzle instanceof ArrayBuffer ? 
+                        Buffer.from(cachedPuzzle) : cachedPuzzle;
+                    res.end(responseBuffer);
+
                     return;
                 }
 
