@@ -257,6 +257,26 @@ async function fetchIPBasedRoomName(): Promise<string> {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
+// Helper: stable reading order for all clues (Across then Down for same number)
+function allClueStartsReadingOrder(puzzle: Puzzle): Array<{num:number,r:number,c:number,dir:Dir}> {
+  const across = startsForDir(puzzle, "across").slice().sort((a,b)=>a.num-b.num).map(s => ({...s, dir: "across" as Dir}));
+  const down   = startsForDir(puzzle, "down").slice().sort((a,b)=>a.num-b.num).map(s => ({...s, dir: "down" as Dir}));
+  const merged: Array<{num:number,r:number,c:number,dir:Dir}> = [];
+  let i=0,j=0;
+  while (i < across.length || j < down.length) {
+    const A = i < across.length ? across[i] : null;
+    const D = j < down.length ? down[j] : null;
+    if (!A) { merged.push(D!); j++; continue; }
+    if (!D) { merged.push(A); i++; continue; }
+    if (A.num < D.num) { merged.push(A); i++; }
+    else if (D.num < A.num) { merged.push(D); j++; }
+    else { merged.push(A); merged.push(D); i++; j++; } // same number: Across first
+  }
+  return merged;
+}
+const clueId = (num: number, dir: Dir) => `${num}-${dir}` as const;
+
+// ──────────────────────────────────────────────────────────────────────────
 // Main App
 
 export default function App() {
@@ -412,6 +432,8 @@ export default function App() {
     return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
   });
   const [dirtyClues, setDirtyClues] = useState<string[]>([]);
+  const [dirtyVisited, setDirtyVisited] = useState<string[]>([]);
+  const [dirtyBackStack, setDirtyBackStack] = useState<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
@@ -630,6 +652,8 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              // Reset dirty clues when receiving snapshot/epoch from server
              setDirtyClues([]);
              dirtyResumeRef.current = null;
+             setDirtyVisited([]);
+             setDirtyBackStack([]);
              
              // Update current puzzle metadata - ensure we always have values
              const snapshotSource = msg.source || sanitizedPuzzle.source || '';
@@ -872,6 +896,8 @@ else if (msg.type === "timer_sync") {
             // Reset dirty clues when receiving a new puzzle
              setDirtyClues([]);
              dirtyResumeRef.current = null; 
+            setDirtyVisited([]);
+            setDirtyBackStack([]);
             
             // Show about box when receiving puzzle from any player
             setShowAboutPuzzleDialog(true);
@@ -1106,12 +1132,39 @@ else if (msg.type === "timer_sync") {
         setDirtyClues(prev => prev.filter(id => id !== newClueId));
       }
     }
-    
+    // Dirty-mode bookkeeping: track visited order and back stack of incomplete clues
+    if (navMode === 'dirty' && puzzle) {
+      const prevClue = clueFor(puzzle, sel.r, sel.c, dir);
+      const nextClue = clueFor(puzzle, r, c, d);
+      if (prevClue && nextClue) {
+        const prevId = `${parseInt(prevClue.label.split(" ")[0])}-${dir}` as const;
+        const nextId = `${parseInt(nextClue.label.split(" ")[0])}-${d}` as const;
+        if (prevId !== nextId) {
+          // If leaving an incomplete clue, push it to back stack (dedup to most-recent)
+          const leavingIncomplete = hasEmptyCellInClue(puzzle, letters, prevClue.r, prevClue.c, dir);
+          setDirtyBackStack((stk) => {
+            const filtered = stk.filter(id => id !== prevId);
+            return leavingIncomplete ? [...filtered, prevId] : filtered;
+          });
+          // Mark next as visited in this cycle
+          setDirtyVisited((v) => (v.includes(nextId) ? v : [...v, nextId]));
+          // Prune completed clues from the stack
+          setDirtyBackStack((stk) => stk.filter(id => {
+            const [nStr, dStr] = id.split('-'); 
+            const n = parseInt(nStr); 
+            const ddir = (dStr as Dir);
+            const starts = startsForDir(puzzle, ddir);
+            const s = starts.find(s => s.num === n);
+            return s ? hasEmptyCellInClue(puzzle, letters, s.r, s.c, ddir) : false;
+          }));
+        }
+      }
+    }
     setSel({ r, c }); 
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d }); 
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
-  }, [dir, selfId, send, setPersistentCursors, puzzle]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters]);
   
   const smartMove = useCallback((r: number, c: number) => { 
     if (!puzzle) return;
@@ -1159,62 +1212,62 @@ else if (msg.type === "timer_sync") {
     };
 
     // Helper to resume from anchor position
-    const resumeFromAnchor = (
-      info: { anchor: { num: number; dir: Dir }, delta: 1 | -1 },
-      L: Record<string,string>
-    ) => {
-      if (!puzzle) return;
-      const { num: anchorNum, dir: anchorDir } = info.anchor;
-      const d = info.delta;
+    // const resumeFromAnchor = (
+    //   info: { anchor: { num: number; dir: Dir }, delta: 1 | -1 },
+    //   L: Record<string,string>
+    // ) => {
+    //   if (!puzzle) return;
+    //   const { num: anchorNum, dir: anchorDir } = info.anchor;
+    //   const d = info.delta;
 
-      const allCellsFilled = puzzle.grid.every(cell => cell.block || (L[`${cell.r},${cell.c}`] && L[`${cell.r},${cell.c}`].trim() !== ''));
+    //   const allCellsFilled = puzzle.grid.every(cell => cell.block || (L[`${cell.r},${cell.c}`] && L[`${cell.r},${cell.c}`].trim() !== ''));
 
-      // Build Across+Down list with Across-first tie-break
-      const acrossStarts = startsForDir(puzzle, "across").sort((a,b)=>a.num-b.num);
-      const downStarts   = startsForDir(puzzle, "down").sort((a,b)=>a.num-b.num);
-      const merge: Array<{num:number,r:number,c:number,dir:Dir}> = [];
-      let ai=0, di=0;
-      while (ai<acrossStarts.length || di<downStarts.length) {
-        const A = ai<acrossStarts.length ? acrossStarts[ai] : null;
-        const D = di<downStarts.length   ? downStarts[di]   : null;
-        if (!A) { merge.push({...D!,dir:'down'}); di++; continue; }
-        if (!D) { merge.push({...A,dir:'across'}); ai++; continue; }
-        if (A.num < D.num) { merge.push({...A,dir:'across'}); ai++; }
-        else if (D.num < A.num) { merge.push({...D,dir:'down'}); di++; }
-        else { merge.push({...A,dir:'across'}); merge.push({...D,dir:'down'}); ai++; di++; }
-      }
+    //   // Build Across+Down list with Across-first tie-break
+    //   const acrossStarts = startsForDir(puzzle, "across").sort((a,b)=>a.num-b.num);
+    //   const downStarts   = startsForDir(puzzle, "down").sort((a,b)=>a.num-b.num);
+    //   const merge: Array<{num:number,r:number,c:number,dir:Dir}> = [];
+    //   let ai=0, di=0;
+    //   while (ai<acrossStarts.length || di<downStarts.length) {
+    //     const A = ai<acrossStarts.length ? acrossStarts[ai] : null;
+    //     const D = di<downStarts.length   ? downStarts[di]   : null;
+    //     if (!A) { merge.push({...D!,dir:'down'}); di++; continue; }
+    //     if (!D) { merge.push({...A,dir:'across'}); ai++; continue; }
+    //     if (A.num < D.num) { merge.push({...A,dir:'across'}); ai++; }
+    //     else if (D.num < A.num) { merge.push({...D,dir:'down'}); di++; }
+    //     else { merge.push({...A,dir:'across'}); merge.push({...D,dir:'down'}); ai++; di++; }
+    //   }
 
-      let list = merge;
-      if (!allCellsFilled) {
-        // Keep incomplete clues, but ALWAYS keep the anchor even if it's complete
-        list = merge.filter(clue => {
-          if (clue.num === anchorNum && clue.dir === anchorDir) return true;
-          const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
-          return wcells.some(cell => {
-            const k = `${cell.r},${cell.c}`;
-            return !L[k] || L[k].trim() === '';
-          });
-        });
-        if (list.length === 0) list = merge; // extreme corner: everything filled now
-      }
+    //   let list = merge;
+    //   if (!allCellsFilled) {
+    //     // Keep incomplete clues, but ALWAYS keep the anchor even if it's complete
+    //     list = merge.filter(clue => {
+    //       if (clue.num === anchorNum && clue.dir === anchorDir) return true;
+    //       const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
+    //       return wcells.some(cell => {
+    //         const k = `${cell.r},${cell.c}`;
+    //         return !L[k] || L[k].trim() === '';
+    //       });
+    //     });
+    //     if (list.length === 0) list = merge; // extreme corner: everything filled now
+    //   }
 
-      const idx = list.findIndex(clue => clue.num === anchorNum && clue.dir === anchorDir);
-      if (idx === -1) {
-        // Anchor vanished (grid changed heavily). Fall back to current-selection simple.
-        return false;
-      }
-      const nextIdx = (idx + d + list.length) % list.length;
-      const next = list[nextIdx];
+    //   const idx = list.findIndex(clue => clue.num === anchorNum && clue.dir === anchorDir);
+    //   if (idx === -1) {
+    //     // Anchor vanished (grid changed heavily). Fall back to current-selection simple.
+    //     return false;
+    //   }
+    //   const nextIdx = (idx + d + list.length) % list.length;
+    //   const next = list[nextIdx];
 
-      const wcells = cellsForWord(puzzle, next.r, next.c, next.dir);
-      const firstBlank = wcells.find(cell => {
-        const k = `${cell.r},${cell.c}`;
-        return !L[k] || L[k].trim() === '';
-      });
+    //   const wcells = cellsForWord(puzzle, next.r, next.c, next.dir);
+    //   const firstBlank = wcells.find(cell => {
+    //     const k = `${cell.r},${cell.c}`;
+    //     return !L[k] || L[k].trim() === '';
+    //   });
 
-      move((firstBlank?.r ?? next.r), (firstBlank?.c ?? next.c), next.dir);
-      return true;
-    };
+    //   move((firstBlank?.r ?? next.r), (firstBlank?.c ?? next.c), next.dir);
+    //   return true;
+    // };
 
     // If board is completely filled, keep existing simple wrap behavior
     const allCellsFilled = puzzle.grid.every(cell => {
@@ -1258,79 +1311,95 @@ else if (msg.type === "timer_sync") {
       }
       // If nothing matched (shouldn't happen), fall through to classic
     } else if (navMode === 'dirty') {
-      // -------- Dirty navigation mode --------
-      // Record anchor when first entering dirty queue
-      if (dirtyResumeRef.current === null && dirtyClues.length > 0) {
-        const currentClue = clueFor(puzzle, r, c, dir);
-        if (currentClue) {
-          const currentNum = parseInt(currentClue.label.split(" ")[0]);
-          dirtyResumeRef.current = { anchor: { num: currentNum, dir }, delta: delta };
-        }
-      }
+      // Stable, predictable "dirty" navigation:
+      // - Back: walk a LIFO stack of visited-but-incomplete clues since the last reset.
+      // - Forward: prefer visited-but-now-dirty clues (in reading order), otherwise the next unvisited incomplete clue.
+      const base = allClueStartsReadingOrder(puzzle);
+      const isIncomplete = (cl: {r:number;c:number;dir:Dir}) => {
+        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+        return wc.some(cell => {
+          const k = `${cell.r},${cell.c}`;
+          return !L[k] || L[k].trim() === '';
+        });
+      };
+      const firstBlankIn = (cl: {r:number;c:number;dir:Dir}) => {
+        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+        const fb = wc.find(cell => {
+          const k = `${cell.r},${cell.c}`;
+          return !L[k] || L[k].trim() === '';
+        });
+        return fb || { r: cl.r, c: cl.c };
+      };
+      const cur = clueFor(puzzle, r, c, dir);
+      const curNum = cur ? parseInt(cur.label.split(" ")[0]) : -1;
+      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+      // Construct sets for quick lookup
+      const visitedSet = new Set(dirtyVisited);
+      const dirtyVisitedSet = new Set(dirtyClues.filter(id => visitedSet.has(id)));
       
-      // Navigate to the first clue in dirtyClues with empty cells, removing completed ones
-      if (dirtyClues.length > 0) {
-        // If user flipped direction mid-detour, follow their lead
-        if (dirtyResumeRef.current && dirtyResumeRef.current.delta !== delta) {
-          dirtyResumeRef.current.delta = delta;
-        }
-
-        let foundValidClue = false;
-        let currentDirtyClues = [...dirtyClues];
-        const takeFromHead = delta === 1;
-        
-        while (currentDirtyClues.length > 0 && !foundValidClue) {
-          // Pick from head for Next, tail for Prev
-          const pickedDirtyClue = takeFromHead
-            ? currentDirtyClues[0]
-            : currentDirtyClues[currentDirtyClues.length - 1];
-          const [numStr, dirStr] = pickedDirtyClue.split('-');
-          const clueNum = parseInt(numStr);
-          const clueDir: Dir = dirStr as Dir;
-          
-          // Find the start position of this clue
-          const starts = startsForDir(puzzle, clueDir);
-          const clueStart = starts.find(start => start.num === clueNum);
-          
-          if (clueStart) {
-            // Check if this clue has any empty cells
-            const clueCells = cellsForWord(puzzle, clueStart.r, clueStart.c, clueDir);
-            const firstEmptyCell = clueCells.find(cell => {
-              const key = `${cell.r},${cell.c}`;
-              return !L[key] || L[key].trim() === '';
-            });
-            
-            if (firstEmptyCell) {
-              // Don't prune here; we only remove when the clue is complete.
-              move(firstEmptyCell.r, firstEmptyCell.c, clueDir);
-              foundValidClue = true;
-              return;
-            } else {
-              // Completed—drop it from the same end we picked
-              if (takeFromHead) currentDirtyClues.shift();
-              else currentDirtyClues.pop();
-              setDirtyClues(prev => prev.filter(id => id !== pickedDirtyClue));
-            }
-          } else {
-            // Invalid—also drop from the same end
-            if (takeFromHead) currentDirtyClues.shift();
-            else currentDirtyClues.pop();
-            setDirtyClues(prev => prev.filter(id => id !== pickedDirtyClue));
+      if (delta === -1) {
+        // Pop from back stack until we find an incomplete clue
+        let stk = [...dirtyBackStack];
+        while (stk.length) {
+          const id = stk.pop()!;
+          const [nStr, dStr] = id.split('-');
+          const n = parseInt(nStr); const ddir = dStr as Dir;
+          const target = base.find(cl => cl.num === n && cl.dir === ddir);
+          if (target && isIncomplete(target)) {
+            setDirtyBackStack(stk);
+            const fb = firstBlankIn(target);
+            move(fb.r, fb.c, ddir);
+            return;
           }
         }
-        
-        // If we found a valid clue, we already returned above
-        // If no valid clues found, fall through to simple mode
-      }
-      
-      // Fall back to simple mode if dirtyClues is empty or clue not found
-        // Try to resume from anchor if available
-        if (dirtyResumeRef.current) {
-          const used = resumeFromAnchor(dirtyResumeRef.current, L);
-          dirtyResumeRef.current = null;
-          if (used) return;
+        // Fallback: previous incomplete in reading order
+        for (let step = 1; step <= base.length; step++) {
+          const j = (curIdx - step + base.length) % base.length;
+          const candidate = base[j];
+          if (isIncomplete(candidate)) {
+            const fb = firstBlankIn(candidate);
+            move(fb.r, fb.c, candidate.dir);
+            return;
+          }
         }
-      // (We'll implement simple mode logic here by falling through)
+        return;
+      } else {
+        // 1) Prefer "dirty" clues we've already visited, in reading order
+        for (let step = 1; step <= base.length; step++) {
+          const j = (curIdx + step) % base.length;
+          const candidate = base[j];
+          const id = clueId(candidate.num, candidate.dir);
+          if (dirtyVisitedSet.has(id) && isIncomplete(candidate)) {
+            const fb = firstBlankIn(candidate);
+            move(fb.r, fb.c, candidate.dir);
+            return;
+          }
+        }
+        // 2) Next unvisited incomplete clue, in reading order
+        for (let step = 1; step <= base.length; step++) {
+          const j = (curIdx + step) % base.length;
+          const candidate = base[j];
+          const id = clueId(candidate.num, candidate.dir);
+          if (!visitedSet.has(id) && isIncomplete(candidate)) {
+            const fb = firstBlankIn(candidate);
+            move(fb.r, fb.c, candidate.dir);
+            return;
+          }
+        }
+        // 3) Hard wrap: reset cycle and go to first incomplete in base order
+        setDirtyVisited([]);
+        setDirtyBackStack([]);
+        for (let step = 1; step <= base.length; step++) {
+          const j = (curIdx + step) % base.length;
+          const candidate = base[j];
+          if (isIncomplete(candidate)) {
+            const fb = firstBlankIn(candidate);
+            move(fb.r, fb.c, candidate.dir);
+            return;
+          }
+        }
+        return;
+      }
     } else if (navMode === 'classic') {
       cancelDirtyResume();
 
@@ -1634,6 +1703,23 @@ else if (msg.type === "timer_sync") {
       // Add cross-clue to dirtyClues if it exists, isn't already tracked, and has at least one blank
       // Use post-update letters to check for blanks
       const updatedLetters = { ...letters, [`${r},${c}`]: val };
+      // Dirty-mode: drop any now-complete clues from the back stack
+      if (navMode === 'dirty' && puzzle) {
+        setDirtyBackStack((stk) => stk.filter(id => {
+          const [nStr, dStr] = id.split('-'); 
+          const n = parseInt(nStr); 
+          const ddir = (dStr as Dir);
+          const starts = startsForDir(puzzle, ddir);
+          const s = starts.find(s => s.num === n);
+          if (!s) return false;
+          const cells = cellsForWord(puzzle, s.r, s.c, ddir);
+          return cells.some(cell => {
+            const k = `${cell.r},${cell.c}`;
+            const l = updatedLetters[k];
+            return !l || l.trim() === '';
+          });
+        }));
+      }
       const crossDir = dir === 'across' ? 'down' : 'across';
       const crossClue = clueFor(puzzle, r, c, crossDir);
       
@@ -2040,6 +2126,8 @@ const resetBoard = () => {
       // Reset dirty clues when changing rooms
       setDirtyClues([]);
       dirtyResumeRef.current = null;
+      setDirtyVisited([]);
+      setDirtyBackStack([]);
     }
   };
 
@@ -3404,7 +3492,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
    };
 
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 z-40">
+    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40">
       {/* Clue panel above keyboard */}
       {clue && (
         <div className="bg-background border-t border-b px-4 py-3">
@@ -3454,7 +3542,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
         onTouchEnd={handleTouchEnd}
         onTouchMove={(e) => {  e.stopPropagation(); }}
       >
-        <div className="max-w-sm mx-auto px-2">
+        <div className="w-full mx-auto px-2">
           {keys.map((row, rowIndex) => (
               <div key={rowIndex} className={`flex items-stretch justify-center gap-1 ${rowIndex === keys.length - 1 ? '' : 'mb-2.5'}`}>
                 {rowIndex === 2 && (
@@ -3473,7 +3561,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   <Button
                     key={key}
                     variant="outline" 
-                    className="flex-1 h-14 text-base font-medium min-w-0 max-w-8 select-none"
+                    className="flex-1 h-14 text-base font-medium min-w-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('light');
                       onKeyInput(key);
@@ -3503,7 +3591,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
 }
 
 function ClueList({ puzzle, dir, sel, onJump, letters }:{ puzzle: Puzzle; dir: Dir; sel: { r: number; c: number }; onJump: (r: number, c: number, d: Dir) => void; letters: Record<string, string>; }) {
-  const starts = useMemo(() => startsForDir(puzzle, dir), [puzzle, dir]);
+  const starts = useMemo(() => startsForDir(puzzle, dir).slice().sort((a,b)=>a.num-b.num), [puzzle, dir]);
   return (
     <div className="space-y-1">
       {starts.map((s) => {
