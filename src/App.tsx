@@ -3804,14 +3804,14 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
-                         style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.25)}px` : `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}
+                         style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.2)}px` : `${Math.max(12, cellSize * 0.6)}px`, ...letterStyle }}
                          maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
                     "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )} style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.25)}px` : `${Math.max(12, cellSize * 0.4)}px`, ...letterStyle }}>{displayText}</div>
+                  )} style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.2)}px` : `${Math.max(12, cellSize * 0.6)}px`, ...letterStyle }}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
