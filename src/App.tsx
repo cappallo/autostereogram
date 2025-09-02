@@ -1970,6 +1970,18 @@ else if (msg.type === "timer_sync") {
         triggerHapticFeedback('light');
         onCellInput(r, c, e.key); 
         
+        // Check if puzzle is already completely filled - if so, don't move cursor
+        const allCellsFilled = puzzle.grid.every(cell => {
+          if (cell.block) return true;
+          const k = `${cell.r},${cell.c}`;
+          return letters[k] && letters[k].trim() !== '';
+        });
+        
+        if (allCellsFilled) {
+          // Puzzle is already filled out, don't move cursor at all
+          return;
+        }
+        
         // Check if we're at the last cell of the current word
         const wordCells = cellsForWord(puzzle, r, c, dir);
         const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
@@ -3218,6 +3230,18 @@ const resetBoard = () => {
           const isOverwriting = currentLetter && currentLetter.trim() !== '';
           
           onCellInput(r, c, key);
+          
+          // Check if puzzle is already completely filled - if so, don't move cursor
+          const allCellsFilled = puzzle.grid.every(cell => {
+            if (cell.block) return true;
+            const k = `${cell.r},${cell.c}`;
+            return letters[k] && letters[k].trim() !== '';
+          });
+          
+          if (allCellsFilled) {
+            // Puzzle is already filled out, don't move cursor at all
+            return;
+          }
           
           // Check if we're at the last cell of the current word
           const wordCells = cellsForWord(puzzle, r, c, dir);
