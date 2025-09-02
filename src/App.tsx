@@ -1489,7 +1489,10 @@ else if (msg.type === "timer_sync") {
           const n = parseInt(nStr); const ddir = dStr as Dir;
           const target = base.find(cl => cl.num === n && cl.dir === ddir);
           if (target && isIncomplete(target)) {
-            setDirtyBackStack(stk);
+            // FIX: Add current clue to the front of the stack for future back navigation
+            const currentId = clueId(curNum, dir);
+            const updatedStack = [currentId, ...stk];
+            setDirtyBackStack(updatedStack);
             const fb = firstBlankIn(target);
             move(fb.r, fb.c, ddir);
             return;
