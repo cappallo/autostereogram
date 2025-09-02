@@ -2760,15 +2760,15 @@ const resetBoard = () => {
                           const inRoster = !!roster.find(u => u.id === uid);
                           if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
                         }
-                        const key = `${r},${c}`;
-                        if (occupied.has(key)) {
-                          const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
-                          if (nav) {
-                            if (nav.dir !== dir) setDir(nav.dir);
-                            move(nav.r, nav.c);
-                            return;
-                          }
-                        }
+                        // const key = `${r},${c}`;
+                        // if (occupied.has(key)) {
+                        //   const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
+                        //   if (nav) {
+                        //     if (nav.dir !== dir) setDir(nav.dir);
+                        //     move(nav.r, nav.c);
+                        //     return;
+                        //   }
+                        // }
                         // Default behavior
                         smartMove(r, c);
                       }}
