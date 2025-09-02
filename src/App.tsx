@@ -57,6 +57,15 @@ type Dir = "across" | "down";
 
 type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number; circled?: boolean; rebus?: string };
 
+// Emoji state management
+type ActiveEmoji = {
+  id: string;
+  emoji: string;
+  r: number;
+  c: number;
+  from: string;
+};
+
 type Puzzle = {
   title: string;
   author: string;
@@ -89,7 +98,8 @@ type WSIncoming =
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
-  | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string };
+  | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string }
+  | { type: "emoji"; from: string; emoji: string; r: number; c: number; at: number };
 
 // ──────────────────────────────────────────────────────────────────────────
 // Utils: numbering, indexing, clues, colors
@@ -529,11 +539,15 @@ export default function App() {
   const lastActivityRef = useRef<number>(Date.now());
   const solveLoggedRef = useRef<string | null>(null); // keyed by epoch
   const dirtyResumeRef = useRef<null | { anchor: { num: number; dir: Dir }, delta: 1 | -1 }>(null);
+
   const [chatToasts, setChatToasts] = useState<{ id: string; name: string; text: string }[]>([]);
   // Track the "current room" for message gating
   const roomRef = useRef(room);
 // Authoritative names we've seen per userId
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
+
+const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
+const [emojiPickerPosition, setEmojiPickerPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
 
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const source = src ?? (selectedSource || 'lat');
@@ -918,7 +932,7 @@ else if (msg.type === "timer_sync") {
         
         else if (msg.type === "timer_update") {
           // Handle timer updates from server
-          console.log(`[DEBUG] Received timer_update: seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
+
           
           if (msg.from === 'server') {
             // Server is authoritative - update local state
@@ -939,15 +953,24 @@ else if (msg.type === "timer_sync") {
           }
         }
         
+        else if (msg.type === "emoji") {
+          // Handle emoji messages from other players
+          
+          // Add emoji to active emojis for display
+          const newEmoji: ActiveEmoji = {
+            id: nanoid(),
+            emoji: msg.emoji,
+            r: msg.r,
+            c: msg.c,
+            from: msg.from
+          };
+          
+          setActiveEmojis(prev => [...prev, newEmoji]);
+        }
+        
         else if (msg.type === "puzzle") { 
             const np = sanitizePuzzle(msg.puzzle); 
-            console.log('[DEBUG] Received puzzle:', np.title);
-            console.log('[DEBUG] Puzzle metadata:', {
-              source: np.source,
-              publishDate: np.publishDate,
-              sourceAfterFallback: np.source || '',
-              publishDateAfterFallback: np.publishDate || ''
-            });
+
             setPuzzle(np); 
             setLetters({});
             setRebusEntries({});
@@ -963,8 +986,7 @@ else if (msg.type === "timer_sync") {
             // Update current puzzle metadata - ensure we always have values
             setCurrentPuzzleSource(np.source || '');
             setCurrentPuzzleDate(np.publishDate || '');
-            console.log('[DEBUG] Set currentPuzzleSource to:', np.source || '');
-            console.log('[DEBUG] Set currentPuzzleDate to:', np.publishDate || '');
+
             
             // Only refresh calendar if we have valid metadata
             if (np.source && np.publishDate) {
@@ -1014,6 +1036,22 @@ else if (msg.type === "timer_sync") {
       wsRef.current?.close(); 
     };
   }, [WS_URL, room,]);
+
+  // Manage emoji animations - remove emojis after 3 seconds
+  useEffect(() => {
+    if (activeEmojis.length === 0) return;
+
+    // Set up timers to remove each emoji after 3 seconds
+    const timers = activeEmojis.map(emoji => {
+      return setTimeout(() => {
+        setActiveEmojis(prev => prev.filter(e => e.id !== emoji.id));
+      }, 3000);
+    });
+
+    return () => {
+      timers.forEach(timer => clearTimeout(timer));
+    };
+  }, [activeEmojis]);
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
   const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
@@ -2685,6 +2723,7 @@ const resetBoard = () => {
                       cellOwners={cellOwners}
                       colorByPlayer={shouldColorByPlayer}
                       referencedCells={referencedCells}
+                      activeEmojis={activeEmojis}
                       onSelect={(r, c) => {
                         cancelDirtyResume();
                         // Toggle direction if clicking current selection
@@ -2711,6 +2750,10 @@ const resetBoard = () => {
                         smartMove(r, c);
                       }}
                       onType={onCellInput}
+                      onLongPress={(r, c, x, y) => {
+                        console.log("setting emoji position:", {r,c,x,y});
+                        setEmojiPickerPosition({ r, c, x, y });
+                      }}
                     />
                 </div>
                 
@@ -2825,6 +2868,7 @@ const resetBoard = () => {
                   cellOwners={cellOwners}
                   colorByPlayer={shouldColorByPlayer}
                   referencedCells={referencedCells}
+                  activeEmojis={activeEmojis}
                   onSelect={(r, c) => {
                     // Toggle direction if clicking current selection
                     if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
@@ -2850,6 +2894,9 @@ const resetBoard = () => {
                     smartMove(r, c);
                   }}
                   onType={onCellInput}
+                  onLongPress={(r, c, x, y) => {
+                    setEmojiPickerPosition({ r, c, x, y });
+                  }}
                 />
             </div>
             
@@ -3457,6 +3504,29 @@ const resetBoard = () => {
 
       {/* Stats Dialog */}
       <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
+      
+      {/* Emoji Picker */}
+      <EmojiPicker 
+        position={emojiPickerPosition}
+        onEmojiSelect={(emoji) => {
+
+          if (emojiPickerPosition && wsRef.current) {
+            const emojiMessage = {
+              type: 'emoji',
+              emoji,
+              r: emojiPickerPosition.r,
+              c: emojiPickerPosition.c,
+              at: Date.now()
+            };
+            wsRef.current.send(JSON.stringify(emojiMessage));
+
+          }
+          setEmojiPickerPosition(null);
+        }}
+        onClose={() => {
+          setEmojiPickerPosition(null);
+        }}
+      />
     </div>
   );}
 }
@@ -3464,11 +3534,13 @@ const resetBoard = () => {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells }:{
+function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells, onLongPress, activeEmojis }:{
   puzzle: Puzzle; letters: Record<string, string>; rebusEntries: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
   selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
   cellOwners?: Record<string, string>; colorByPlayer?: boolean; referencedCells?: Array<{ r: number; c: number }>;
+  onLongPress?: (r: number, c: number, x: number, y: number) => void;
+  activeEmojis?: ActiveEmoji[];
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -3478,6 +3550,44 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   ? Math.min(window.innerWidth - 16, 520)  // tighter margins, fits phones better
   : 400;
   const cellSize = Math.floor(maxGridWidth / cols);
+  
+  // Long press detection
+  const longPressTimer = useRef<NodeJS.Timeout | null>(null);
+  const longPressStarted = useRef(false);
+  
+  const handleLongPressStart = (r: number, c: number, event: React.TouchEvent | React.MouseEvent) => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressStarted.current = false;
+    
+    // Capture the element reference before setTimeout
+    const element = event.currentTarget as HTMLElement;
+    
+    longPressTimer.current = setTimeout(() => {
+      longPressStarted.current = true;
+      if (onLongPress && element) {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        onLongPress(r, c, x, y);
+        triggerHapticFeedback('medium');
+      }
+    }, 500); // 500ms for long press
+  };
+  
+  const handleLongPressEnd = () => {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+  
+  const handleCellClick = (r: number, c: number) => {
+    // Only trigger click if it wasn't a long press
+    if (!longPressStarted.current) {
+      onSelect(r, c);
+    }
+    longPressStarted.current = false;
+  };
   
   return (
     <div className="inline-block rounded-lg border bg-card p-2 shadow-sm relative z-10">
@@ -3537,14 +3647,20 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                  'var(--color-cell-background)'
                )
              }}
-            onClick={() => !cell.block && onSelect(cell.r, cell.c)}>
+            onClick={() => !cell.block && handleCellClick(cell.r, cell.c)}
+            onTouchStart={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
+            onTouchEnd={handleLongPressEnd}
+            onTouchCancel={handleLongPressEnd}
+            onMouseDown={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
+            onMouseUp={handleLongPressEnd}
+            onMouseLeave={handleLongPressEnd}>
               {!cell.block && (
                 <>
                   {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={displayText} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
                            "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none z-10 pt-1",
-                           "md:opacity-100 opacity-0 pointer-events-none md:pointer-events-auto",
+                           "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-auto",
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
@@ -3576,6 +3692,26 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                       {initials(u.id === selfId ? name : u.name)}
                     </span>
                   ))}
+                  {/* Emoji overlay */}
+                  {activeEmojis && (() => {
+                    const matchingEmojis = activeEmojis.filter(emoji => emoji.r === cell.r && emoji.c === cell.c);
+                    return matchingEmojis;
+                  })()?.map((emoji) => {
+
+                    return (
+                      <div
+                        key={emoji.id}
+                        className="absolute inset-0 flex items-center justify-center pointer-events-none z-60 animate-emoji"
+                      >
+                        <span 
+                          className="text-2xl drop-shadow-lg"
+                          style={{ fontSize: `${cellSize * 0.6}px` }}
+                        >
+                          {emoji.emoji}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </>
               )}
             </div>
@@ -4324,6 +4460,58 @@ function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:st
         );
       })}
     </svg>
+  );
+}
+
+function EmojiPicker({ position, onEmojiSelect, onClose }: {
+  position: { x: number; y: number } | null;
+  onEmojiSelect: (emoji: string) => void;
+  onClose: () => void;
+}) {
+  if (!position) return null;
+
+  const emojis = ['👍', '❓', '😂', '❤️'];
+  
+  // Calculate constrained position to keep picker on screen
+  const pickerWidth = 144; // 2 * 64px (w-16) + 1 * 4px (gap) + 2 * 8px (p-2)
+  const pickerHeight = 144; // 2 * 64px (h-16) + 1 * 4px (gap) + 2 * 8px (p-2)
+  
+  // Center the picker around the touch point, but constrain to screen bounds
+  const halfWidth = pickerWidth / 2;
+  const centeredX = position.x - halfWidth;
+  const constrainedX = Math.max(8, Math.min(centeredX, window.innerWidth - pickerWidth - 8));
+  const constrainedY = Math.max(8, Math.min(position.y - 60, window.innerHeight - pickerHeight - 8));
+
+  return (
+    <>
+      {/* Backdrop to close picker */}
+      <div 
+        className="fixed inset-0 z-40" 
+        onClick={onClose}
+      />
+      
+      {/* Emoji picker popup */}
+      <div 
+        className="fixed z-50 bg-popover text-popover-foreground rounded-lg shadow-lg border p-2 grid grid-cols-2 gap-1"
+        style={{
+          left: `${constrainedX}px`,
+          top: `${constrainedY}px`,
+        }}
+      >
+        {emojis.map((emoji) => (
+          <button
+            key={emoji}
+            className="w-16 h-16 text-3xl hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors flex items-center justify-center border border-border"
+            onClick={() => {
+              onEmojiSelect(emoji);
+              onClose();
+            }}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 

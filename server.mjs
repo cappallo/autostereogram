@@ -1536,6 +1536,23 @@ wss.on('connection', (ws, req) => {
             return;
         }
 
+        if (msg.type === 'emoji') {
+            // Handle emoji messages
+            const emojiMessage = {
+                type: 'emoji',
+                emoji: msg.emoji,
+                r: msg.r,
+                c: msg.c,
+                from: client.user?.id || client.id,
+                name: client.user?.name || 'Anonymous',
+                timestamp: Date.now()
+            };
+            
+            // Broadcast emoji to all clients in the room
+            broadcast(client.room, emojiMessage);
+            return;
+        }
+
         if (msg.type === 'user_update') {
             client.user = msg.user || client.user;
 
