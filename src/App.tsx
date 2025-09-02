@@ -3591,10 +3591,16 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   // Long press detection
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const longPressStarted = useRef(false);
+  const longPressStartPos = useRef<{ x: number; y: number } | null>(null);
   
   const handleLongPressStart = (r: number, c: number, event: React.TouchEvent | React.MouseEvent) => {
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
     longPressStarted.current = false;
+    
+    // Store initial touch/mouse position
+    const clientX = 'touches' in event ? event.touches[0].clientX : event.clientX;
+    const clientY = 'touches' in event ? event.touches[0].clientY : event.clientY;
+    longPressStartPos.current = { x: clientX, y: clientY };
     
     // Capture the element reference before setTimeout
     const element = event.currentTarget as HTMLElement;
@@ -3611,11 +3617,29 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
     }, 500); // 500ms for long press
   };
   
+  const handleLongPressMove = (event: React.TouchEvent | React.MouseEvent) => {
+    if (!longPressStartPos.current || !longPressTimer.current) return;
+    
+    const clientX = 'touches' in event ? event.touches[0].clientX : event.clientX;
+    const clientY = 'touches' in event ? event.touches[0].clientY : event.clientY;
+    
+    const deltaX = Math.abs(clientX - longPressStartPos.current.x);
+    const deltaY = Math.abs(clientY - longPressStartPos.current.y);
+    
+    // Cancel long press if user moves more than 10 pixels in any direction
+    if (deltaX > 10 || deltaY > 10) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+      longPressStartPos.current = null;
+    }
+  };
+  
   const handleLongPressEnd = () => {
     if (longPressTimer.current) {
       clearTimeout(longPressTimer.current);
       longPressTimer.current = null;
     }
+    longPressStartPos.current = null;
   };
   
   const handleCellClick = (r: number, c: number) => {
@@ -3686,9 +3710,11 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
              }}
             onClick={() => !cell.block && handleCellClick(cell.r, cell.c)}
             onTouchStart={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
+            onTouchMove={handleLongPressMove}
             onTouchEnd={handleLongPressEnd}
             onTouchCancel={handleLongPressEnd}
             onMouseDown={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
+            onMouseMove={handleLongPressMove}
             onMouseUp={handleLongPressEnd}
             onMouseLeave={handleLongPressEnd}>
               {!cell.block && (
