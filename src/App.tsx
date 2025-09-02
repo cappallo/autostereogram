@@ -387,12 +387,12 @@ export default function App() {
     return (!urlRoom && !savedRoom) || (savedRoom !== null && urlRoom !== null && urlRoom !== savedRoom);
   });
 
-  // Auto-hide the room tooltip after 4 seconds
+  // Auto-hide the room tooltip after 8 seconds
   useEffect(() => {
     if (showRoomTooltip) {
       const timer = setTimeout(() => {
         setShowRoomTooltip(false);
-      }, 4000);
+      }, 8000);
       return () => clearTimeout(timer);
     }
   }, [showRoomTooltip]);
