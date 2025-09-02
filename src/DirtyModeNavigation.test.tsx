@@ -1546,8 +1546,6 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
 
   // Mock implementations of move and jumpNextClue functions
   const move = (
-    puzzle: Puzzle,
-    letters: Record<string, string>,
     dirtyClues: Set<string>,
     backStack: Array<{ r: number; c: number; dir: Dir }>,
     r: number,
@@ -1580,9 +1578,6 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
     letters: Record<string, string>,
     dirtyClues: Set<string>,
     backStack: Array<{ r: number; c: number; dir: Dir }>,
-    currentR: number,
-    currentC: number,
-    currentDir: Dir,
     mode: string
   ): { r: number; c: number; dir: Dir } | null => {
     if (mode === 'dirty') {
@@ -1646,7 +1641,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       letters = {};
       
       // Navigate to first clue and mark as dirty
-      const firstMove = move(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'cluster');
+      const firstMove = move(dirtyClues, backStack, 0, 0, 'across', 'cluster');
       expect(firstMove).toEqual({ r: 0, c: 0 });
       expect(dirtyClues.has('0,0,across')).toBe(true);
       expect(backStack).toHaveLength(1);
@@ -1655,7 +1650,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       letters['0,0'] = 'C';
       letters['0,1'] = 'A';
       
-      const nextClue = jumpNextClue(puzzle, letters, dirtyClues, backStack, 0, 1, 'across', 'dirty');
+      const nextClue = jumpNextClue(puzzle, letters, dirtyClues, backStack, 'dirty');
       expect(nextClue).toBeDefined();
       
       // Should prioritize dirty clues in dirty mode
@@ -1681,7 +1676,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       letters['2,2'] = 'W';
       
       // jumpNextClue should prioritize incomplete dirty clues
-      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 2, 2, 'across', 'dirty');
+      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 'dirty');
       expect(next).toEqual({ r: 0, c: 0, dir: 'across' }); // Should navigate to incomplete dirty clue
     });
 
@@ -1700,22 +1695,22 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
         '2,0': 'R', '2,1': 'O', '2,2': 'W'
       };
       
-      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'dirty');
+      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 'dirty');
       expect(next).toEqual({ r: 2, c: 0, dir: 'across' }); // Most recent from back stack
     });
 
     it('should handle mode transitions correctly', () => {
       // Start in cluster mode
-      const clusterMove = move(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'cluster');
+      const clusterMove = move(dirtyClues, backStack, 0, 0, 'across', 'cluster');
       expect(clusterMove).toEqual({ r: 0, c: 0 });
       
       // Switch to dirty mode - should maintain dirty state
-      const dirtyMove = move(puzzle, letters, dirtyClues, backStack, 0, 1, 'across', 'dirty');
+      const dirtyMove = move(dirtyClues, backStack, 0, 1, 'across', 'dirty');
       expect(dirtyMove).toEqual({ r: 0, c: 1 });
       expect(dirtyClues.has('0,0,across')).toBe(true);
       
       // Switch to classic mode - should not affect dirty state
-      const classicMove = move(puzzle, letters, dirtyClues, backStack, 0, 2, 'across', 'classic');
+      const classicMove = move(dirtyClues, backStack, 0, 2, 'across', 'classic');
       expect(classicMove).toEqual({ r: 0, c: 2 });
       expect(dirtyClues.has('0,0,across')).toBe(true);
     });
@@ -1734,7 +1729,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       dirtyClues.add('0,0,across');
       dirtyClues.add('2,0,across');
       
-      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'dirty');
+      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 'dirty');
       expect(next).toEqual({ r: 0, c: 0, dir: 'across' }); // Should still navigate to dirty clues even if complete
     });
 
@@ -1748,7 +1743,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
         '2,0': 'R'
       };
       
-      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'dirty');
+      const next = jumpNextClue(puzzle, letters, dirtyClues, backStack, 'dirty');
       // Should fall back to finding any incomplete clue
       expect(next).toBeDefined();
       if (next) {
@@ -1759,9 +1754,9 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
 
     it('should maintain back stack integrity during navigation', () => {
       // Perform multiple moves
-      move(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', 'dirty');
-      move(puzzle, letters, dirtyClues, backStack, 2, 0, 'across', 'dirty');
-      move(puzzle, letters, dirtyClues, backStack, 0, 0, 'down', 'dirty');
+      move(dirtyClues, backStack, 0, 0, 'across', 'dirty');
+      move(dirtyClues, backStack, 2, 0, 'across', 'dirty');
+      move(dirtyClues, backStack, 0, 0, 'down', 'dirty');
       
       expect(backStack).toHaveLength(3);
       expect(backStack[0]).toEqual({ r: 0, c: 0, dir: 'across' });
@@ -1769,7 +1764,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       expect(backStack[2]).toEqual({ r: 0, c: 0, dir: 'down' });
       
       // Back stack should be used in reverse order
-      const next = jumpNextClue(puzzle, letters, new Set(), backStack, 1, 0, 'across', 'dirty');
+      const next = jumpNextClue(puzzle, letters, new Set(), backStack, 'dirty');
       expect(next).toEqual({ r: 0, c: 0, dir: 'down' }); // Most recent from back stack
     });
   });
@@ -1779,7 +1774,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       // Simulate rapid mode switching
       for (let i = 0; i < 10; i++) {
         const mode = i % 3 === 0 ? 'dirty' : i % 3 === 1 ? 'cluster' : 'classic';
-        const result = move(puzzle, letters, dirtyClues, backStack, 0, 0, 'across', mode);
+        const result = move(dirtyClues, backStack, 0, 0, 'across', mode);
         expect(result).toEqual({ r: 0, c: 0 });
       }
       
@@ -1797,7 +1792,7 @@ describe('Dirty Mode Navigation Integration Scenarios', () => {
       ];
       
       positions.forEach(pos => {
-        const result = move(puzzle, letters, dirtyClues, backStack, pos.r, pos.c, pos.dir, 'dirty');
+        const result = move(dirtyClues, backStack, pos.r, pos.c, pos.dir, 'dirty');
         expect(result).toEqual({ r: pos.r, c: pos.c });
         expect(dirtyClues.has(clueId(pos.r, pos.c, pos.dir))).toBe(true);
       });
