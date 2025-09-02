@@ -1863,14 +1863,14 @@ else if (msg.type === "timer_sync") {
     const currentMistakeCount = solvedPct.filled - solvedPct.correct;
     const shouldShowBanner = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
     
-    if (shouldShowBanner && prevMistakeCount !== null && currentMistakeCount !== prevMistakeCount) {
-      // Mistake count changed, trigger animation
-      setBannerAnimating(true);
-      const timer = setTimeout(() => setBannerAnimating(false), 250);
-      return () => clearTimeout(timer);
-    }
-    
+    // Always update prevMistakeCount when banner should show, regardless of previous value
     if (shouldShowBanner) {
+      if (prevMistakeCount !== null && currentMistakeCount !== prevMistakeCount) {
+        // Mistake count changed, trigger animation
+        setBannerAnimating(true);
+        const timer = setTimeout(() => setBannerAnimating(false), 400);
+        return () => clearTimeout(timer);
+      }
       setPrevMistakeCount(currentMistakeCount);
     } else {
       setPrevMistakeCount(null);
@@ -1978,6 +1978,30 @@ else if (msg.type === "timer_sync") {
       epoch: epochRef.current, // required; server will snapshot if stale
       r, c, val,
     }));
+    
+    // Check if this correction should trigger a star emoji
+    // Only if puzzle was already filled and this cell was incorrect but is now correct
+    if (val && val.trim() !== '') {
+      const { filled, total } = solvedPct;
+      const wasPuzzleFilled = filled === total && total > 0;
+      
+      if (wasPuzzleFilled) {
+        const cell = puzzle.grid.find(cell => cell.r === r && cell.c === c);
+        const wasIncorrect = currentVal && currentVal !== cell?.sol;
+        const isNowCorrect = val === cell?.sol;
+        
+        if (wasIncorrect && isNowCorrect) {
+          // Send star emoji for this corrected cell
+          wsRef.current?.send(JSON.stringify({
+            type: 'emoji',
+            emoji: '⭐',
+            r,
+            c,
+            at: Date.now()
+          }));
+        }
+      }
+    }
   }, [selfId, send, startTimer, solvedPct, hasUserInput]);
 
   // Keyboard handling
@@ -2752,8 +2776,8 @@ const resetBoard = () => {
               return (
                 <div className="hidden lg:block mt-4 mb-4 mx-auto max-w-fit">
                   <div className={cn(
-                    "bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block transition-transform duration-250",
-                    bannerAnimating && "animate-pulse scale-110"
+                    "bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block transition-all duration-400",
+                    bannerAnimating && "animate-bounce scale-125 shadow-lg"
                   )}>
                     <div className="text-orange-800 dark:text-orange-200 font-medium">
                       {errorCount === 1 ? "1 mistake left..." : `${errorCount} mistakes left...`}
@@ -2920,8 +2944,8 @@ const resetBoard = () => {
               const incorrectCount = solvedPct.filled - solvedPct.correct;
               return (
                 <div className={cn(
-                  "absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block transition-transform duration-250",
-                  bannerAnimating && "animate-pulse scale-110"
+                  "absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block transition-all duration-400",
+                  bannerAnimating && "animate-bounce scale-125 shadow-lg"
                 )}>
                   {incorrectCount === 1 ? "1 mistake left..." : `${incorrectCount} mistakes left...`}
                 </div>
