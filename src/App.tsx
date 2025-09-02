@@ -1818,6 +1818,7 @@ else if (msg.type === "timer_sync") {
   const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
   const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
   const [hasUserInput, setHasUserInput] = useState(false);
+  const [previouslyComplete, setPreviouslyComplete] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
   const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
   const [colorByPlayer, setColorByPlayer] = useState<boolean>(() => {
@@ -2086,8 +2087,9 @@ else if (msg.type === "timer_sync") {
     if (currentLettersStr === lastCompletionCheck) return;
     
     const { filled, total, correct } = solvedPct;
+    const isCurrentlyComplete = filled === total && total > 0;
     
-    if (filled === total && total > 0) {
+    if (isCurrentlyComplete) {
       // Grid is completely filled
       if (correct === total) {
         // All correct - calculate player contributions and show success animation
@@ -2217,16 +2219,20 @@ else if (msg.type === "timer_sync") {
         // Win message will stay open until user taps it (no auto-close timer)
         }
       } else {
-        // Some incorrect - show subtle error feedback
-        setShowCompletionFeedback('incorrect');
-        setTimeout(() => setShowCompletionFeedback(null), 1000);
+        // Some incorrect - only show error popup if transitioning from incomplete to complete
+        if (!previouslyComplete) {
+          setShowCompletionFeedback('incorrect');
+          setTimeout(() => setShowCompletionFeedback(null), 2000);
+        }
       }
+      setPreviouslyComplete(true);
     } else {
       setShowCompletionFeedback(null);
+      setPreviouslyComplete(false);
     }
     
     setLastCompletionCheck(currentLettersStr);
-  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput, puzzle]);
+  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput, puzzle, previouslyComplete]);
 
   const curClue = useMemo(() => puzzle && clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   
@@ -2703,6 +2709,23 @@ const resetBoard = () => {
               </div>
             </div>
             
+            {/* Error banner for desktop - shows when puzzle is complete but has errors */}
+            {(() => {
+              const shouldShow = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
+              if (!shouldShow) return null;
+              
+              const errorCount = solvedPct.filled - solvedPct.correct;
+              return (
+                <div className="hidden lg:block mt-4 mb-4 mx-auto max-w-fit">
+                  <div className="bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block">
+                    <div className="text-orange-800 dark:text-orange-200 font-medium">
+                      {errorCount === 1 ? "1 mistake left..." : `${errorCount} mistakes left...`}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Card with crossword grid - hidden on mobile */}
             <Card className="hidden lg:block">
             <CardContent className="p-4 pt-0">
@@ -2852,7 +2875,21 @@ const resetBoard = () => {
           
           {/* Mobile-only grid without Card wrapper */}
           <div className="lg:hidden flex justify-center relative">
-            <div ref={gridRefMobile} tabIndex={0} className="outline-none">
+            {/* Error banner for mobile */}
+            {(() => {
+              const shouldShow = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
+              if (!shouldShow) return null;
+              
+              const incorrectCount = solvedPct.filled - solvedPct.correct;
+              return (
+                <div className="absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block">
+                  {incorrectCount === 1 ? "1 mistake left..." : `${incorrectCount} mistakes left...`}
+                </div>
+              );
+            })()}
+            <div ref={gridRefMobile} tabIndex={0} className="outline-none" style={{
+              paddingTop: solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total ? '3rem' : '0'
+            }}>
               <CrosswordGrid 
                   puzzle={puzzle}
                   letters={letters}
