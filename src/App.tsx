@@ -1855,6 +1855,28 @@ else if (msg.type === "timer_sync") {
     return { filled, total, correct };
   }, [puzzle, letters]);
 
+  // Track mistake count changes for banner animation
+  const [prevMistakeCount, setPrevMistakeCount] = useState<number | null>(null);
+  const [bannerAnimating, setBannerAnimating] = useState(false);
+  
+  useEffect(() => {
+    const currentMistakeCount = solvedPct.filled - solvedPct.correct;
+    const shouldShowBanner = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
+    
+    if (shouldShowBanner && prevMistakeCount !== null && currentMistakeCount !== prevMistakeCount) {
+      // Mistake count changed, trigger animation
+      setBannerAnimating(true);
+      const timer = setTimeout(() => setBannerAnimating(false), 250);
+      return () => clearTimeout(timer);
+    }
+    
+    if (shouldShowBanner) {
+      setPrevMistakeCount(currentMistakeCount);
+    } else {
+      setPrevMistakeCount(null);
+    }
+  }, [solvedPct.filled, solvedPct.correct, solvedPct.total, prevMistakeCount]);
+
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Don't allow input until we're synced with server epoch
     if (epochRef.current === null) {
@@ -2729,7 +2751,10 @@ const resetBoard = () => {
               const errorCount = solvedPct.filled - solvedPct.correct;
               return (
                 <div className="hidden lg:block mt-4 mb-4 mx-auto max-w-fit">
-                  <div className="bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block">
+                  <div className={cn(
+                    "bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block transition-transform duration-250",
+                    bannerAnimating && "animate-pulse scale-110"
+                  )}>
                     <div className="text-orange-800 dark:text-orange-200 font-medium">
                       {errorCount === 1 ? "1 mistake left..." : `${errorCount} mistakes left...`}
                     </div>
@@ -2894,7 +2919,10 @@ const resetBoard = () => {
               
               const incorrectCount = solvedPct.filled - solvedPct.correct;
               return (
-                <div className="absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block">
+                <div className={cn(
+                  "absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block transition-transform duration-250",
+                  bannerAnimating && "animate-pulse scale-110"
+                )}>
                   {incorrectCount === 1 ? "1 mistake left..." : `${incorrectCount} mistakes left...`}
                 </div>
               );
