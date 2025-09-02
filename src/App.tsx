@@ -256,8 +256,45 @@ async function fetchIPBasedRoomName(): Promise<string> {
     return randomRoomName();
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-// Helper: stable reading order for all clues (Across then Down for same number)
+/**
+ * Returns all clue starting positions in stable reading order for consistent navigation.
+ * 
+ * This function provides a deterministic ordering of all clues in the puzzle, which is
+ * essential for dirty mode navigation to maintain predictable and stable clue traversal.
+ * The ordering follows crossword convention: clues are sorted by number, with across
+ * clues appearing before down clues when they share the same number.
+ * 
+ * @param puzzle - The crossword puzzle containing grid structure and clue information
+ * 
+ * @returns Array of clue start positions with metadata, sorted in reading order
+ *   Each element contains:
+ *   - num: The clue number (from puzzle grid numbering)
+ *   - r: Row coordinate of the clue's starting cell
+ *   - c: Column coordinate of the clue's starting cell  
+ *   - dir: Direction of the clue ('across' or 'down')
+ * 
+ * @behavior
+ * - Uses startsForDir to get all across and down clue starting positions
+ * - Sorts each direction's clues by number in ascending order
+ * - Merges the two sorted lists using stable merge algorithm
+ * - When clue numbers match, across clues are placed before down clues
+ * - Maintains consistent ordering across multiple calls with same puzzle
+ * 
+ * @usage
+ * - Critical for dirty mode navigation state management
+ * - Used by jumpNextClue for forward/backward navigation logic
+ * - Provides foundation for visited clue tracking and back stack operations
+ * - Ensures reproducible navigation behavior across sessions
+ * 
+ * @example
+ * ```typescript
+ * const clues = allClueStartsReadingOrder(puzzle);
+ * // Result: [{num: 1, r: 0, c: 0, dir: 'across'}, {num: 1, r: 0, c: 0, dir: 'down'}, ...]
+ * 
+ * // Find specific clue in reading order
+ * const clue5Across = clues.find(c => c.num === 5 && c.dir === 'across');
+ * ```
+ */
 function allClueStartsReadingOrder(puzzle: Puzzle): Array<{num:number,r:number,c:number,dir:Dir}> {
   const across = startsForDir(puzzle, "across").slice().sort((a,b)=>a.num-b.num).map(s => ({...s, dir: "across" as Dir}));
   const down   = startsForDir(puzzle, "down").slice().sort((a,b)=>a.num-b.num).map(s => ({...s, dir: "down" as Dir}));
@@ -274,6 +311,27 @@ function allClueStartsReadingOrder(puzzle: Puzzle): Array<{num:number,r:number,c
   }
   return merged;
 }
+/**
+ * Generates a unique identifier string for a crossword clue.
+ * 
+ * This function creates a standardized ID format used throughout the application
+ * for tracking clues in dirty mode navigation, back stack management, and other
+ * clue-related operations.
+ * 
+ * @param num - The clue number (e.g., 1, 5, 23)
+ * @param dir - The clue direction ('across' or 'down')
+ * @returns A string in the format "number-direction" (e.g., "5-across", "23-down")
+ * 
+ * @example
+ * ```typescript
+ * const acrossClueId = clueId(5, 'across');  // Returns "5-across"
+ * const downClueId = clueId(23, 'down');     // Returns "23-down"
+ * 
+ * // Used in dirty mode navigation
+ * const clueKey = clueId(clue.num, clue.dir);
+ * dirtyClues.add(clueKey);
+ * ```
+ */
 const clueId = (num: number, dir: Dir) => `${num}-${dir}` as const;
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -993,6 +1051,36 @@ else if (msg.type === "timer_sync") {
     });
   };
   
+  /**
+   * Checks if a clue contains any empty or blank cells.
+   * 
+   * This function determines whether a crossword clue (word) has any unfilled cells,
+   * which is essential for dirty mode navigation to identify incomplete clues that
+   * need attention during solving.
+   * 
+   * @param puzzle - The crossword puzzle containing the grid structure
+   * @param letters - Current state of filled letters, keyed by "r,c" coordinates
+   * @param r - Row coordinate of the clue's starting position
+   * @param c - Column coordinate of the clue's starting position
+   * @param dir - Direction of the clue ('across' or 'down')
+   * 
+   * @returns true if the clue has at least one empty cell, false if completely filled
+   * 
+   * @behavior
+   * - Uses cellsForWord to get all cells belonging to the clue
+   * - Considers a cell empty if: no entry exists in letters OR entry is empty/whitespace
+   * - Returns true on first empty cell found (short-circuit evaluation)
+   * - Used extensively in dirty mode navigation for clue completion tracking
+   * 
+   * @example
+   * ```typescript
+   * // Check if 1-Across has empty cells
+   * const isEmpty = hasEmptyCellInClue(puzzle, letters, 0, 0, 'across');
+   * if (isEmpty) {
+   *   // Clue needs more letters
+   * }
+   * ```
+   */
   const hasEmptyCellInClue = (puzzle: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir) => {
     const cells = cellsForWord(puzzle, r, c, dir);
     return cells.some(cell => {
@@ -1120,6 +1208,26 @@ else if (msg.type === "timer_sync") {
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
+  /**
+   * Moves the cursor to a specific cell and handles navigation state management.
+   * 
+   * In dirty mode, this function performs sophisticated bookkeeping:
+   * - Tracks visited clues in the current navigation cycle
+   * - Maintains a back stack of incomplete clues for backward navigation
+   * - Automatically prunes completed clues from the back stack
+   * - Removes the target clue from dirty clues list when navigating to it
+   * 
+   * @param r - The row coordinate to move to
+   * @param c - The column coordinate to move to
+   * @param effectiveDir - Optional direction override ("across" or "down")
+   * 
+   * @side-effects
+   * - Updates cursor selection state
+   * - Modifies dirty navigation state (dirtyVisited, dirtyBackStack, dirtyClues)
+   * - Sends cursor position to other users via WebSocket
+   * - Updates persistent cursor tracking
+   * - May change the current direction if effectiveDir is provided
+   */
   const move = useCallback((r: number, c: number, effectiveDir?: Dir) => {
     if (!puzzle) return;
     const d = effectiveDir ?? dir;
@@ -1196,6 +1304,41 @@ else if (msg.type === "timer_sync") {
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
+  /**
+   * Navigates to the next or previous clue based on the current navigation mode.
+   * 
+   * This function handles three different navigation modes:
+   * - 'cluster': Regional deterministic cycle through incomplete clues using smartCycle order
+   * - 'dirty': Stable navigation prioritizing visited-but-incomplete clues with back stack support
+   * - 'classic': NYT-like navigation with empty-cell awareness and direction switching
+   * 
+   * @param delta - Direction of navigation: 1 for next clue, -1 for previous clue
+   * @param lettersSnapshot - Optional snapshot of current letter state (defaults to current letters)
+   * 
+   * @behavior
+   * **Cluster Mode:**
+   * - Filters incomplete clues from precomputed smartCycle order
+   * - Finds current clue position and cycles through incomplete clues
+   * - Maintains deterministic regional navigation patterns
+   * 
+   * **Dirty Mode:**
+   * - Backward navigation: Pops from dirtyBackStack until finding incomplete clue
+   * - Forward navigation: Prioritizes visited-but-dirty clues in reading order, then unvisited incomplete clues
+   * - Hard wrap: Resets dirty state and navigates to first incomplete clue
+   * - Uses allClueStartsReadingOrder for consistent ordering
+   * 
+   * **Classic Mode:**
+   * - Navigates within current direction first, then switches direction when wrapping
+   * - Filters out completed clues unless puzzle is fully complete
+   * - Prioritizes across direction when clue numbers match
+   * - Always moves to first empty cell in target clue
+   * 
+   * @sideEffects
+   * - Updates cursor position via move() function
+   * - May change direction via setDir() in classic mode
+   * - Updates dirty navigation state (dirtyBackStack, dirtyVisited) in dirty mode
+   * - Cancels dirty resume state in non-dirty modes
+   */
   const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string,string>) => {
     if (!puzzle) return;
     const L = lettersSnapshot ?? letters;
