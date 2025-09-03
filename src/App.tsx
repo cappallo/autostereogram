@@ -500,7 +500,6 @@ export default function App() {
     return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
   });
   const dirtyCluesRef = useRef<string[]>([]);
-  const dirtyBackStackRef = useRef<string[]>([]);
   const visitedRef = useRef<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
@@ -724,7 +723,6 @@ const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) =
              // Reset dirty clues when receiving snapshot/epoch from server
              dirtyCluesRef.current = [];
              dirtyResumeRef.current = null;
-             dirtyBackStackRef.current = [];
              visitedRef.current = [];
              
              // Update current puzzle metadata - ensure we always have values
@@ -977,7 +975,6 @@ else if (msg.type === "timer_sync") {
             // Reset dirty clues when receiving a new puzzle
             dirtyCluesRef.current = [];
             dirtyResumeRef.current = null; 
-            dirtyBackStackRef.current = [];
             visitedRef.current = [];
             
             // Show about box when receiving puzzle from any player
@@ -1287,10 +1284,8 @@ else if (msg.type === "timer_sync") {
         const prevId = `${parseInt(prevClue.label.split(" ")[0])}-${dir}` as const;
         const nextId = `${parseInt(nextClue.label.split(" ")[0])}-${d}` as const;
         if (prevId !== nextId) {
-          dirtyBackStackRef.current = dirtyBackStackRef.current.filter(id => id !== prevId);
-          if (!visitedRef.current.includes(nextId)) {
-            visitedRef.current.push(nextId);
-          }
+          visitedRef.current = visitedRef.current.filter(id => id !== prevId);
+            visitedRef.current.push(prevId);
         }
       }
     }
@@ -2323,7 +2318,6 @@ const resetBoard = () => {
       // Reset dirty clues when changing rooms
       dirtyCluesRef.current = [];
       dirtyResumeRef.current = null;
-      dirtyBackStackRef.current = [];
       visitedRef.current = [];
     }
   };
