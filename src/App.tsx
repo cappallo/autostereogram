@@ -1462,64 +1462,6 @@ else if (msg.type === "timer_sync") {
       move(target.r, target.c, sdir);
     };
 
-    // Helper to resume from anchor position
-    // const resumeFromAnchor = (
-    //   info: { anchor: { num: number; dir: Dir }, delta: 1 | -1 },
-    //   L: Record<string,string>
-    // ) => {
-    //   if (!puzzle) return;
-    //   const { num: anchorNum, dir: anchorDir } = info.anchor;
-    //   const d = info.delta;
-
-    //   const allCellsFilled = puzzle.grid.every(cell => cell.block || (L[`${cell.r},${cell.c}`] && L[`${cell.r},${cell.c}`].trim() !== ''));
-
-    //   // Build Across+Down list with Across-first tie-break
-    //   const acrossStarts = startsForDir(puzzle, "across").sort((a,b)=>a.num-b.num);
-    //   const downStarts   = startsForDir(puzzle, "down").sort((a,b)=>a.num-b.num);
-    //   const merge: Array<{num:number,r:number,c:number,dir:Dir}> = [];
-    //   let ai=0, di=0;
-    //   while (ai<acrossStarts.length || di<downStarts.length) {
-    //     const A = ai<acrossStarts.length ? acrossStarts[ai] : null;
-    //     const D = di<downStarts.length   ? downStarts[di]   : null;
-    //     if (!A) { merge.push({...D!,dir:'down'}); di++; continue; }
-    //     if (!D) { merge.push({...A,dir:'across'}); ai++; continue; }
-    //     if (A.num < D.num) { merge.push({...A,dir:'across'}); ai++; }
-    //     else if (D.num < A.num) { merge.push({...D,dir:'down'}); di++; }
-    //     else { merge.push({...A,dir:'across'}); merge.push({...D,dir:'down'}); ai++; di++; }
-    //   }
-
-    //   let list = merge;
-    //   if (!allCellsFilled) {
-    //     // Keep incomplete clues, but ALWAYS keep the anchor even if it's complete
-    //     list = merge.filter(clue => {
-    //       if (clue.num === anchorNum && clue.dir === anchorDir) return true;
-    //       const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
-    //       return wcells.some(cell => {
-    //         const k = `${cell.r},${cell.c}`;
-    //         return !L[k] || L[k].trim() === '';
-    //       });
-    //     });
-    //     if (list.length === 0) list = merge; // extreme corner: everything filled now
-    //   }
-
-    //   const idx = list.findIndex(clue => clue.num === anchorNum && clue.dir === anchorDir);
-    //   if (idx === -1) {
-    //     // Anchor vanished (grid changed heavily). Fall back to current-selection simple.
-    //     return false;
-    //   }
-    //   const nextIdx = (idx + d + list.length) % list.length;
-    //   const next = list[nextIdx];
-
-    //   const wcells = cellsForWord(puzzle, next.r, next.c, next.dir);
-    //   const firstBlank = wcells.find(cell => {
-    //     const k = `${cell.r},${cell.c}`;
-    //     return !L[k] || L[k].trim() === '';
-    //   });
-
-    //   move((firstBlank?.r ?? next.r), (firstBlank?.c ?? next.c), next.dir);
-    //   return true;
-    // };
-
     // If board is completely filled, keep existing simple wrap behavior
     const allCellsFilled = puzzle.grid.every(cell => {
       if (cell.block) return true;
@@ -3716,7 +3658,10 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   : 400;
   const cellSize = Math.floor(maxGridWidth / cols);
   
-  // Long press detection
+  // Long press detection - configurable parameters
+  const LONG_PRESS_DURATION_MS = 400; // Duration in milliseconds for long press
+  const LONG_PRESS_MOVEMENT_THRESHOLD = 20; // Movement threshold in pixels to cancel long press
+  
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const longPressStarted = useRef(false);
   const longPressStartPos = useRef<{ x: number; y: number } | null>(null);
@@ -3742,7 +3687,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
         onLongPress(r, c, x, y);
         triggerHapticFeedback('medium');
       }
-    }, 500); // 500ms for long press
+    }, LONG_PRESS_DURATION_MS); // Duration for long press
   };
   
   const handleLongPressMove = (event: React.TouchEvent | React.MouseEvent) => {
@@ -3754,8 +3699,8 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
     const deltaX = Math.abs(clientX - longPressStartPos.current.x);
     const deltaY = Math.abs(clientY - longPressStartPos.current.y);
     
-    // Cancel long press if user moves more than 10 pixels in any direction
-    if (deltaX > 10 || deltaY > 10) {
+    // Cancel long press if user moves more than the threshold in any direction
+    if (deltaX > LONG_PRESS_MOVEMENT_THRESHOLD || deltaY > LONG_PRESS_MOVEMENT_THRESHOLD) {
       clearTimeout(longPressTimer.current);
       longPressTimer.current = null;
       longPressStartPos.current = null;
