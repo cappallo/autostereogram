@@ -41,7 +41,10 @@
   --color-sidebar-border: oklch(0.922 0 0);
   --color-sidebar-ring: oklch(0.708 0 0);
   --color-cell-background: oklch(1 0 0);
-  --color-cell-background-highlight: oklch(95.577% 0.0126 86.8);
+  --color-cell-background-highlight: oklch(94% 0.0126 86.8);
+  --color-grid-line: #666;
+  --color-grid-border: #000;
+  --color-block: #000000;
 }
 
 .dark {
@@ -77,13 +80,17 @@
   --color-sidebar-accent-foreground: oklch(0.985 0 0);
   --color-sidebar-border: oklch(1 0 0 / 10%);
   --color-sidebar-ring: oklch(0.556 0 0);
-  --color-cell-background: oklch(0.20 0.06 220);
-  --color-cell-background-highlight:  oklch(25.158% 0.04615 85.347);
+  --color-cell-background: oklch(0.4 0.06 220);
+  --color-cell-background-highlight:  oklch(30% 0.04615 85.347);
+  --color-grid-line: #999;
+  --color-grid-border: #ffffff;
+  --color-block: #000000;
 }
 
 @layer base {
   * {
     border-color: var(--color-border);
+    font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
   }
   body {
     @apply bg-background text-foreground;

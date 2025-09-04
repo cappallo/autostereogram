@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
+import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "./lib/crosswordStyles";
 
 // Haptic feedback utility
 const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
@@ -2834,8 +2835,8 @@ const resetBoard = () => {
             })()}
 
             {/* Card with crossword grid - hidden on mobile */}
-            <Card className="hidden lg:block">
-            <CardContent className="p-4 pt-0">
+            <Card className="hidden lg:block overflow-hidden">
+            <CardContent className="p-0">
               <div className="flex justify-center relative">
                 <div ref={gridRefDesktop} tabIndex={0} className="outline-none">
                   <CrosswordGrid 
@@ -3711,7 +3712,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   
   // Calculate responsive cell size based on screen width and grid dimensions
   const maxGridWidth = typeof window !== 'undefined'
-  ? Math.min(window.innerWidth - 16, 520)  // tighter margins, fits phones better
+  ? Math.min(window.innerWidth - 8, 600)  // expanded width to fill more screen space
   : 400;
   const cellSize = Math.floor(maxGridWidth / cols);
   
@@ -3777,8 +3778,12 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
     longPressStarted.current = false;
   };
   
+  // Import grid styling from crosswordStyles
+  const gridLineStyles = getGridLineStyles();
+  // No longer using grid border styles as we're removing the outer border
+  
   return (
-    <div className="inline-block rounded-lg border bg-card p-2 shadow-sm relative z-10">
+    <div className="w-full relative z-10">
       <div className="grid relative" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
@@ -3789,7 +3794,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
           
           // Color by player logic
           const ownerId = cellOwners?.[key];
-          const letterStyle = colorByPlayer && ownerId ? { color: randomColor(ownerId) } : undefined;
+          // const letterStyle = colorByPlayer && ownerId ? { color: randomColor(ownerId) } : undefined;
           // Combine roster data with persistent cursors for badge persistence during disconnections
           const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
           const TTL_MS = 10000; // 10 seconds
@@ -3821,7 +3826,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
           return (
             <div key={i} className={cn(
               "relative text-center align-middle select-none",
-              cell.circled ? "circled-cell" : "border border-border",
+              cell.circled ? "circled-cell" : "",
               cell.block ? "bg-black" : "",
               inWord && !cell.block && "",
               directionBorders,
@@ -3829,11 +3834,13 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
             style={{
                width: `${cellSize}px`,
                height: `${cellSize}px`,
-               backgroundColor: cell.block ? 'black' : (
+               backgroundColor: cell.block ? 'var(--color-block)' : (
                  inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 
                  isReferenced && !cell.block ? 'rgba(59, 130, 246, 0.1)' : // Light blue shade for referenced cells
                  'var(--color-cell-background)'
-               )
+               ),
+               // Apply thin grid lines using the centralized styling to all cells
+               ...gridLineStyles
              }}
             onClick={() => !cell.block && handleCellClick(cell.r, cell.c)}
             onTouchStart={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
@@ -3849,23 +3856,23 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                   {/* Use invisible input on mobile, regular input on desktop */}
                   <input value={displayText} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                          className={clsx(
-                           "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide focus:outline-none z-10 pt-1",
+                           "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
                            "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-auto",
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
-                         style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.2)}px` : `${Math.max(12, cellSize * 0.6)}px`, ...letterStyle }}
+                         style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined)}
                          maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
-                    "absolute inset-0 h-full w-full bg-transparent text-center font-semibold tracking-wide flex items-center justify-center z-10 pt-1",
+                    "absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )} style={{ fontSize: rebusEntry ? `${Math.max(8, cellSize * 0.2)}px` : `${Math.max(12, cellSize * 0.6)}px`, ...letterStyle }}>{displayText}</div>
+                  )} style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined)}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
-                          style={{ fontSize: `${Math.max(6, cellSize * (cols > 15 ? 0.15 : 0.2))}px`, lineHeight: '1' }}>
+                          style={getCellNumberStyles(cellSize, cols)}>
                       {cell.num}
                     </span>
                   )}
@@ -3894,8 +3901,8 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                         className="absolute inset-0 flex items-center justify-center pointer-events-none z-60 animate-emoji"
                       >
                         <span 
-                          className="text-2xl drop-shadow-lg"
-                          style={{ fontSize: `${cellSize * 0.6}px` }}
+                          className="drop-shadow-lg"
+                          style={{ fontSize: `${cellSize * 0.7}px` }}
                         >
                           {emoji.emoji}
                         </span>
