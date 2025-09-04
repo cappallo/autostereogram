@@ -1536,7 +1536,6 @@ else if (msg.type === "timer_sync") {
   }
 
   if (delta === 1) {
-    // --- NEW: prune & use dirty queue first ---
     // 1) prune dirty list: drop current clue and any that are now complete
     dirtyCluesRef.current = dirtyCluesRef.current.filter(id => {
       if (id === curId) return false;
@@ -1547,6 +1546,49 @@ else if (msg.type === "timer_sync") {
 
     // 2) dirty queue wins: go to the first item, then return
     if (dirtyCluesRef.current.length > 0) {
+      // Sort dirtyCluesRef in place based on the specified criteria
+      const sortDirtyByBlanks = () => {
+        dirtyCluesRef.current.sort((idA, idB) => {
+          const [nStrA, dStrA] = idA.split('-');
+          const [nStrB, dStrB] = idB.split('-');
+          const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
+          const clueB = base.find(cl => cl.num === +nStrB && cl.dir === (dStrB as Dir));
+          
+          if (!clueA || !clueB) return 0;
+          
+          const cellsA = cellsForWord(puzzle, clueA.r, clueA.c, clueA.dir);
+          const cellsB = cellsForWord(puzzle, clueB.r, clueB.c, clueB.dir);
+          
+          // Count blank and filled cells for each clue
+          const blanksA = cellsA.filter(cell => {
+            const k = `${cell.r},${cell.c}`;
+            return !L[k] || L[k].trim() === '';
+          }).length;
+          const blanksB = cellsB.filter(cell => {
+            const k = `${cell.r},${cell.c}`;
+            return !L[k] || L[k].trim() === '';
+          }).length;
+          
+          const filledA = cellsA.length - blanksA;
+          const filledB = cellsB.length - blanksB;
+          
+          // 1. Minimize blank cells
+          if (blanksA !== blanksB) return blanksA - blanksB;
+          
+          // 2. Maximize filled cells
+          if (filledA !== filledB) return filledB - filledA;
+          
+          // 3. Clue number ascending
+          if (+nStrA !== +nStrB) return +nStrA - +nStrB;
+          
+          // 4. Across before down
+          if (dStrA !== dStrB) return dStrA === 'across' ? -1 : 1;
+          
+          return 0;
+        });
+      };
+      
+      sortDirtyByBlanks();
       const id = dirtyCluesRef.current[0];             // queue front
       const [nStr, dStr] = id.split('-');
       const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
@@ -1554,6 +1596,8 @@ else if (msg.type === "timer_sync") {
       move(fb.r, fb.c, target.dir);
       return;
     }
+    }
+
 
     // 3) fallback: your existing reading-order scan (skip current)
     const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
@@ -1581,8 +1625,7 @@ else if (msg.type === "timer_sync") {
       }
     }
     return;
-  }
-    } else if (navMode === 'classic') {
+  } else if (navMode === 'classic') {
       cancelDirtyResume();
 
     // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
