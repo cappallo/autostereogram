@@ -4871,18 +4871,18 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
   
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md max-h-[80vh] p-0 z-[100]">
-        <DialogHeader className="p-4 pb-0">
+      <DialogContent className="max-w-md max-h-[80vh] p-3 z-[100] pr-0 mr-4">
+        <DialogHeader className="p-2">
           <DialogTitle>Choose an Emoji</DialogTitle>
         </DialogHeader>
-        <div className="p-4 overflow-hidden">
+        <div className="pl-3 pr-0 overflow-hidden">
           {open && (
             <EmojiPickerReact
               onEmojiClick={(emojiData) => {
                 onEmojiSelect(emojiData.emoji);
                 onOpenChange(false);
               }}
-              width={350}
+              width={300}
               height={400}
               searchDisabled={false}
               skinTonesDisabled={false}
