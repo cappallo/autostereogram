@@ -26,7 +26,7 @@ import { nanoid } from "nanoid";
 import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "./lib/crosswordStyles";
-import EmojiPickerReact, { EmojiStyle } from "emoji-picker-react";
+import EmojiPickerReact, { EmojiStyle, SkinTones, Theme } from 'emoji-picker-react';
 
 // Helper function to render basic Markdown formatting (bold and italics) in clue text
 function renderClueText(text: string): React.ReactNode {
@@ -4860,6 +4860,15 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
   onOpenChange: (open: boolean) => void;
   onEmojiSelect: (emoji: string) => void;
 }) {
+  const { theme } = useTheme();
+  
+  // Convert theme to emoji-picker-react theme format
+  const getEmojiPickerTheme = () => {
+    if (theme === 'dark') return Theme.DARK;
+    if (theme === 'light') return Theme.LIGHT;
+    return Theme.AUTO; // for 'system' theme
+  };
+  
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md max-h-[80vh] p-0 z-[100]">
@@ -4883,6 +4892,8 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
               lazyLoadEmojis={true}
               autoFocusSearch={false}
               emojiStyle={EmojiStyle.NATIVE}
+              theme={getEmojiPickerTheme()}
+              defaultSkinTone={SkinTones.MEDIUM_LIGHT}
             />
           )}
         </div>
