@@ -27,6 +27,28 @@ import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "./lib/crosswordStyles";
 
+// Helper function to render basic Markdown formatting (bold and italics) in clue text
+function renderClueText(text: string): React.ReactNode {
+  if (!text) return text;
+  
+  // Split text by markdown patterns while preserving the delimiters
+  const parts = text.split(/(\*\*.*?\*\*|\*.*?\*|_.*?_)/g);
+  
+  return parts.map((part, index) => {
+    // Bold: **text**
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+    // Italics: *text* or _text_
+    if ((part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) ||
+        (part.startsWith('_') && part.endsWith('_') && part.length > 2)) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+    // Regular text
+    return part;
+  });
+}
+
 // Haptic feedback utility
 const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
   if ('vibrate' in navigator) {
@@ -2814,7 +2836,7 @@ const resetBoard = () => {
                     }}
                     onClick={toggleDir}
                   >
-                    {curClue?.text ?? "Select a cell"}
+                    {curClue?.text ? renderClueText(curClue.text) : "Select a cell"}
                   </p>
                 </ScrollArea>
               </div>
@@ -4009,7 +4031,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                 }}
                 onClick={() => onSwipeVertical?.()}
               >
-                {clue.text}
+                {renderClueText(clue.text)}
               </div>
             </div>
             
@@ -4095,7 +4117,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }:{ puzzle: Puzzle; dir: D
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="clue-text flex-1">{(puzzle.clues as any)[dir][s.num]}</span>
+              <span className="clue-text flex-1">{renderClueText((puzzle.clues as any)[dir][s.num])}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
