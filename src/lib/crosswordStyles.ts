@@ -37,7 +37,7 @@ export const getCellFontSize = (cellSize: number, isRebus: boolean): string => {
 
 export const getCellNumberSize = (cellSize: number, cols: number): string => {
   // NYT uses smaller, more subtle numbers
-  return `${Math.max(6, cellSize * (cols > 15 ? 0.12 : 0.15))}px`;
+  return `${Math.max(6, cellSize * (cols > 15 ? 0.12 : 0.24))}px`;
 };
 
 // Letter styling
