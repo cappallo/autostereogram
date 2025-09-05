@@ -4132,14 +4132,14 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                       onRebus?.();
                     }}
                   >
-                    <span className="text-lg select-none">...</span>
+                    <span className="text-2xl select-none">...</span>
                   </Button>
                 )}
                 {row.map((key) => (
                   <Button
                     key={key}
                     variant="outline" 
-                    className="flex-1 h-14 text-base font-medium min-w-0 select-none"
+                    className="flex-1 h-14 text-xl font-medium min-w-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('light');
                       onKeyInput(key);
@@ -4151,7 +4151,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                 {rowIndex === 2 && (
                   <Button
                     variant="outline"
-                    className="w-12 h-14 text-base font-medium flex-shrink-0 select-none"
+                    className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none"
                     onClick={() => {
                       triggerHapticFeedback('medium');
                       onBackspace();
