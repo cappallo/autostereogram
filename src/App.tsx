@@ -3923,7 +3923,10 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   
   return (
     <div className="w-full relative z-10">
-      <div className="grid relative" style={{ gridTemplateColumns: `repeat(${cols}, ${cellSize}px)` }}>
+      <div className="grid relative" style={{ 
+        gridTemplateColumns: `repeat(${cols}, ${cellSize}px)`,
+        boxShadow: '0 4px 8px rgba(0, 0, 0, 0.2)'
+      }}>
         {grid.map((cell, i) => {
           const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
           const rebusEntry = rebusEntries[key] || "";
