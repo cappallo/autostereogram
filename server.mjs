@@ -297,13 +297,11 @@ CREATE TABLE IF NOT EXISTS solves (
   solve_id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
   epoch TEXT NOT NULL,
-  user_id TEXT,
-  name TEXT NOT NULL,
   source TEXT NOT NULL,
   date TEXT NOT NULL,        -- YYYY-MM-DD
   seconds INTEGER NOT NULL,  -- total solve time in seconds
   at INTEGER NOT NULL,
-  participants_json TEXT
+  participants_ids TEXT      -- JSON array of user IDs
 );
 CREATE TABLE IF NOT EXISTS fetches (
   id TEXT PRIMARY KEY,
@@ -352,8 +350,6 @@ function ensureColumn(table, column) {
         if (!row) {
             if (table === 'cells' && column === 'owner_user_id') {
                 db.prepare(`ALTER TABLE cells ADD COLUMN owner_user_id TEXT`).run();
-            } else if (table === 'solves' && column === 'participants_json') {
-                db.prepare(`ALTER TABLE solves ADD COLUMN participants_json TEXT`).run();
             } else if (table === 'user_puzzle_states' && column === 'owners_json') {
                 db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
             }
@@ -363,7 +359,6 @@ function ensureColumn(table, column) {
     }
 }
 ensureColumn('cells', 'owner_user_id');
-ensureColumn('solves', 'participants_json');
 ensureColumn('user_puzzle_states', 'owners_json');
 
 // in-memory presence only
@@ -1055,21 +1050,52 @@ server.on('request', async (req, res) => {
             const { user_id, source, month } = parsedUrl.query || {};
             const where = [];
             const params = [];
-            if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
+            
+            // For user_id filtering, we need to check if the user is in participants_ids
+            if (user_id) { 
+                where.push(`json_extract(participants_ids, '$') LIKE '%' || ? || '%'`);
+                params.push(String(user_id));
+            }
             if (source) { where.push(`source = ?`); params.push(String(source)); }
             if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
+            
             const sql = `
-              SELECT solve_id as id, room_id, epoch, user_id, name, source, date, seconds, at, participants_json
+              SELECT solve_id as id, room_id, epoch, source, date, seconds, at, participants_ids
               FROM solves
               ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
               ORDER BY at DESC
               LIMIT 1000`;
             const rows = db.prepare(sql).all(...params);
-            // Parse participants_json back to array for frontend
-            const processedRows = rows.map(row => ({
-                ...row,
-                participants: row.participants_json ? JSON.parse(row.participants_json) : null
+            
+            // Reconstruct participants with names from users table
+            const processedRows = await Promise.all(rows.map(async row => {
+                let participants = null;
+                if (row.participants_ids) {
+                    try {
+                        const participantIds = JSON.parse(row.participants_ids);
+                        participants = await Promise.all(participantIds.map(async id => {
+                            const displayName = await loadUserDisplayName(id);
+                            return {
+                                id,
+                                name: displayName || 'Unknown User'
+                            };
+                        }));
+                    } catch (e) {
+                        console.warn(`Failed to parse participants_ids for solve ${row.id}:`, e);
+                        participants = null;
+                    }
+                }
+                
+                // For backward compatibility, include user_id and name from first participant
+                const firstParticipant = participants && participants[0];
+                return {
+                    ...row,
+                    user_id: firstParticipant?.id || null,
+                    name: firstParticipant?.name || 'Unknown User',
+                    participants
+                };
             }));
+            
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ solves: processedRows }));
         } catch (e) {
@@ -1435,7 +1461,6 @@ wss.on('connection', (ws, req) => {
             const seen = db.prepare(`SELECT 1 FROM solves WHERE solve_id = ?`).get(solveId);
             if (!seen) {
                 const roomId = client.room;
-                const name = (msg.name || client.user?.name || 'Player').toString().trim().slice(0, 50);
                 // Validate that we have proper puzzle metadata before logging solve
                 if (!msg.source || !msg.date) {
                     logger.error('solve', 'Cannot log solve: missing puzzle metadata', {
@@ -1451,14 +1476,32 @@ wss.on('connection', (ws, req) => {
                 const roomRow = getRoomRow(roomId);
                 const epoch = String(msg.epoch || roomRow?.epoch || '');
                 const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
-                const participantsJson = msg.participants ? JSON.stringify(msg.participants) : null;
+                
+                // Extract participant IDs from participants array
+                let participantIds = [];
+                if (msg.participants && Array.isArray(msg.participants)) {
+                    participantIds = msg.participants.map(p => p.id).filter(id => id);
+                }
+                // Ensure current user is included if not already
+                const currentUserId = client.user?.id || client.id;
+                if (!participantIds.includes(currentUserId)) {
+                    participantIds.push(currentUserId);
+                }
+                
+                // Save user display names to users table
+                if (msg.participants && Array.isArray(msg.participants)) {
+                    for (const participant of msg.participants) {
+                        if (participant.id && participant.name) {
+                            await saveUserDisplayName(participant.id, participant.name);
+                        }
+                    }
+                }
+                
                 db.prepare(`INSERT INTO solves(
-                              solve_id, room_id, epoch, user_id, name,
-                              source, date, seconds, at, participants_json
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+                              solve_id, room_id, epoch, source, date, seconds, at, participants_ids
+                            ) VALUES (?,?,?,?,?,?,?,?)`)
                     .run(
-                        solveId, roomId, epoch, client.user?.id || client.id, name,
-                        source, date, seconds, Date.now(), participantsJson
+                        solveId, roomId, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds)
                     );
 
                 // Pause the room timer and persist the solved time for all present users
