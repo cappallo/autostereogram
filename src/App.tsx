@@ -2523,34 +2523,17 @@ const resetBoard = () => {
     }
   };
 
-  // Show loading spinner while waiting for server state
-  if (isLoading && wsConnected) {
+  // Show loading spinner while waiting for server state or puzzle
+  if (isLoading || !puzzle) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
           <p className="text-muted-foreground">
-            Loading game state from server...
+            {!puzzle ? "Loading puzzle..." : "Loading game state from server..."}
           </p>
           <p className="text-sm text-muted-foreground mt-2">
-            Attempting to sync with other players
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // Show loading spinner while waiting for puzzle from server
-  if (!puzzle) {
-    return (
-      <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">
-            Loading puzzle...
-          </p>
-          <p className="text-sm text-muted-foreground mt-2">
-            Server is preparing today's puzzle
+            {!puzzle ? "Server is preparing today's puzzle" : "Attempting to sync with other players"}
           </p>
         </div>
       </div>
