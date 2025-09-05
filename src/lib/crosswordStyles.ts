@@ -41,8 +41,8 @@ export const getCellNumberSize = (cellSize: number, cols: number): string => {
 };
 
 // Letter styling
-export const getLetterStyles = (cellSize: number, isRebus: boolean, colorByPlayer?: boolean, playerColor?: string) => {
-  return {
+export const getLetterStyles = (cellSize: number, isRebus: boolean, colorByPlayer?: boolean, playerColor?: string, inkType?: 'normal' | 'locked' | 'pencil') => {
+  const baseStyles = {
     fontFamily: CROSSWORD_FONT_FAMILY,
     fontWeight: CROSSWORD_FONT_WEIGHT,
     fontSize: getCellFontSize(cellSize, isRebus),
@@ -56,7 +56,26 @@ export const getLetterStyles = (cellSize: number, isRebus: boolean, colorByPlaye
     paddingTop: '0.3em',
     paddingBottom: '0.0em',
   };
-};
+
+  // Apply ink-specific styling
+   switch (inkType) {
+     case 'locked':
+       return {
+         ...baseStyles,
+         fontWeight: '700', // Extra bold for locked cells
+       };
+     case 'pencil':
+       return {
+         ...baseStyles,
+         fontFamily: 'Walter Turncoat',
+         opacity: 0.25, // Lighter appearance
+         filter: 'blur(0.25px)', // Slight fuzziness
+         fontWeight: '400', // Lighter weight
+       };
+     default:
+       return baseStyles;
+   }
+ };
 
 // Cell number styling
 export const getCellNumberStyles = (cellSize: number, cols: number) => {

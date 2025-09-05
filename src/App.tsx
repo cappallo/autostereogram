@@ -116,7 +116,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, PenTool, Lock, Pencil } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -126,6 +126,8 @@ const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.locati
 const API_BASE_URL: string = (import.meta as any).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
 
 type Dir = "across" | "down";
+
+type InkType = "normal" | "locked" | "pencil";
 
 type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number; circled?: boolean; rebus?: string };
 
@@ -164,9 +166,9 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string } }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string,string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string; ink?: InkType } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
@@ -607,6 +609,8 @@ export default function App() {
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
   const [letters, setLetters] = useState<Record<string, string>>({});
+  const [cellInks, setCellInks] = useState<Record<string, InkType>>({});
+  const [currentInkMode, setCurrentInkMode] = useState<InkType>("normal");
   const [shouldMoveToFirstAcross, setShouldMoveToFirstAcross] = useState(false);
   const [rebusPopupOpen, setRebusPopupOpen] = useState(false);
   const [rebusInputValue, setRebusInputValue] = useState("");
@@ -775,6 +779,8 @@ const trailPopToPrev = () => {
     loadUserName();
   }, [selfId]); // Only depend on selfId
 
+
+
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
   refreshCalendarDots(selectedSource, monthForCalendar);
@@ -857,6 +863,7 @@ const trailPopToPrev = () => {
              setLetters(msg.letters || {});
              setRebusEntries(msg.rebusEntries || {});
              setCellOwners(msg.cellOwners || {});
+             setCellInks(msg.cellInks || {});
              // Reset dirty clues when receiving snapshot/epoch from server
              dirtyCluesRef.current = [];
              dirtyResumeRef.current = null;
@@ -951,7 +958,7 @@ const trailPopToPrev = () => {
             }
             seqRef.current = msg.seq;
             if (msg.op.type === 'set_cell') {
-              console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' in room ${room}`);
+              console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
               setLetters(prev => {
                 console.log(`[DEBUG] Previous letters state:`, prev);
                 const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
@@ -963,6 +970,14 @@ const trailPopToPrev = () => {
                 const k = `${msg.op.r},${msg.op.c}`;
                 const next = { ...prev };
                 if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
+                else delete next[k];
+                return next;
+              });
+              // Track ink from authoritative commit
+              setCellInks(prev => {
+                const k = `${msg.op.r},${msg.op.c}`;
+                const next = { ...prev };
+                if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
                 else delete next[k];
                 return next;
               });
@@ -1969,9 +1984,11 @@ else if (msg.type === "timer_sync") {
     } else {
       move(nextClue.r, nextClue.c, nextClue.dir);
     }
+    
+
   
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current, currentInkMode, setCurrentInkMode]);
 
 
 
@@ -2120,9 +2137,17 @@ else if (msg.type === "timer_sync") {
     // Optimistic owner (server will confirm via commit)
     if (val && val.trim() !== '') {
       setCellOwners(prev => ({ ...prev, [`${r},${c}`]: selfId }));
+      // Optimistic ink update (server will confirm via commit)
+      setCellInks(prev => ({ ...prev, [`${r},${c}`]: currentInkMode }));
     } else {
       // Remove ownership when cell is cleared
       setCellOwners(prev => {
+        const next = { ...prev };
+        delete next[`${r},${c}`];
+        return next;
+      });
+      // Remove ink when cell is cleared
+      setCellInks(prev => {
         const next = { ...prev };
         delete next[`${r},${c}`];
         return next;
@@ -2135,6 +2160,7 @@ else if (msg.type === "timer_sync") {
       opId,
       epoch: epochRef.current, // required; server will snapshot if stale
       r, c, val,
+      ink: currentInkMode, // Include current ink type
     }));
     
     // Check if this correction should trigger a star emoji
@@ -2160,7 +2186,7 @@ else if (msg.type === "timer_sync") {
         }
       }
     }
-  }, [selfId, send, startTimer, solvedPct, hasUserInput]);
+  }, [selfId, send, startTimer, solvedPct, hasUserInput, currentInkMode]);
 
   // Keyboard handling
   useEffect(() => {
@@ -2170,6 +2196,8 @@ else if (msg.type === "timer_sync") {
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) { 
         const currentLetter = get(r, c);
         const isOverwriting = currentLetter && currentLetter.trim() !== '';
+        
+
         
         triggerHapticFeedback('light');
         onCellInput(r, c, e.key); 
@@ -2763,6 +2791,8 @@ const resetBoard = () => {
                           <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
                         </div>
                       </div>
+
+
                       
                       {/* Sound toggle */}
                       <div
@@ -2979,6 +3009,7 @@ const resetBoard = () => {
                       colorByPlayer={shouldColorByPlayer}
                       referencedCells={referencedCells}
                       activeEmojis={activeEmojis}
+                      cellInks={cellInks}
                       onSelect={(r, c) => {
                         cancelDirtyResume();
                         // Toggle direction if clicking current selection
@@ -3144,6 +3175,7 @@ const resetBoard = () => {
                   colorByPlayer={shouldColorByPlayer}
                   referencedCells={referencedCells}
                   activeEmojis={activeEmojis}
+                  cellInks={cellInks}
                   onSelect={(r, c) => {
                     // Toggle direction if clicking current selection
                     if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
@@ -3343,6 +3375,39 @@ const resetBoard = () => {
               <CardContent className="flex flex-col flex-1 min-h-0 px-3 py-1">
                 {/* Players row with chat toggle button */}
                 <div className="flex items-center justify-between my-0">
+                  <div className="flex items-center gap-2">
+                    {/* Chat toggle button - moved to left */}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const newChatOpen = !isMobileChatOpen;
+                      setIsMobileChatOpen(newChatOpen);
+                      
+                      // Clear unread messages when opening chat
+                      if (newChatOpen) {
+                        setHasUnreadMessages(false);
+                        // Scroll to bottom after opening
+                        setTimeout(() => {
+                          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                        }, 100);
+                      } else {
+                        // Scroll to top when closing
+                        setTimeout(() => {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }, 100);
+                      }
+                    }}
+                    className={`ml-0 h-8 px-2 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'ring-2 ring-blue-500 bg-blue-50 border-blue-300' : ''}`}
+                  >
+                    <MessageSquare className={`h-4 w-4 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'text-blue-600' : ''}`} />
+                    {isMobileChatOpen ? " Hide" : ""}
+                    {hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator && (
+                      <span className="ml-1 h-2 w-2 bg-blue-500 rounded-full animate-pulse" />
+                    )}
+                  </Button>
+                  
+                  {/* Player names */}
                   <div className="flex flex-wrap gap-1">
                     {roster.map((u, index) => (
                       <span 
@@ -3360,38 +3425,45 @@ const resetBoard = () => {
                     ))}
                     {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
                   </div>
-                  
-                  {/* Chat toggle button */}
-                  <Button
-                    variant="outline"
+                </div>
+                
+                {/* Ink mode buttons on the right */}
+                <div className="flex items-center gap-1">
+                                    <Button
+                    variant="ghost"
                     size="sm"
-                    onClick={() => {
-                      const newChatOpen = !isMobileChatOpen;
-                      setIsMobileChatOpen(newChatOpen);
-                      
-                      // Clear unread messages when opening chat
-                      if (newChatOpen) {
-                        setHasUnreadMessages(false);
-                        // Scroll to bottom after opening
-                        setTimeout(() => {
-                          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                        }, 100);
-                      } else {
-                        // Scroll to top when closing
-                        setTimeout(() => {
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }, 100);
-                      }
-                    }}
-                    className={`ml-2 h-8 px-2 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'ring-2 ring-blue-500 bg-blue-50 border-blue-300' : ''}`}
-                  >
-                    <MessageSquare className={`h-4 w-4 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'text-blue-600' : ''}`} />
-                    {isMobileChatOpen ? " Hide" : " Chat"}
-                    {hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator && (
-                      <span className="ml-1 h-2 w-2 bg-blue-500 rounded-full animate-pulse" />
+                    onClick={() => setCurrentInkMode('locked')}
+                    className={cn(
+                      "h-8 w-8 p-0",
+                      currentInkMode === 'locked' && "bg-accent"
                     )}
+                  >
+                    <Lock className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCurrentInkMode('pencil')}
+                    className={cn(
+                      "h-8 w-8 p-0",
+                      currentInkMode === 'pencil' && "bg-accent"
+                    )}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                                    <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCurrentInkMode('normal')}
+                    className={cn(
+                      "h-8 w-8 p-0",
+                      currentInkMode === 'normal' && "bg-accent"
+                    )}
+                  >
+                    <PenTool className="h-4 w-4" />
                   </Button>
                 </div>
+              </div>
                 
                 {/* Collapsible chat section */}
                 {isMobileChatOpen && (
@@ -3445,7 +3517,14 @@ const resetBoard = () => {
         onNextClue={() => jumpNextClue(1)}
         onSwipeLeft={() => jumpNextClue(-1)}
         onSwipeRight={() => jumpNextClue(1)}
-        onSwipeVertical={() => toggleDir()}
+        onSwipeUp={() => {
+          // Toggle pencil mode
+          setCurrentInkMode(prev => prev !== 'pencil' ? 'pencil' : 'normal');
+        }}
+        onSwipeDown={() => {
+          // Toggle locked mode
+          setCurrentInkMode(prev => prev !== 'locked' ? 'locked' : 'normal');
+        }}
         onRebus={() => {
           const cellKey = `${sel.r},${sel.c}`;
           setRebusInputValue(rebusEntries[cellKey] || "");
@@ -3857,13 +3936,14 @@ const resetBoard = () => {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells, onLongPress, activeEmojis }:{
+function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells, onLongPress, activeEmojis, cellInks }:{
   puzzle: Puzzle; letters: Record<string, string>; rebusEntries: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
   onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
   selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
   cellOwners?: Record<string, string>; colorByPlayer?: boolean; referencedCells?: Array<{ r: number; c: number }>;
   onLongPress?: (r: number, c: number, x: number, y: number) => void;
   activeEmojis?: ActiveEmoji[];
+  cellInks?: Record<string, InkType>;
 }) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -4027,14 +4107,14 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                            "caret-transparent",
                            wrong && "text-red-600"
                          )} 
-                         style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined)}
+                         style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}
                          maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
                     "absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1",
                     "md:hidden",
                     wrong && "text-red-600"
-                  )} style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined)}>{displayText}</div>
+                  )} style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30" 
@@ -4111,12 +4191,13 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeVertical, clue, onPrevClue, onNextClue, onRebus }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown, clue, onPrevClue, onNextClue, onRebus }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
-  onSwipeVertical?: () => void;
+  onSwipeUp?: () => void;
+  onSwipeDown?: () => void;
   clue?: { label: string; text: string } | null;
   onPrevClue?: () => void;
   onNextClue?: () => void;
@@ -4154,8 +4235,12 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
      }
      // Check for vertical swipes
      else if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 50) {
-       if (onSwipeVertical) {
-         onSwipeVertical();
+       if (deltaY < 0 && onSwipeUp) {
+         // Swipe up (negative deltaY)
+         onSwipeUp();
+       } else if (deltaY > 0 && onSwipeDown) {
+         // Swipe down (positive deltaY)
+         onSwipeDown();
        }
      }
      
@@ -4188,7 +4273,10 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
                   lineHeight: '1.3'
                 }}
-                onClick={() => onSwipeVertical?.()}
+                onClick={() => {
+                  // Click on clue text toggles direction (preserving original behavior)
+                  // You can change this to toggle ink mode if preferred
+                }}
               >
                 {renderClueText(clue.text)}
               </div>

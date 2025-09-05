@@ -349,6 +349,8 @@ function ensureColumn(table, column) {
         if (!row) {
             if (table === 'cells' && column === 'owner_user_id') {
                 db.prepare(`ALTER TABLE cells ADD COLUMN owner_user_id TEXT`).run();
+            } else if (table === 'cells' && column === 'ink_type') {
+                db.prepare(`ALTER TABLE cells ADD COLUMN ink_type TEXT DEFAULT 'normal'`).run();
             } else if (table === 'user_puzzle_states' && column === 'owners_json') {
                 db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
             }
@@ -358,6 +360,7 @@ function ensureColumn(table, column) {
     }
 }
 ensureColumn('cells', 'owner_user_id');
+ensureColumn('cells', 'ink_type');
 ensureColumn('user_puzzle_states', 'owners_json');
 
 // in-memory presence only
@@ -472,6 +475,13 @@ function ownersForRoom(roomId) {
     const owners = {};
     for (const row of rows) if (row.owner_user_id) owners[`${row.r},${row.c}`] = row.owner_user_id;
     return owners;
+}
+
+function cellInksForRoom(roomId) {
+    const rows = db.prepare(`SELECT r, c, ink_type FROM cells WHERE room_id = ?`).all(roomId);
+    const inks = {};
+    for (const row of rows) if (row.ink_type) inks[`${row.r},${row.c}`] = row.ink_type;
+    return inks;
 }
 
 function chatsForRoom(roomId, limit = 200) {
@@ -938,6 +948,7 @@ async function snapshot(roomId, userId = null) {
         puzzle: puzzle,
         letters: lettersForRoom(roomId),
         cellOwners: ownersForRoom(roomId),
+        cellInks: cellInksForRoom(roomId),
         chats: chatsForRoom(roomId),
         timerSeconds: timer.elapsedSeconds,
         timerIsRunning: timer.isRunning,
@@ -976,13 +987,14 @@ function commitOp(roomId, type, payload, userId, opId) {
 
         // apply
         if (type === 'set_cell') {
-            const { r, c, val } = payload;
-            logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' seq=${nextSeq}`);
+            const { r, c, val, ink } = payload;
+            logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' ink='${ink}' seq=${nextSeq}`);
             const ownerId = val.trim() ? userId : null; // Only set owner if cell has content
+            const inkType = val.trim() ? (ink || 'normal') : null; // Only set ink if cell has content
             const result = db.prepare(`
-        INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id
-      `).run(roomId, r, c, val, nextSeq, ownerId);
+        INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id, ink_type) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id, ink_type=excluded.ink_type
+      `).run(roomId, r, c, val, nextSeq, ownerId, inkType);
             logger.debug('commitOp', `Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle, source, publishDate } = payload;
@@ -1432,8 +1444,8 @@ wss.on('connection', (ws, req) => {
         if (!client.room) return;
 
         if (msg.type === 'op:set_cell') {
-            const { opId, epoch, r, c, val } = msg;
-            logger.debug('websocket', `Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', room=${client.room}`);
+            const { opId, epoch, r, c, val, ink } = msg;
+            logger.debug('websocket', `Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', ink='${ink}', room=${client.room}`);
             const roomRow = getRoomRow(client.room);
             logger.debug('websocket', `Room row for ${client.room}:`, roomRow);
             if (!roomRow || roomRow.epoch !== epoch) {
@@ -1441,7 +1453,7 @@ wss.on('connection', (ws, req) => {
                 ws.send(JSON.stringify(await snapshot(client.room, client.user?.id)));
                 return;
             }
-            const res = commitOp(client.room, 'set_cell', { r, c, val }, client.user?.id, opId);
+            const res = commitOp(client.room, 'set_cell', { r, c, val, ink: ink || 'normal' }, client.user?.id, opId);
             logger.debug('websocket', `commitOp result:`, res);
             if (res.skipped) return;
 
@@ -1470,7 +1482,7 @@ wss.on('connection', (ws, req) => {
                 logger.error('timer', 'Failed to persist timer after cell change:', e);
             }
 
-            const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, userId: client.user?.id } };
+            const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, ink: ink || 'normal', userId: client.user?.id } };
             logger.debug('websocket', `Broadcasting commit message:`, commit);
             // broadcast to everyone (including sender, for ordered reconciliation)
             broadcast(client.room, commit, ws);
