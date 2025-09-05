@@ -2824,7 +2824,7 @@ const resetBoard = () => {
               <div className="px-2 pt-1 flex-1 min-h-0">
                 <ScrollArea className="h-full">
                   <p 
-                    className="text-foreground text-xl leading-relaxed break-words pr-4 cursor-pointer hover:opacity-80 transition-opacity"
+                    className="clue-text text-foreground text-xl leading-relaxed break-words pr-4 cursor-pointer hover:opacity-80 transition-opacity"
                     style={{
                       fontSize: 'clamp(1.125rem, 2.5vw, 1.5rem)', // Responsive sizing: 18px to 24px
                       lineHeight: '1.4'
@@ -4019,7 +4019,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
             {/* Clue content */}
             <div className="flex-1 min-w-0">
               <div 
-                className="text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words"
+                className="clue-text text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words"
                 style={{
                   fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
                   lineHeight: '1.3'
@@ -4112,7 +4112,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }:{ puzzle: Puzzle; dir: D
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="flex-1">{(puzzle.clues as any)[dir][s.num]}</span>
+              <span className="clue-text flex-1">{(puzzle.clues as any)[dir][s.num]}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
