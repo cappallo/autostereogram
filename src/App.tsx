@@ -521,6 +521,7 @@ export default function App() {
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
   const [letters, setLetters] = useState<Record<string, string>>({});
+  const [shouldMoveToFirstAcross, setShouldMoveToFirstAcross] = useState(false);
   const [rebusPopupOpen, setRebusPopupOpen] = useState(false);
   const [rebusInputValue, setRebusInputValue] = useState("");
   const [sel, setSel] = useState({ r: 0, c: 0 });
@@ -848,6 +849,10 @@ const trailPopToPrev = () => {
             // Don't reset timer here - only reset on explicit user actions
             setIsLoading(false);
             console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
+            
+            // Trigger cursor movement to first across clue after puzzle is loaded
+            setShouldMoveToFirstAcross(true);
+            
             return;
           }
           if (msg.type === "commit") {
@@ -1049,6 +1054,10 @@ else if (msg.type === "timer_sync") {
             
             // Reset solve log when new puzzle is received
             solveLoggedRef.current = null;
+            
+            // Trigger cursor movement to first across clue when new puzzle is loaded
+            setShouldMoveToFirstAcross(true);
+            
             // Mark state as loaded when puzzle is received
             setIsLoading(false);
             console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
@@ -1381,6 +1390,26 @@ else if (msg.type === "timer_sync") {
     send({ type: "cursor", from: selfId, r, c, dir: d }); 
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
   }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters]);
+  
+  const moveToFirstAcrossClue = useCallback(() => {
+    if (!puzzle) {
+      return;
+    }
+    const acrossStarts = startsForDir(puzzle, "across");
+    if (acrossStarts.length > 0) {
+      const sortedStarts = acrossStarts.sort((a, b) => a.num - b.num);
+      const firstAcross = sortedStarts[0];
+      move(firstAcross.r, firstAcross.c, "across");
+    }
+  }, [puzzle, move]);
+
+  // Effect to trigger cursor movement when puzzle is loaded and shouldMoveToFirstAcross is true
+  useEffect(() => {
+    if (shouldMoveToFirstAcross && puzzle) {
+      moveToFirstAcrossClue();
+      setShouldMoveToFirstAcross(false);
+    }
+  }, [shouldMoveToFirstAcross, puzzle, moveToFirstAcrossClue]);
   
   const smartMove = useCallback((r: number, c: number) => { 
     if (!puzzle) return;
