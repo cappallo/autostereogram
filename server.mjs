@@ -1541,10 +1541,10 @@ wss.on('connection', (ws, req) => {
             broadcast(client.room, msg, ws);
 
             // Start timer on move if not already running and puzzle not solved
-            const roomTimer = getRoomTimer(client.room);
-            if (!roomTimer.isRunning) {
-                startRoomTimer(client.room);
-            }
+            // const roomTimer = getRoomTimer(client.room);
+            // if (!roomTimer.isRunning) {
+            //     startRoomTimer(client.room);
+            // }
 
             return;
         }
