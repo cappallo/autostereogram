@@ -3023,16 +3023,6 @@ const resetBoard = () => {
                           const inRoster = !!roster.find(u => u.id === uid);
                           if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
                         }
-                        // const key = `${r},${c}`;
-                        // if (occupied.has(key)) {
-                        //   const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
-                        //   if (nav) {
-                        //     if (nav.dir !== dir) setDir(nav.dir);
-                        //     move(nav.r, nav.c);
-                        //     return;
-                        //   }
-                        // }
-                        // Default behavior
                         smartMove(r, c);
                       }}
                       onType={onCellInput}
@@ -3188,16 +3178,6 @@ const resetBoard = () => {
                       const inRoster = !!roster.find(u => u.id === uid);
                       if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
                     }
-                    // const key = `${r},${c}`;
-                    // if (occupied.has(key)) {
-                    //   const nav = findNextEmptyCell(puzzle, letters, r, c, dir, occupied);
-                    //   if (nav) {
-                    //     if (nav.dir !== dir) setDir(nav.dir);
-                    //     move(nav.r, nav.c, nav.dir);
-                    //     return;
-                    //   }
-                    // }
-                    // Default behavior
                     smartMove(r, c);
                   }}
                   onType={onCellInput}
@@ -3517,6 +3497,7 @@ const resetBoard = () => {
         onNextClue={() => jumpNextClue(1)}
         onSwipeLeft={() => jumpNextClue(-1)}
         onSwipeRight={() => jumpNextClue(1)}
+        toggleDir={toggleDir}
         onSwipeUp={() => {
           // Toggle pencil mode
           setCurrentInkMode(prev => prev !== 'pencil' ? 'pencil' : 'normal');
@@ -4191,7 +4172,7 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   );
 }
 
-function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown, clue, onPrevClue, onNextClue, onRebus }: {
+function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown, clue, onPrevClue, onNextClue, onRebus, toggleDir }: {
   onKeyInput: (key: string) => void;
   onBackspace: () => void;
   onSwipeLeft?: () => void;
@@ -4202,6 +4183,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
   onPrevClue?: () => void;
   onNextClue?: () => void;
   onRebus?: () => void;
+  toggleDir?: () => void;
 }) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -4273,10 +4255,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
                   lineHeight: '1.3'
                 }}
-                onClick={() => {
-                  // Click on clue text toggles direction (preserving original behavior)
-                  // You can change this to toggle ink mode if preferred
-                }}
+                onClick={toggleDir}
               >
                 {renderClueText(clue.text)}
               </div>
