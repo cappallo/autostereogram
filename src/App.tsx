@@ -3965,7 +3965,6 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
           return (
             <div key={i} className={cn(
               "relative text-center align-middle select-none",
-              cell.circled ? "circled-cell" : "",
               cell.block ? "bg-black" : "",
               inWord && !cell.block && "",
               directionBorders,
@@ -4048,6 +4047,21 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                       </div>
                     );
                   })}
+                  {/* Circle overlay for circled cells */}
+                  {cell.circled && (
+                    <div 
+                      className="absolute pointer-events-none z-20"
+                      style={{
+                        top: '0px',
+                        left: '0px',
+                        right: '0px',
+                        bottom: '0px',
+                        borderRadius: '45%',
+                        border: '1px solid color-mix(in srgb, var(--color-primary) 65%, transparent)',
+                        backgroundColor: 'transparent'
+                      }}
+                    />
+                  )}
                   {/* Star overlay for clues with unpaired leading asterisk */}
                   {starredCells.has(`${cell.r},${cell.c}`) && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
