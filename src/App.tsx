@@ -536,6 +536,21 @@ export default function App() {
     localStorage.setItem("bossword-room", room);
   }, [room]);
 
+  // Load previous rooms from localStorage on mount
+  useEffect(() => {
+    const savedPreviousRooms = localStorage.getItem('bossword-previous-rooms');
+    if (savedPreviousRooms) {
+      try {
+        const rooms = JSON.parse(savedPreviousRooms);
+        if (Array.isArray(rooms)) {
+          setPreviousRooms(rooms);
+        }
+      } catch (e) {
+        // Ignore invalid JSON
+      }
+    }
+  }, []);
+
   // Reset timer when room changes (no persistence)
   const prevRoomRef = useRef(room);
   useEffect(() => {
@@ -620,6 +635,7 @@ export default function App() {
   // Centralized flag to control unread message indicator visibility
   const [showUnreadIndicator, _setShowUnreadIndicator] = useState(true);
   const [newRoomName, setNewRoomName] = useState("");
+  const [previousRooms, setPreviousRooms] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
@@ -2505,9 +2521,16 @@ const resetBoard = () => {
 
   const handleChangeRoom = () => {
     if (newRoomName.trim()) {
-      setRoom(newRoomName.trim());
+      const roomName = newRoomName.trim();
+      setRoom(roomName);
       setShowChangeRoomDialog(false);
       setNewRoomName("");
+      
+      // Save to previous rooms (avoid duplicates and limit to 5 most recent)
+      const updatedPreviousRooms = [roomName, ...previousRooms.filter(r => r !== roomName)].slice(0, 5);
+      setPreviousRooms(updatedPreviousRooms);
+      localStorage.setItem('bossword-previous-rooms', JSON.stringify(updatedPreviousRooms));
+      
       // Reset dirty clues when changing rooms
       dirtyCluesRef.current = [];
       dirtyResumeRef.current = null;
@@ -3537,6 +3560,38 @@ const resetBoard = () => {
                 }
               }}
             />
+            {/* Show previous rooms */}
+            {previousRooms.filter(roomName => roomName !== room).length > 0 && (
+              <div className="space-y-2">
+                <div className="text-sm font-medium">Recent rooms:</div>
+                <div className="flex flex-wrap gap-2">
+                  {previousRooms.filter(roomName => roomName !== room).map((roomName) => (
+                    <Button
+                      key={roomName}
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setRoom(roomName);
+                        setShowChangeRoomDialog(false);
+                        setNewRoomName("");
+                        
+                        // Save to previous rooms (avoid duplicates and limit to 5 most recent)
+                        const updatedPreviousRooms = [roomName, ...previousRooms.filter(r => r !== roomName)].slice(0, 5);
+                        setPreviousRooms(updatedPreviousRooms);
+                        localStorage.setItem('bossword-previous-rooms', JSON.stringify(updatedPreviousRooms));
+                        
+                        // Reset dirty clues when changing rooms
+                        dirtyCluesRef.current = [];
+                        dirtyResumeRef.current = null;
+                        visitedRef.current = [];
+                      }}
+                    >
+                      {roomName}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowChangeRoomDialog(false)}>
