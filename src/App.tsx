@@ -3856,8 +3856,8 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                width: `${cellSize}px`,
                height: `${cellSize}px`,
                backgroundColor: cell.block ? 'var(--color-block)' : (
-                 inWord && !cell.block ? 'var(--color-cell-background-highlight)' : 
-                 isReferenced && !cell.block ? 'rgba(59, 130, 246, 0.1)' : // Light blue shade for referenced cells
+                 inWord && !cell.block ? 'var(--color-cell-background-selected)' : // Selected word background
+                 isReferenced && !cell.block ? 'var(--color-cell-background-highlight)' : // Highlighted background for referenced cells
                  'var(--color-cell-background)'
                ),
                // Apply thin grid lines using the centralized styling to all cells
