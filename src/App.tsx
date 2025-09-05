@@ -4838,7 +4838,7 @@ function EmojiPicker({ position, onEmojiSelect, onClose }: {
 }) {
   if (!position) return null;
 
-  const emojis = ['👍', '❓', '😂', '❤️'];
+  const emojis = ['👍', '❓', '😂', '😡'];
   
   // Calculate constrained position to keep picker on screen
   const pickerWidth = 144; // 2 * 64px (w-16) + 1 * 4px (gap) + 2 * 8px (p-2)
