@@ -65,168 +65,168 @@ function randomName() {
 // Generate consistent room name based on IP address
 function roomNameForIP(ipAddress) {
     const roomNames = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
-    
+
     // Create hash from IP address
     const hash = createHash('sha256').update(ipAddress).digest('hex');
-    
+
     // Convert first 8 characters of hash to integer and use as index
     const hashInt = parseInt(hash.substring(0, 8), 16);
     const index = hashInt % roomNames.length;
-    
+
     return roomNames[index];
 }
 
 // Helper functions for parsePuz
 function numberGrid(grid, rows, cols) {
-  let num = 1;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cell = grid[r * cols + c];
-      if (cell.block) continue;
-      
-      const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
-      const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
-      const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
-      const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
-      
-      if ((needsAcross && hasAcross) || (needsDown && hasDown)) {
-        cell.num = num++;
-      }
+    let num = 1;
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const cell = grid[r * cols + c];
+            if (cell.block) continue;
+
+            const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
+            const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
+            const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
+            const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
+
+            if ((needsAcross && hasAcross) || (needsDown && hasDown)) {
+                cell.num = num++;
+            }
+        }
     }
-  }
-  return grid;
+    return grid;
 }
 
 function startsForDir(grid, rows, cols, dir) {
-  const starts = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cell = grid[r * cols + c];
-      if (cell.block || !cell.num) continue;
-      
-      if (dir === "across") {
-        const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
-        const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
-        if (needsAcross && hasAcross) {
-          starts.push({ r, c, num: cell.num });
+    const starts = [];
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const cell = grid[r * cols + c];
+            if (cell.block || !cell.num) continue;
+
+            if (dir === "across") {
+                const needsAcross = c === 0 || grid[r * cols + (c - 1)].block;
+                const hasAcross = c < cols - 1 && !grid[r * cols + (c + 1)].block;
+                if (needsAcross && hasAcross) {
+                    starts.push({ r, c, num: cell.num });
+                }
+            } else {
+                const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
+                const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
+                if (needsDown && hasDown) {
+                    starts.push({ r, c, num: cell.num });
+                }
+            }
         }
-      } else {
-        const needsDown = r === 0 || grid[(r - 1) * cols + c].block;
-        const hasDown = r < rows - 1 && !grid[(r + 1) * cols + c].block;
-        if (needsDown && hasDown) {
-          starts.push({ r, c, num: cell.num });
-        }
-      }
     }
-  }
-  return starts;
+    return starts;
 }
 
 // parsePuz function for parsing .puz files
 function parsePuz(buf) {
-  const bytes = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  const dec = new TextDecoder("latin1");
+    const bytes = new Uint8Array(buf);
+    const dv = new DataView(buf);
+    const dec = new TextDecoder("latin1");
 
-  // helper: does an extra section start at `off`?
-  const looksLikeExtraAt = (off) => {
-    if (off + 8 > bytes.length) return false;
-    for (let i = 0; i < 4; i++) {
-      const b = bytes[off + i];
-      if (b < 0x41 || b > 0x5A) return false; // A–Z only
+    // helper: does an extra section start at `off`?
+    const looksLikeExtraAt = (off) => {
+        if (off + 8 > bytes.length) return false;
+        for (let i = 0; i < 4; i++) {
+            const b = bytes[off + i];
+            if (b < 0x41 || b > 0x5A) return false; // A–Z only
+        }
+        const len = dv.getUint16(off + 4, true);
+        const end = off + 8 + len;
+        return end <= bytes.length; // payload fits
+    };
+
+    // Basic header sanity
+    const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
+    if (magic !== "ACROSS&DOWN") {
+        throw new Error("Not a .puz file (missing ACROSS&DOWN)");
     }
-    const len = dv.getUint16(off + 4, true);
-    const end = off + 8 + len;
-    return end <= bytes.length; // payload fits
-  };
 
-  // Basic header sanity
-  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
-  if (magic !== "ACROSS&DOWN") {
-    throw new Error("Not a .puz file (missing ACROSS&DOWN)");
-  }
+    const cols = bytes[0x2C];
+    const rows = bytes[0x2D];
+    const nClues = dv.getUint16(0x2E, true);
 
-  const cols = bytes[0x2C];
-  const rows = bytes[0x2D];
-  const nClues = dv.getUint16(0x2E, true);
+    if (!rows || !cols) throw new Error("Invalid .puz dimensions");
 
-  if (!rows || !cols) throw new Error("Invalid .puz dimensions");
+    // Read solution + state boards
+    let off = 0x34;
+    const boardLen = rows * cols;
 
-  // Read solution + state boards
-  let off = 0x34;
-  const boardLen = rows * cols;
+    const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+    off += boardLen;
 
-  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
-  off += boardLen;
+    // Player state exists but is irrelevant for parsing shape/meta; skip it.
+    off += boardLen;
 
-  // Player state exists but is irrelevant for parsing shape/meta; skip it.
-  off += boardLen;
+    // Read the NUL-terminated strings: title, author, copyright, clues..., notes
+    const readCString = () => {
+        let end = off;
+        while (end < bytes.length && bytes[end] !== 0x00) end++;
+        const s = dec.decode(bytes.subarray(off, end));
+        off = end + 1; // consume NUL
+        return s;
+    };
 
-  // Read the NUL-terminated strings: title, author, copyright, clues..., notes
-  const readCString = () => {
-    let end = off;
-    while (end < bytes.length && bytes[end] !== 0x00) end++;
-    const s = dec.decode(bytes.subarray(off, end));
-    off = end + 1; // consume NUL
-    return s;
-  };
+    const title = readCString();
+    const author = readCString();
+    const copyright = readCString();
 
-  const title = readCString();
-  const author = readCString();
-  const copyright = readCString();
+    const clueStrings = [];
+    for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
 
-  const clueStrings = [];
-  for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
+    let notes = "";
+    if (bytes[off] === 0x00) {
+        // explicit empty notepad present
+        off += 1;
+    } else if (!looksLikeExtraAt(off)) {
+        // real notepad string present
+        notes = readCString();
+    } // else: notepad omitted entirely; leave notes = ""
 
-  let notes = "";
-  if (bytes[off] === 0x00) {
-    // explicit empty notepad present
-    off += 1;
-  } else if (!looksLikeExtraAt(off)) {
-    // real notepad string present
-    notes = readCString();
-  } // else: notepad omitted entirely; leave notes = ""
-
-  // Build initial grid from solution string ('.' = block)
-  const grid = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ch = solStr[r * cols + c];
-      const block = ch === ".";
-      grid.push({ r, c, block, sol: block ? undefined : ch });
+    // Build initial grid from solution string ('.' = block)
+    const grid = [];
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const ch = solStr[r * cols + c];
+            const block = ch === ".";
+            grid.push({ r, c, block, sol: block ? undefined : ch });
+        }
     }
-  }
 
-  // Assign numbers
-  const numbered = numberGrid(grid, rows, cols);
+    // Assign numbers
+    const numbered = numberGrid(grid, rows, cols);
 
-  // Build clues object
-  const clues = { across: {}, down: {} };
-  const acrossStarts = startsForDir(numbered, rows, cols, "across");
-  const downStarts = startsForDir(numbered, rows, cols, "down");
-  
-  let clueIndex = 0;
-  for (const start of acrossStarts) {
-    if (clueIndex < clueStrings.length) {
-      clues.across[start.num] = clueStrings[clueIndex++];
+    // Build clues object
+    const clues = { across: {}, down: {} };
+    const acrossStarts = startsForDir(numbered, rows, cols, "across");
+    const downStarts = startsForDir(numbered, rows, cols, "down");
+
+    let clueIndex = 0;
+    for (const start of acrossStarts) {
+        if (clueIndex < clueStrings.length) {
+            clues.across[start.num] = clueStrings[clueIndex++];
+        }
     }
-  }
-  for (const start of downStarts) {
-    if (clueIndex < clueStrings.length) {
-      clues.down[start.num] = clueStrings[clueIndex++];
+    for (const start of downStarts) {
+        if (clueIndex < clueStrings.length) {
+            clues.down[start.num] = clueStrings[clueIndex++];
+        }
     }
-  }
 
-  return {
-    title,
-    author,
-    copyright,
-    rows,
-    cols,
-    grid: numbered,
-    clues,
-    notes
-  };
+    return {
+        title,
+        author,
+        copyright,
+        rows,
+        cols,
+        grid: numbered,
+        clues,
+        notes
+    };
 }
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
@@ -408,32 +408,32 @@ async function createRoomIfMissing(roomId) {
     if (!row) {
         const epoch = randomUUID();
         const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
-        
+
         try {
             // Try to fetch today's LA Times Mini
             logger.info('room-creation', `Fetching today's LA Times Mini for new room: ${roomId}`);
-            
+
             // Check cache first
             let puzzleData = getCachedPuzzle('latm', today);
-            
+
             if (!puzzleData) {
                 // Download using shared function
                 puzzleData = await downloadPuzzleWithXwordDl('latm', today);
             }
-            
+
             // Parse the puzzle data
             const puzzle = parsePuz(puzzleData);
             const processedPuzzle = processEmojiInPuzzle(puzzle);
-            
+
             logger.info('room-creation', `Successfully loaded LA Times Mini: ${processedPuzzle.title}`);
-            
+
             db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
                 .run(roomId, epoch, JSON.stringify(processedPuzzle), now, 'latm', today, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '');
-                
+
         } catch (error) {
             // Fallback to empty demo puzzle if LA Times Mini fetch fails
             logger.warn('room-creation', `Failed to fetch LA Times Mini, falling back to demo puzzle: ${error.message}`);
-            
+
             const rows = 9, cols = 10;
             const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
                 r: Math.floor(i / cols),
@@ -453,7 +453,7 @@ async function createRoomIfMissing(roomId) {
             db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date) VALUES (?, ?, 0, ?, ?, ?, ?)`)
                 .run(roomId, epoch, JSON.stringify(emptyPuzzle), now, 'demo', today);
         }
-        
+
         row = getRoomRow(roomId);
     }
     return row;
@@ -478,7 +478,7 @@ function chatsForRoom(roomId, limit = 200) {
     const chats = db.prepare(`SELECT chat_id as id, user_id as "from", text, at
                      FROM chats WHERE room_id = ?
                      ORDER BY at ASC LIMIT ?`).all(roomId, limit);
-    
+
     // Reconstruct name field by looking up display names from users table
     return chats.map(chat => {
         let name = 'Player'; // default fallback
@@ -569,9 +569,9 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     const { keepRunning = false, broadcast: shouldBroadcast = true } = opts;
     const roomTimer = getRoomTimer(roomId);
     const puzzleId = getPuzzleIdForRoom(roomId);
-    
+
     logger.debug('timer', `syncTimerToMaxAmongPresent: roomId=${roomId}, puzzleId=${puzzleId}`);
-    
+
     if (!puzzleId) {
         logger.debug('timer', `No puzzleId found for room ${roomId}, returning current timer`);
         return roomTimer;
@@ -587,14 +587,14 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     const roomRow = getRoomRow(roomId);
     const source = roomRow?.source;
     const publishDate = roomRow?.publish_date;
-    
+
     // Collect all present user IDs
     const presentUserIds = [];
     for (const c of roomSet(roomId)) {
         const uid = c.user?.id || c.id;
         presentUserIds.push(uid);
     }
-    
+
     logger.debug('timer', `Present users: ${presentUserIds.join(', ')}`);
 
     // First, check the solves table for completed puzzles
@@ -602,11 +602,11 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
         try {
             const solveStmt = db.prepare('SELECT seconds, participants_ids FROM solves WHERE source = ? AND date = ?');
             const solveResults = solveStmt.all(source, publishDate);
-            
+
             for (const solve of solveResults) {
                 const participants = JSON.parse(solve.participants_ids || '[]');
                 logger.debug('timer', `Found solve with ${solve.seconds}s, participants: ${participants.join(', ')}`);
-                
+
                 // Check if any present user was a participant in this solve
                 const hasParticipant = presentUserIds.some(uid => participants.includes(uid));
                 if (hasParticipant && solve.seconds > maxSeconds) {
@@ -637,13 +637,13 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     } else {
         updateRoomTimer(roomId, maxSeconds, false, null);
     }
-    
+
     // Only persist timer data if we found a meaningful timer value (> 0)
     // This prevents overwriting existing timer progress with 0 when loading incomplete puzzles
     if (maxSeconds > 0) {
         persistTimerForAllPresentUsers(roomId, maxSeconds);
     }
-    
+
     if (shouldBroadcast) {
         broadcast(roomId, {
             type: 'timer_sync',
@@ -717,7 +717,7 @@ function getCachedPuzzle(source, date) {
     `).get(source, date);
 
     if (!cached) return null;
-    
+
     // Convert Buffer to ArrayBuffer for DataView compatibility
     const buffer = cached.file_data;
     if (buffer instanceof Buffer) {
@@ -758,20 +758,20 @@ function downloadPuzzleWithXwordDl(source, date) {
             stdio: ['pipe', 'pipe', 'pipe'],
             cwd: process.cwd()
         });
-        
+
         let errorData = '';
-        
+
         child.stderr.on('data', (data) => {
             errorData += data.toString();
         });
-        
+
         child.on('close', async (code) => {
             if (code === 0) {
                 try {
                     // Find the downloaded .puz file
                     const files = fs.readdirSync('.');
                     const puzzleFile = files.find(file => file.endsWith('.puz') && file.includes(date.replace(/-/g, '')));
-                    
+
                     if (puzzleFile) {
                         const puzzleData = fs.readFileSync(puzzleFile);
                         // Cache the puzzle
@@ -789,7 +789,7 @@ function downloadPuzzleWithXwordDl(source, date) {
                 reject(new Error(`Failed to download puzzle: ${errorData || 'Unknown error'}`));
             }
         });
-        
+
         child.on('error', (err) => {
             reject(new Error(`xword-dl process error: ${err.message}`));
         });
@@ -826,7 +826,50 @@ function updateRoomTimer(roomId, elapsedSeconds, isRunning, startTime = null) {
     `).run(elapsedSeconds, isRunning ? 1 : 0, startTime, now, roomId);
 }
 
+// Check if puzzle has been solved by checking the solves table for present users
+function isPuzzleSolved(roomId) {
+    const roomRow = getRoomRow(roomId);
+    if (!roomRow || !roomRow.source || !roomRow.publish_date) return false;
+
+    try {
+        const source = roomRow.source;
+        const publishDate = roomRow.publish_date;
+
+        // Get present user IDs (or just the specific user if provided)
+        const userIds = Array.from(roomSet(roomId)).map(c => c.user?.id || c.id);
+
+        // Check if any present user has solved this puzzle
+        const solveStmt = db.prepare('SELECT participants_ids FROM solves WHERE source = ? AND date = ?');
+        const solveResults = solveStmt.all(source, publishDate);
+
+        for (const solve of solveResults) {
+            try {
+                const participants = JSON.parse(solve.participants_ids || '[]');
+                // Check if any of the specified users was a participant in this solve
+                const hasParticipant = userIds.some(uid => participants.includes(uid));
+                if (hasParticipant) {
+                    logger.debug('solve', `Puzzle ${source} ${publishDate} already solved by user(s): ${userIds.join(', ')}`);
+                    return true;
+                }
+            } catch (parseErr) {
+                logger.error('solve', 'Error parsing participants_ids:', parseErr);
+            }
+        }
+
+        return false; // No solve found for present users
+    } catch (e) {
+        logger.error('solve', 'Error checking if puzzle is solved:', e);
+        return false;
+    }
+}
+
 function startRoomTimer(roomId) {
+    // Don't start timer if puzzle is already solved by any present user
+    if (isPuzzleSolved(roomId)) {
+        logger.debug('timer', `Not starting timer for room ${roomId}: puzzle already solved`);
+        return false;
+    }
+
     const timer = getRoomTimer(roomId);
     if (!timer.isRunning) {
         const now = Date.now();
@@ -957,7 +1000,7 @@ function commitOp(roomId, type, payload, userId, opId) {
 
                         // Persist the *actual* current timer on the puzzle we are leaving
                         const roomTimerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
-                        
+
                         // Only save timer if it's meaningful (> 0), otherwise don't overwrite existing timer
                         saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, roomTimerSeconds > 0 ? roomTimerSeconds : undefined);
                     } catch (e) {
@@ -1056,9 +1099,9 @@ server.on('request', async (req, res) => {
                         'Content-Type': 'application/octet-stream',
                         'Content-Length': contentLength
                     });
-                    
+
                     // Convert ArrayBuffer to Buffer for res.end()
-                    const responseBuffer = cachedPuzzle instanceof ArrayBuffer ? 
+                    const responseBuffer = cachedPuzzle instanceof ArrayBuffer ?
                         Buffer.from(cachedPuzzle) : cachedPuzzle;
                     res.end(responseBuffer);
 
@@ -1068,7 +1111,7 @@ server.on('request', async (req, res) => {
                 // Use shared download function
                 try {
                     const puzzleData = await downloadPuzzleWithXwordDl(source, date);
-                    
+
                     res.writeHead(200, {
                         'Content-Type': 'application/octet-stream',
                         'Content-Length': puzzleData.length
@@ -1081,7 +1124,7 @@ server.on('request', async (req, res) => {
                                   VALUES(?,?,?,?)`)
                             .run(randomUUID(), String(source), String(date), Date.now());
                     } catch { }
-                    
+
                     res.writeHead(500, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({
                         error: downloadError.message
@@ -1101,22 +1144,22 @@ server.on('request', async (req, res) => {
     if (req.method === 'GET' && parsedUrl.pathname === '/api/room-for-ip') {
         try {
             // Get client IP address, handling proxies
-            let clientIP = req.connection.remoteAddress || 
-                          req.socket.remoteAddress || 
-                          (req.connection.socket ? req.connection.socket.remoteAddress : null);
-            
+            let clientIP = req.connection.remoteAddress ||
+                req.socket.remoteAddress ||
+                (req.connection.socket ? req.connection.socket.remoteAddress : null);
+
             // Handle IPv6-mapped IPv4 addresses
             if (clientIP && clientIP.startsWith('::ffff:')) {
                 clientIP = clientIP.substring(7);
             }
-            
+
             // Fallback for localhost/development
             if (!clientIP || clientIP === '127.0.0.1' || clientIP === '::1') {
                 clientIP = '127.0.0.1';
             }
-            
+
             const roomName = roomNameForIP(clientIP);
-            
+
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ room: roomName, ip: clientIP }));
         } catch (e) {
@@ -1132,15 +1175,15 @@ server.on('request', async (req, res) => {
             const { user_id, source, month } = parsedUrl.query || {};
             const where = [];
             const params = [];
-            
+
             // For user_id filtering, we need to check if the user is in participants_ids
-            if (user_id) { 
+            if (user_id) {
                 where.push(`json_extract(participants_ids, '$') LIKE '%' || ? || '%'`);
                 params.push(String(user_id));
             }
             if (source) { where.push(`source = ?`); params.push(String(source)); }
             if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
-            
+
             const sql = `
               SELECT solve_id as id, room_id, epoch, source, date, seconds, at, participants_ids
               FROM solves
@@ -1148,7 +1191,7 @@ server.on('request', async (req, res) => {
               ORDER BY at DESC
               LIMIT 1000`;
             const rows = db.prepare(sql).all(...params);
-            
+
             // Reconstruct participants with names from users table
             const processedRows = await Promise.all(rows.map(async row => {
                 let participants = null;
@@ -1167,7 +1210,7 @@ server.on('request', async (req, res) => {
                         participants = null;
                     }
                 }
-                
+
                 // For backward compatibility, include user_id and name from first participant
                 const firstParticipant = participants && participants[0];
                 return {
@@ -1177,7 +1220,7 @@ server.on('request', async (req, res) => {
                     participants
                 };
             }));
-            
+
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ solves: processedRows }));
         } catch (e) {
@@ -1336,9 +1379,9 @@ wss.on('connection', (ws, req) => {
             // Determine user name: check database first, then generate if needed
             let userName = 'Player';
             const userId = user?.id || client.id;
-            
+
             logger.debug('[hello]', `Processing hello for userId: ${userId}`);
-            
+
             const savedName = await loadUserDisplayName(userId);
             if (savedName && savedName.trim()) {
                 userName = savedName.trim();
@@ -1357,7 +1400,7 @@ wss.on('connection', (ws, req) => {
                 color: user?.color,
                 ts: Date.now()
             };
-            
+
             logger.debug('[hello]', `Final client.user: ${JSON.stringify(client.user)}`);
 
             // Remove client from previous room if they were in one
@@ -1496,6 +1539,13 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'cursor') {
             msg.room = client.room;
             broadcast(client.room, msg, ws);
+
+            // Start timer on move if not already running and puzzle not solved
+            const roomTimer = getRoomTimer(client.room);
+            if (!roomTimer.isRunning) {
+                startRoomTimer(client.room);
+            }
+
             return;
         }
 
@@ -1508,7 +1558,7 @@ wss.on('connection', (ws, req) => {
                 if (client.user?.id && client.user?.name) {
                     await saveUserDisplayName(client.user.id, client.user.name);
                 }
-                
+
                 db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, text, at)
                 VALUES(?,?,?,?,?)`)
                     .run(chatId, client.room, client.user?.id || null,
@@ -1563,7 +1613,7 @@ wss.on('connection', (ws, req) => {
                 const roomRow = getRoomRow(roomId);
                 const epoch = String(msg.epoch || roomRow?.epoch || '');
                 const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
-                
+
                 // Extract participant IDs from participants array
                 let participantIds = [];
                 if (msg.participants && Array.isArray(msg.participants)) {
@@ -1574,7 +1624,7 @@ wss.on('connection', (ws, req) => {
                 if (!participantIds.includes(currentUserId)) {
                     participantIds.push(currentUserId);
                 }
-                
+
                 // Save user display names to users table
                 if (msg.participants && Array.isArray(msg.participants)) {
                     for (const participant of msg.participants) {
@@ -1583,7 +1633,7 @@ wss.on('connection', (ws, req) => {
                         }
                     }
                 }
-                
+
                 db.prepare(`INSERT INTO solves(
                               solve_id, room_id, epoch, source, date, seconds, at, participants_ids
                             ) VALUES (?,?,?,?,?,?,?,?)`)
@@ -1677,7 +1727,7 @@ wss.on('connection', (ws, req) => {
                 name: client.user?.name || 'Anonymous',
                 timestamp: Date.now()
             };
-            
+
             // Broadcast emoji to all clients in the room
             broadcast(client.room, emojiMessage);
             return;
