@@ -49,6 +49,54 @@ function renderClueText(text: string): React.ReactNode {
   });
 }
 
+// Helper function to check if a clue starts with an unpaired asterisk
+function hasUnpairedLeadingAsterisk(text: string): boolean {
+  if (!text.startsWith('*')) return false;
+  
+  // Check if it's part of a markdown pattern
+  if (text.startsWith('**')) return false; // Bold markdown
+  
+  // Find the next asterisk after the first one
+  const nextAsterisk = text.indexOf('*', 1);
+  if (nextAsterisk === -1) return true; // No closing asterisk found
+  
+  // Check if there's any non-whitespace content between the asterisks
+  const contentBetween = text.slice(1, nextAsterisk).trim();
+  if (contentBetween === '') return true; // Empty content means unpaired
+  
+  // If there's content and it forms a valid italic pattern, it's paired
+  return false;
+}
+
+// Helper function to get cells that should have star overlays
+function getStarredCells(puzzle: Puzzle): Set<string> {
+  const starredCells = new Set<string>();
+  
+  // Check across clues
+  Object.entries(puzzle.clues.across).forEach(([numStr, text]) => {
+    if (hasUnpairedLeadingAsterisk(text)) {
+      const num = parseInt(numStr);
+      const cell = puzzle.grid.find(c => c.num === num);
+      if (cell) {
+        starredCells.add(`${cell.r},${cell.c}`);
+      }
+    }
+  });
+  
+  // Check down clues
+  Object.entries(puzzle.clues.down).forEach(([numStr, text]) => {
+    if (hasUnpairedLeadingAsterisk(text)) {
+      const num = parseInt(numStr);
+      const cell = puzzle.grid.find(c => c.num === num);
+      if (cell) {
+        starredCells.add(`${cell.r},${cell.c}`);
+      }
+    }
+  });
+  
+  return starredCells;
+}
+
 // Haptic feedback utility
 const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
   if ('vibrate' in navigator) {
@@ -3740,6 +3788,9 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   
+  // Calculate starred cells for clues with unpaired leading asterisks
+  const starredCells = useMemo(() => getStarredCells(puzzle), [puzzle]);
+  
   // Calculate responsive cell size based on screen width and grid dimensions
   const maxGridWidth = typeof window !== 'undefined'
   ? Math.min(window.innerWidth - 8, 600)  // expanded width to fill more screen space
@@ -3942,6 +3993,17 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                       </div>
                     );
                   })}
+                  {/* Star overlay for clues with unpaired leading asterisk */}
+                  {starredCells.has(`${cell.r},${cell.c}`) && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
+                      <span 
+                        className="text-yellow-400/30"
+                        style={{ fontSize: `${cellSize * 0.8}px` }}
+                      >
+                        ⭐
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
             </div>

@@ -167,6 +167,6 @@
 
 /* keep Libre Franklin for grid; swap clue text only */
 .clue-text {
-  font-family: "Inter", "Source Sans 3", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  font-family: "Roboto Flex", "Inter", "Source Sans 3", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
   line-height: 1.35;
 }
