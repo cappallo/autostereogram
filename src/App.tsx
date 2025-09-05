@@ -26,6 +26,7 @@ import { nanoid } from "nanoid";
 import { clsx } from "clsx";
 import { cn } from "@/lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "./lib/crosswordStyles";
+import EmojiPickerReact, { EmojiStyle } from "emoji-picker-react";
 
 // Helper function to render basic Markdown formatting (bold and italics) in clue text
 function renderClueText(text: string): React.ReactNode {
@@ -4831,15 +4832,78 @@ function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:st
   );
 }
 
+// Custom hook for managing emoji preferences
+function useCustomEmojis() {
+  const defaultEmojis = ['👍', '❓', '😂', '❤️'];
+  const [customEmojis, setCustomEmojis] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('bossword-custom-emojis');
+      return stored ? JSON.parse(stored) : defaultEmojis;
+    } catch {
+      return defaultEmojis;
+    }
+  });
+
+  const updateEmoji = useCallback((index: number, newEmoji: string) => {
+    const updated = [...customEmojis];
+    updated[index] = newEmoji;
+    setCustomEmojis(updated);
+    localStorage.setItem('bossword-custom-emojis', JSON.stringify(updated));
+  }, [customEmojis]);
+
+  return { customEmojis, updateEmoji };
+}
+
+// Emoji selection dialog component using emoji-picker-react
+function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onEmojiSelect: (emoji: string) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md max-h-[80vh] p-0 z-[100]">
+        <DialogHeader className="p-4 pb-0">
+          <DialogTitle>Choose an Emoji</DialogTitle>
+        </DialogHeader>
+        <div className="p-4 overflow-hidden">
+          {open && (
+            <EmojiPickerReact
+              onEmojiClick={(emojiData) => {
+                onEmojiSelect(emojiData.emoji);
+                onOpenChange(false);
+              }}
+              width={350}
+              height={400}
+              searchDisabled={false}
+              skinTonesDisabled={false}
+              previewConfig={{
+                showPreview: false
+              }}
+              lazyLoadEmojis={true}
+              autoFocusSearch={false}
+              emojiStyle={EmojiStyle.NATIVE}
+            />
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function EmojiPicker({ position, onEmojiSelect, onClose }: {
   position: { x: number; y: number } | null;
   onEmojiSelect: (emoji: string) => void;
   onClose: () => void;
 }) {
+  const { customEmojis, updateEmoji } = useCustomEmojis();
+  const [showEmojiDialog, setShowEmojiDialog] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
+  const [longPressTimer, setLongPressTimer] = useState<NodeJS.Timeout | null>(null);
+  const [isLongPress, setIsLongPress] = useState(false);
+
   if (!position) return null;
 
-  const emojis = ['👍', '❓', '😂', '😡'];
-  
   // Calculate constrained position to keep picker on screen
   const pickerWidth = 144; // 2 * 64px (w-16) + 1 * 4px (gap) + 2 * 8px (p-2)
   const pickerHeight = 144; // 2 * 64px (h-16) + 1 * 4px (gap) + 2 * 8px (p-2)
@@ -4849,6 +4913,45 @@ function EmojiPicker({ position, onEmojiSelect, onClose }: {
   const centeredX = position.x - halfWidth;
   const constrainedX = Math.max(8, Math.min(centeredX, window.innerWidth - pickerWidth - 8));
   const constrainedY = Math.max(8, Math.min(position.y - 60, window.innerHeight - pickerHeight - 8));
+
+  const handleMouseDown = (index: number) => {
+    setIsLongPress(false);
+    const timer = setTimeout(() => {
+      setIsLongPress(true);
+      setSelectedSlot(index);
+      setShowEmojiDialog(true);
+    }, 500); // 500ms for long press
+    setLongPressTimer(timer);
+  };
+
+  const handleMouseUp = (emoji: string) => {
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      setLongPressTimer(null);
+    }
+    
+    // Only trigger emoji select if it wasn't a long press
+    if (!isLongPress) {
+      onEmojiSelect(emoji);
+      onClose();
+    }
+    setIsLongPress(false);
+  };
+
+  const handleTouchStart = (index: number) => {
+    handleMouseDown(index);
+  };
+
+  const handleTouchEnd = (emoji: string) => {
+    handleMouseUp(emoji);
+  };
+
+  const handleEmojiDialogSelect = (newEmoji: string) => {
+    if (selectedSlot !== null) {
+      updateEmoji(selectedSlot, newEmoji);
+      setSelectedSlot(null);
+    }
+  };
 
   return (
     <>
@@ -4866,19 +4969,40 @@ function EmojiPicker({ position, onEmojiSelect, onClose }: {
           top: `${constrainedY}px`,
         }}
       >
-        {emojis.map((emoji) => (
+        {customEmojis.map((emoji, index) => (
           <button
-            key={emoji}
-            className="w-16 h-16 text-3xl hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors flex items-center justify-center border border-border"
-            onClick={() => {
-              onEmojiSelect(emoji);
-              onClose();
+            key={index}
+            className="w-16 h-16 text-3xl hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors flex items-center justify-center border border-border select-none"
+            onMouseDown={() => handleMouseDown(index)}
+            onMouseUp={() => handleMouseUp(emoji)}
+            onMouseLeave={() => {
+              if (longPressTimer) {
+                clearTimeout(longPressTimer);
+                setLongPressTimer(null);
+              }
+              setIsLongPress(false);
+            }}
+            onTouchStart={() => handleTouchStart(index)}
+            onTouchEnd={() => handleTouchEnd(emoji)}
+            onTouchCancel={() => {
+              if (longPressTimer) {
+                clearTimeout(longPressTimer);
+                setLongPressTimer(null);
+              }
+              setIsLongPress(false);
             }}
           >
             {emoji}
           </button>
         ))}
       </div>
+
+      {/* Emoji Selection Dialog */}
+      <EmojiSelectionDialog
+        open={showEmojiDialog}
+        onOpenChange={setShowEmojiDialog}
+        onEmojiSelect={handleEmojiDialogSelect}
+      />
     </>
   );
 }
