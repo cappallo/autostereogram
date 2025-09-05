@@ -1989,6 +1989,10 @@ else if (msg.type === "timer_sync") {
     const saved = localStorage.getItem('bossword-color-by-player');
     return saved === null ? true : saved === 'true';
   });
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('bossword-sound-enabled');
+    return saved === null ? true : saved === 'true';
+  });
 
   // Determine if color by player should actually be applied
   const shouldColorByPlayer = useMemo(() => {
@@ -2012,6 +2016,10 @@ else if (msg.type === "timer_sync") {
   useEffect(() => {
     localStorage.setItem('bossword-color-by-player', colorByPlayer.toString());
   }, [colorByPlayer]);
+
+  useEffect(() => {
+    localStorage.setItem('bossword-sound-enabled', soundEnabled.toString());
+  }, [soundEnabled]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -2395,36 +2403,38 @@ else if (msg.type === "timer_sync") {
             console.error('Failed to log solve:', err);
           }
           
-          // Play fanfare audio based on day of week
-          try {
-            let fanfareFile = '/fanfare.mp3'; // default fallback
-            
-            // Try to determine day of week from puzzle date
-            if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
-              const puzzleDate = new Date(date + 'T00:00:00');
-              if (!isNaN(puzzleDate.getTime())) {
-                const dayOfWeek = puzzleDate.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
-                // Map to fanfare files: Monday=1, Tuesday=2, ..., Sunday=7
-                const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
-                fanfareFile = `/fanfare${fanfareNumber}.mp3`;
+          // Play fanfare audio based on day of week (if sound is enabled)
+          if (soundEnabled) {
+            try {
+              let fanfareFile = '/fanfare.mp3'; // default fallback
+              
+              // Try to determine day of week from puzzle date
+              if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
+                const puzzleDate = new Date(date + 'T00:00:00');
+                if (!isNaN(puzzleDate.getTime())) {
+                  const dayOfWeek = puzzleDate.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+                  // Map to fanfare files: Monday=1, Tuesday=2, ..., Sunday=7
+                  const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
+                  fanfareFile = `/fanfare${fanfareNumber}.mp3`;
+                }
               }
+              
+              const audio = new Audio(fanfareFile);
+              audio.volume = 0.7; // Set volume to 70%
+              audio.play().catch(err => {
+                console.log('Audio playback failed:', err);
+                // Fallback to default fanfare if specific one fails
+                if (fanfareFile !== '/fanfare.mp3') {
+                  try {
+                    const fallbackAudio = new Audio('/fanfare.mp3');
+                    fallbackAudio.volume = 0.7;
+                    fallbackAudio.play().catch(() => {});
+                  } catch {}
+                }
+              });
+            } catch (err) {
+              console.log('Audio creation failed:', err);
             }
-            
-            const audio = new Audio(fanfareFile);
-            audio.volume = 0.7; // Set volume to 70%
-            audio.play().catch(err => {
-              console.log('Audio playback failed:', err);
-              // Fallback to default fanfare if specific one fails
-              if (fanfareFile !== '/fanfare.mp3') {
-                try {
-                  const fallbackAudio = new Audio('/fanfare.mp3');
-                  fallbackAudio.volume = 0.7;
-                  fallbackAudio.play().catch(() => {});
-                } catch {}
-              }
-            });
-          } catch (err) {
-            console.log('Audio creation failed:', err);
           }
         }
         
@@ -2753,7 +2763,19 @@ const resetBoard = () => {
                           <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
                         </div>
                       </div>
-
+                      
+                      {/* Sound toggle */}
+                      <div
+                        className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                        onClick={() => setSoundEnabled(!soundEnabled)}
+                        role="menuitemcheckbox"
+                        aria-checked={soundEnabled}
+                      >
+                        <span>Sound</span>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="ml-2" />
+                        </div>
+                      </div>
 
                       {/* Autocheck toggle */}
                       <div
