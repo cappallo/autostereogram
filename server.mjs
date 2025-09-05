@@ -289,7 +289,6 @@ CREATE TABLE IF NOT EXISTS chats (
   chat_id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
   user_id TEXT,
-  name TEXT NOT NULL,
   text TEXT NOT NULL,
   at INTEGER NOT NULL
 );
@@ -476,9 +475,24 @@ function ownersForRoom(roomId) {
 }
 
 function chatsForRoom(roomId, limit = 200) {
-    return db.prepare(`SELECT chat_id as id, user_id as "from", name, text, at
+    const chats = db.prepare(`SELECT chat_id as id, user_id as "from", text, at
                      FROM chats WHERE room_id = ?
                      ORDER BY at ASC LIMIT ?`).all(roomId, limit);
+    
+    // Reconstruct name field by looking up display names from users table
+    return chats.map(chat => {
+        let name = 'Player'; // default fallback
+        if (chat.from) {
+            const user = db.prepare('SELECT display_name FROM users WHERE user_id = ?').get(chat.from);
+            if (user) {
+                name = user.display_name;
+            }
+        }
+        return {
+            ...chat,
+            name
+        };
+    });
 }
 
 // Generate unique puzzle identifier from puzzle metadata
@@ -1422,10 +1436,15 @@ wss.on('connection', (ws, req) => {
             // dedup
             const seen = db.prepare(`SELECT 1 FROM chats WHERE chat_id = ?`).get(chatId);
             if (!seen) {
-                db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, name, text, at)
-                VALUES(?,?,?,?,?,?)`)
+                // Save user display name to users table
+                if (client.user?.id && client.user?.name) {
+                    await saveUserDisplayName(client.user.id, client.user.name);
+                }
+                
+                db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, text, at)
+                VALUES(?,?,?,?,?)`)
                     .run(chatId, client.room, client.user?.id || null,
-                        client.user?.name || 'Player', String(msg.text || ''), Number(msg.at) || Date.now());
+                        String(msg.text || ''), Number(msg.at) || Date.now());
             }
             // broadcast to EVERYONE (incl. sender) with authoritative name
             const payload = {
