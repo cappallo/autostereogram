@@ -345,10 +345,10 @@ function allClueStartsReadingOrder(puzzle: Puzzle): Array<{num:number,r:number,c
  */
 const clueId = (num: number, dir: Dir) => `${num}-${dir}` as const;
 
-const readOrderIndex = (puzzle: Puzzle, id: string) => {
-  const base = allClueStartsReadingOrder(puzzle);
-  return base.findIndex(cl => clueId(cl.num, cl.dir) === id);
-};
+// const readOrderIndex = (puzzle: Puzzle, id: string) => {
+//   const base = allClueStartsReadingOrder(puzzle);
+//   return base.findIndex(cl => clueId(cl.num, cl.dir) === id);
+// };
 
 const clueIdOf = (puzzle: Puzzle, r: number, c: number, dir: Dir) => {
   const cl = clueFor(puzzle, r, c, dir);
@@ -1246,12 +1246,17 @@ else if (msg.type === "timer_sync") {
   }, [send]);
 
   const goBackDirty = (eraseAfterMove = false) => {
+    console.log("gobackdirty, visited was:", visitedRef.current);
   if (!puzzle) return false;
   const prevId = trailPopToPrev();
+  console.log("prevId", prevId);
   if (!prevId) return false;
 
   const target = getClueStartById(puzzle, prevId);
+  console.log("target", target);
   if (!target) return false;
+
+  console.log("new visited: ", visitedRef.current);
 
   // Prefer last editable cell for a "back" semantics
   const cell = eraseAfterMove ? lastEditableInClue(puzzle, letters, target) : firstBlankInClue(puzzle, letters, target);
@@ -1373,13 +1378,15 @@ else if (msg.type === "timer_sync") {
     const nextId = clueIdOf(puzzle, r, c, d);
     if (prevId && nextId && prevId !== nextId) {
       // wrap detection: if reading-order index decreases, we wrapped; reset trip
-      const pi = readOrderIndex(puzzle, prevId);
-      const ni = readOrderIndex(puzzle, nextId);
-      if (pi !== -1 && ni !== -1 && ni < pi) {
-        visitedRef.current = [nextId];
-      } else {
+      // const pi = readOrderIndex(puzzle, prevId);
+      // const ni = readOrderIndex(puzzle, nextId);
+      // if (pi !== -1 && ni !== -1 && ni < pi) {
+      //   visitedRef.current = [nextId];
+      // } else {
+      if (visitedRef.current.length > 0 && nextId !== visitedRef.current[visitedRef.current.length - 1]) {
         visitedRef.current.push(nextId);
       }
+      // }
     } else if (nextId && visitedRef.current.length === 0) {
       // first clue in trip
       visitedRef.current = [nextId];
@@ -1556,11 +1563,11 @@ else if (msg.type === "timer_sync") {
     if (delta === -1) {
     if (goBackDirty(false)) return;           // <- walk the trail
     // fall back to read-order previous if trail is empty
-    const curIdx = base.findIndex(cl => clueId(cl.num, cl.dir) === curId);
-    const prevIdx = ( (curIdx === -1 ? 0 : curIdx) - 1 + base.length ) % base.length;
-    const prev = base[prevIdx];
-    const fb = firstBlankIn(prev);
-    move(fb.r, fb.c, prev.dir);
+    // const curIdx = base.findIndex(cl => clueId(cl.num, cl.dir) === curId);
+    // const prevIdx = ( (curIdx === -1 ? 0 : curIdx) - 1 + base.length ) % base.length;
+    // const prev = base[prevIdx];
+    // const fb = firstBlankIn(prev);
+    // move(fb.r, fb.c, prev.dir);
     return;
   }
 
