@@ -2985,6 +2985,7 @@ const resetBoard = () => {
                       onType={onCellInput}
                       onLongPress={(r, c, x, y) => {
                         console.log("setting emoji position:", {r,c,x,y});
+                        triggerHapticFeedback('light');
                         setEmojiPickerPosition({ r, c, x, y });
                       }}
                     />
@@ -3147,6 +3148,7 @@ const resetBoard = () => {
                   }}
                   onType={onCellInput}
                   onLongPress={(r, c, x, y) => {
+                    triggerHapticFeedback('light');
                     setEmojiPickerPosition({ r, c, x, y });
                   }}
                 />
@@ -4861,6 +4863,13 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
   onEmojiSelect: (emoji: string) => void;
 }) {
   const { theme } = useTheme();
+  
+  // Trigger haptic feedback when dialog opens
+  useEffect(() => {
+    if (open) {
+      triggerHapticFeedback('light');
+    }
+  }, [open]);
   
   // Convert theme to emoji-picker-react theme format
   const getEmojiPickerTheme = () => {

@@ -130,11 +130,11 @@
   }
   40% {
     opacity: 1;
-    transform: scale(2) translateY(-5px);
+    transform: scale(2) translateY(-3px);
   }
   100% {
     opacity: 0;
-    transform: scale(2) translateY(-15px);
+    transform: scale(2) translateY(-9px);
   }
 }
 
