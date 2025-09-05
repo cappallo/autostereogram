@@ -505,22 +505,35 @@ function getPuzzleId(puzzle) {
 }
 
 // Save current user's puzzle state
-function saveUserPuzzleState(userId, puzzleId, cells, owners, timerSeconds = 0) {
+function saveUserPuzzleState(userId, puzzleId, cells, owners, timerSeconds = null) {
     if (!userId || !puzzleId) return;
 
     const cellsJson = JSON.stringify(cells || []);
     const ownersJson = JSON.stringify(owners || {});
     const stateId = randomUUID();
 
-    db.prepare(`
-        INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
-        VALUES(?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
-            cells_json = excluded.cells_json,
-            owners_json = excluded.owners_json,
-            timer_seconds = excluded.timer_seconds,
-            last_updated = excluded.last_updated
-    `).run(stateId, userId, puzzleId, cellsJson, ownersJson, timerSeconds, Date.now());
+    if (timerSeconds !== null) {
+        // Update with timer
+        db.prepare(`
+            INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
+            VALUES(?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+                cells_json = excluded.cells_json,
+                owners_json = excluded.owners_json,
+                timer_seconds = excluded.timer_seconds,
+                last_updated = excluded.last_updated
+        `).run(stateId, userId, puzzleId, cellsJson, ownersJson, timerSeconds, Date.now());
+    } else {
+        // Update without touching timer
+        db.prepare(`
+            INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
+            VALUES(?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+                cells_json = excluded.cells_json,
+                owners_json = excluded.owners_json,
+                last_updated = excluded.last_updated
+        `).run(stateId, userId, puzzleId, cellsJson, ownersJson, Date.now());
+    }
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
@@ -624,7 +637,13 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     } else {
         updateRoomTimer(roomId, maxSeconds, false, null);
     }
-    persistTimerForAllPresentUsers(roomId, maxSeconds);
+    
+    // Only persist timer data if we found a meaningful timer value (> 0)
+    // This prevents overwriting existing timer progress with 0 when loading incomplete puzzles
+    if (maxSeconds > 0) {
+        persistTimerForAllPresentUsers(roomId, maxSeconds);
+    }
+    
     if (shouldBroadcast) {
         broadcast(roomId, {
             type: 'timer_sync',
@@ -937,9 +956,10 @@ function commitOp(roomId, type, payload, userId, opId) {
                         const currentOwners = ownersForRoom(roomId);
 
                         // Persist the *actual* current timer on the puzzle we are leaving
-                        const timerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
-
-                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, timerSeconds);
+                        const roomTimerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
+                        
+                        // Only save timer if it's meaningful (> 0), otherwise don't overwrite existing timer
+                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, roomTimerSeconds > 0 ? roomTimerSeconds : undefined);
                     } catch (e) {
                         logger.error('commitOp', 'Error saving current puzzle state:', e);
                     }
