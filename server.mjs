@@ -556,19 +556,67 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     const { keepRunning = false, broadcast: shouldBroadcast = true } = opts;
     const roomTimer = getRoomTimer(roomId);
     const puzzleId = getPuzzleIdForRoom(roomId);
-    if (!puzzleId) return roomTimer;
+    
+    logger.debug('timer', `syncTimerToMaxAmongPresent: roomId=${roomId}, puzzleId=${puzzleId}`);
+    
+    if (!puzzleId) {
+        logger.debug('timer', `No puzzleId found for room ${roomId}, returning current timer`);
+        return roomTimer;
+    }
 
     let maxSeconds = roomTimer.elapsedSeconds || 0;
     // Preserve current running state unless explicitly overridden
     const anyRunning = keepRunning ? true : !!roomTimer.isRunning; // running state is room-level
 
+    logger.debug('timer', `Initial maxSeconds: ${maxSeconds}, anyRunning: ${anyRunning}`);
+
+    // Get room info to check for solved puzzles
+    const roomRow = getRoomRow(roomId);
+    const source = roomRow?.source;
+    const publishDate = roomRow?.publish_date;
+    
+    // Collect all present user IDs
+    const presentUserIds = [];
     for (const c of roomSet(roomId)) {
         const uid = c.user?.id || c.id;
+        presentUserIds.push(uid);
+    }
+    
+    logger.debug('timer', `Present users: ${presentUserIds.join(', ')}`);
+
+    // First, check the solves table for completed puzzles
+    if (source && publishDate) {
+        try {
+            const solveStmt = db.prepare('SELECT seconds, participants_ids FROM solves WHERE source = ? AND date = ?');
+            const solveResults = solveStmt.all(source, publishDate);
+            
+            for (const solve of solveResults) {
+                const participants = JSON.parse(solve.participants_ids || '[]');
+                logger.debug('timer', `Found solve with ${solve.seconds}s, participants: ${participants.join(', ')}`);
+                
+                // Check if any present user was a participant in this solve
+                const hasParticipant = presentUserIds.some(uid => participants.includes(uid));
+                if (hasParticipant && solve.seconds > maxSeconds) {
+                    logger.debug('timer', `Using solve time ${solve.seconds}s (participant present)`);
+                    maxSeconds = solve.seconds;
+                }
+            }
+        } catch (err) {
+            logger.error('timer', 'Error querying solves table:', err);
+        }
+    }
+
+    // Then check timer data for present users in user_puzzle_states
+    for (const uid of presentUserIds) {
         const st = loadUserPuzzleState(uid, puzzleId);
+        logger.debug('timer', `User ${uid}: loaded state timerSeconds=${st?.timerSeconds}`);
         if (st && typeof st.timerSeconds === 'number' && st.timerSeconds > maxSeconds) {
+            logger.debug('timer', `Updating maxSeconds from ${maxSeconds} to ${st.timerSeconds} for user ${uid}`);
             maxSeconds = st.timerSeconds;
         }
     }
+
+    logger.debug('timer', `Final maxSeconds: ${maxSeconds}, setting timer and broadcasting`);
 
     if (anyRunning) {
         const now = Date.now();
