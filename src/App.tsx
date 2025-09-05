@@ -1706,7 +1706,8 @@ else if (msg.type === "timer_sync") {
 
 
     // 3) fallback: your existing reading-order scan (skip current)
-    const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+    // const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+    const curIdx = base.findIndex(cl => cl.num === 1 && cl.dir === 'across');
 
     // Prefer visited-but-dirty in reading order
     for (let step = 1; step < base.length; step++) {
@@ -1724,13 +1725,12 @@ else if (msg.type === "timer_sync") {
       const j = (curIdx + step) % base.length;
       const candidate = base[j];
       const id = clueId(candidate.num, candidate.dir);
-      if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id)) {
+      if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id)) {
         const fb = firstBlankIn(candidate);
         move(fb.r, fb.c, candidate.dir);
         return;
       }
     }
-    return;
   } else if (navMode === 'classic') {
       cancelDirtyResume();
 
