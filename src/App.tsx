@@ -681,7 +681,7 @@ export default function App() {
 const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
 const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
-const [emojiPickerPosition, setEmojiPickerPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
+const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
 
 const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
   const source = src ?? (selectedSource || 'lat');
@@ -3029,7 +3029,7 @@ const resetBoard = () => {
                       onLongPress={(r, c, x, y) => {
                         console.log("setting emoji position:", {r,c,x,y});
                         triggerHapticFeedback('light');
-                        setEmojiPickerPosition({ r, c, x, y });
+                        setQuickActionPosition({ r, c, x, y });
                       }}
                     />
                 </div>
@@ -3183,7 +3183,7 @@ const resetBoard = () => {
                   onType={onCellInput}
                   onLongPress={(r, c, x, y) => {
                     triggerHapticFeedback('light');
-                    setEmojiPickerPosition({ r, c, x, y });
+                    setQuickActionPosition({ r, c, x, y });
                   }}
                 />
             </div>
@@ -3889,25 +3889,25 @@ const resetBoard = () => {
       <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
       
       {/* Emoji Picker */}
-      <EmojiPicker 
-        position={emojiPickerPosition}
+      <QuickAction 
+        position={quickActionPosition}
         onEmojiSelect={(emoji) => {
 
-          if (emojiPickerPosition && wsRef.current) {
+          if (quickActionPosition && wsRef.current) {
             const emojiMessage = {
               type: 'emoji',
               emoji,
-              r: emojiPickerPosition.r,
-              c: emojiPickerPosition.c,
+              r: quickActionPosition.r,
+              c: quickActionPosition.c,
               at: Date.now()
             };
             wsRef.current.send(JSON.stringify(emojiMessage));
 
           }
-          setEmojiPickerPosition(null);
+          setQuickActionPosition(null);
         }}
         onClose={() => {
-          setEmojiPickerPosition(null);
+          setQuickActionPosition(null);
         }}
       />
     </div>
@@ -4925,11 +4925,20 @@ function BarChart({ data, unit, color = "currentColor" }:{ data: Array<{label:st
 
 // Custom hook for managing emoji preferences
 function useCustomEmojis() {
-  const defaultEmojis = ['👍', '❓', '😂', '❤️'];
+  const defaultEmojis = [
+    '❓','🤷🏼','🤔',
+    '👎🏼','👀','👍🏼',
+    '❤️','🎉','😁',
+  ];
   const [customEmojis, setCustomEmojis] = useState<string[]>(() => {
     try {
       const stored = localStorage.getItem('bossword-custom-emojis');
-      return stored ? JSON.parse(stored) : defaultEmojis;
+      const parsed = stored ? JSON.parse(stored) : defaultEmojis;
+      // Ensure we always have 9 emojis, pad with defaults if needed
+      if (parsed.length < 9) {
+        return [...parsed, ...defaultEmojis.slice(parsed.length)].slice(0, 9);
+      }
+      return parsed.slice(0, 9);
     } catch {
       return defaultEmojis;
     }
@@ -5000,7 +5009,7 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
   );
 }
 
-function EmojiPicker({ position, onEmojiSelect, onClose }: {
+function QuickAction({ position, onEmojiSelect, onClose }: {
   position: { x: number; y: number } | null;
   onEmojiSelect: (emoji: string) => void;
   onClose: () => void;
@@ -5014,8 +5023,8 @@ function EmojiPicker({ position, onEmojiSelect, onClose }: {
   if (!position) return null;
 
   // Calculate constrained position to keep picker on screen
-  const pickerWidth = 144; // 2 * 64px (w-16) + 1 * 4px (gap) + 2 * 8px (p-2)
-  const pickerHeight = 144; // 2 * 64px (h-16) + 1 * 4px (gap) + 2 * 8px (p-2)
+  const pickerWidth = 208; // 3 * 64px (w-16) + 2 * 4px (gap) + 2 * 8px (p-2)
+  const pickerHeight = 208; // 3 * 64px (h-16) + 2 * 4px (gap) + 2 * 8px (p-2)
   
   // Center the picker around the touch point, but constrain to screen bounds
   const halfWidth = pickerWidth / 2;
@@ -5072,7 +5081,7 @@ function EmojiPicker({ position, onEmojiSelect, onClose }: {
       
       {/* Emoji picker popup */}
       <div 
-        className="fixed z-50 bg-popover text-popover-foreground rounded-lg shadow-lg border p-2 grid grid-cols-2 gap-1"
+        className="fixed z-50 bg-popover text-popover-foreground rounded-lg shadow-lg border p-2 grid grid-cols-3 gap-1"
         style={{
           left: `${constrainedX}px`,
           top: `${constrainedY}px`,
