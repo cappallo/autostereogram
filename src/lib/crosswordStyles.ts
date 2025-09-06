@@ -69,7 +69,7 @@ export const getLetterStyles = (cellSize: number, isRebus: boolean, colorByPlaye
          ...baseStyles,
          fontFamily: 'Walter Turncoat',
          opacity: 0.25, // Lighter appearance
-         filter: 'blur(0.25px)', // Slight fuzziness
+        //  filter: 'blur(0.25px)', // Slight fuzziness
          fontWeight: '400', // Lighter weight
        };
      default:

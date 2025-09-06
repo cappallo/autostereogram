@@ -3408,39 +3408,39 @@ const resetBoard = () => {
                 </div>
                 
                 {/* Ink mode buttons on the right */}
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0">
                                     <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => setCurrentInkMode('locked')}
                     className={cn(
-                      "h-8 w-8 p-0",
+                      "h-10 w-10 p-0",
                       currentInkMode === 'locked' && "bg-accent"
                     )}
                   >
-                    <Lock className="h-4 w-4" />
+                    <Lock className="h-10 w-10" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => setCurrentInkMode('pencil')}
                     className={cn(
-                      "h-8 w-8 p-0",
+                      "h-10 w-10 p-0",
                       currentInkMode === 'pencil' && "bg-accent"
                     )}
                   >
-                    <Pencil className="h-4 w-4" />
+                    <Pencil className="h-10 w-10" />
                   </Button>
                                     <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => setCurrentInkMode('normal')}
                     className={cn(
-                      "h-8 w-8 p-0",
+                      "h-10 w-10 p-0",
                       currentInkMode === 'normal' && "bg-accent"
                     )}
                   >
-                    <PenTool className="h-4 w-4" />
+                    <PenTool className="h-10 w-10" />
                   </Button>
                 </div>
               </div>
