@@ -2283,7 +2283,7 @@ export default function App() {
       const { r, c } = sel;
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
         const currentLetter = get(r, c);
-        const isOverwriting = currentLetter && currentLetter.trim() !== '';
+        const isOverwriting = currentLetter && currentLetter.trim() !== '' && !(currentInkMode === 'normal' && cellInks[`${r},${c}`] === 'pencil');
 
 
 
@@ -2330,8 +2330,7 @@ export default function App() {
           const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
           const currentWordCells = cellsForWord(puzzle, r, c, dir);
           const isWordCompleted = currentWordCells.every(cell => {
-            const key = `${cell.r},${cell.c}`;
-            return updatedLetters[key] && updatedLetters[key].trim() !== '';
+            return isCellFilledForCompletion(cell.r, cell.c, updatedLetters, currentInkMode, cellInks);
           });
 
           if (isWordCompleted) {
@@ -3601,7 +3600,7 @@ export default function App() {
           onKeyInput={(key: string) => {
             const { r, c } = sel;
             const currentLetter = get(r, c);
-            const isOverwriting = currentLetter && currentLetter.trim() !== '';
+            const isOverwriting = currentLetter && currentLetter.trim() !== '' && !(currentInkMode === 'normal' && cellInks[`${r},${c}`] === 'pencil');
 
             onCellInput(r, c, key);
 
@@ -3645,8 +3644,7 @@ export default function App() {
               const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
               const currentWordCells = cellsForWord(puzzle, r, c, dir);
               const isWordCompleted = currentWordCells.every(cell => {
-                const key = `${cell.r},${cell.c}`;
-                return updatedLetters[key] && updatedLetters[key].trim() !== '';
+                return isCellFilledForCompletion(cell.r, cell.c, updatedLetters, currentInkMode, cellInks);
               });
 
               if (isWordCompleted) {
@@ -4474,6 +4472,32 @@ function cellsForWord(p: Puzzle | null, r: number, c: number, dir: Dir) {
   let startR = r, startC = c; if (dir === "across") { while (startC - 1 >= 0 && !grid[idx(r, startC - 1, cols)].block) startC--; } else { while (startR - 1 >= 0 && !grid[idx(startR - 1, c, cols)].block) startR--; }
   const cells: { r: number; c: number }[] = []; if (dir === "across") { for (let cc = startC; cc < cols && !grid[idx(r, cc, cols)].block; cc++) cells.push({ r, c: cc }); } else { for (let rr = startR; rr < rows && !grid[idx(rr, c, cols)].block; rr++) cells.push({ r: rr, c }); }
   return cells;
+}
+
+function isCellFilledForCompletion(
+  r: number,
+  c: number,
+  letters: Record<string, string>,
+  currentInkMode: string,
+  cellInks: Record<string, string>
+): boolean {
+  const key = `${r},${c}`;
+  const letter = letters[key];
+  
+  // If no letter, cell is not filled
+  if (!letter || letter.trim() === '') {
+    return false;
+  }
+  
+  // If in pencil mode, all filled cells count as filled
+  if (currentInkMode === 'pencil') {
+    return true;
+  }
+  
+  // If in normal mode, only count normal ink cells as filled
+  // Pencil cells should be treated as unfilled for completion purposes
+  const cellInk = cellInks[key];
+  return cellInk !== 'pencil';
 }
 
 function startsForDir(p: Puzzle, dir: Dir) {
