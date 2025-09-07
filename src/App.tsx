@@ -3504,15 +3504,17 @@ export default function App() {
                     {/* Pencil toggle button on the right */}
                     <div className="flex items-center gap-0">
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
+                        size="lg"
                         onClick={() => setCurrentInkMode(currentInkMode === 'pencil' ? 'normal' : 'pencil')}
                         className={cn(
-                          "h-10 w-10 p-0",
-                          currentInkMode === 'pencil' && "bg-accent"
+                          "h-10 w-10 p-0 rounded-lg border-2 transition-all",
+                          currentInkMode === 'pencil'
+                            ? "invert"
+                            : "bg-white hover:bg-accent"
                         )}
                       >
-                        <Pencil className="h-10 w-10" />
+                        <Pencil className="h-5 w-5" />
                       </Button>
                     </div>
                   </div>
