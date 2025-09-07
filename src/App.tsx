@@ -1809,8 +1809,8 @@ export default function App() {
 
 
       // 3) fallback: your existing reading-order scan (skip current)
-      // const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
-      const curIdx = base.findIndex(cl => cl.num === 1 && cl.dir === 'across');
+      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+      // const curIdx = base.findIndex(cl => cl.num === 1 && cl.dir === 'across');
 
       // Prefer visited-but-dirty in reading order
       for (let step = 1; step < base.length; step++) {
@@ -4502,11 +4502,11 @@ function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: numb
   for (const cell of wordCells) {
     const key = `${cell.r},${cell.c}`;
     const hasLetter = letters[key] && letters[key].trim() !== '';
-    
+
     if (!hasLetter) {
       return cell;
     }
-    
+
     // If in normal ink mode, consider pencil cells as blank for navigation
     if (currentInkMode === 'normal' && cellInks && cellInks[key] === 'pencil') {
       return cell;
