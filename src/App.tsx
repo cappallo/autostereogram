@@ -1452,6 +1452,8 @@ export default function App() {
     if (!puzzle) return;
     console.log("move", r, c, effectiveDir);
     const d = effectiveDir ?? dir;
+    const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
+    const nextClueId = clueIdOf(puzzle, r, c, d);
     // Remove the newly selected clue from dirtyClues if present
     // if (puzzle) {
     // const newClue = clueFor(puzzle, r, c, d);
@@ -1476,24 +1478,25 @@ export default function App() {
     // }
     // --- dirty trail bookkeeping ---
     if (navMode === 'dirty') {
-      const prevId = clueIdOf(puzzle, sel.r, sel.c, dir);
-      const nextId = clueIdOf(puzzle, r, c, d);
-      if (prevId && nextId && prevId !== nextId) {
+      if (prevClueId && nextClueId && prevClueId !== nextClueId) {
         // wrap detection: if reading-order index decreases, we wrapped; reset trip
         // const pi = readOrderIndex(puzzle, prevId);
         // const ni = readOrderIndex(puzzle, nextId);
         // if (pi !== -1 && ni !== -1 && ni < pi) {
         //   visitedRef.current = [nextId];
         // } else {
-        if (visitedRef.current.length > 0 && nextId !== visitedRef.current[visitedRef.current.length - 1]) {
-          visitedRef.current.push(nextId);
+        if (visitedRef.current.length > 0 && nextClueId !== visitedRef.current[visitedRef.current.length - 1]) {
+          visitedRef.current.push(nextClueId);
         }
         // }
-      } else if (nextId && visitedRef.current.length === 0) {
+      } else if (nextClueId && visitedRef.current.length === 0) {
         // first clue in trip
-        visitedRef.current = [nextId];
+        visitedRef.current = [nextClueId];
       }
     }
+
+    // Reset ink mode to pen when changing clues
+    if (prevClueId && nextClueId && prevClueId !== nextClueId) { setCurrentInkMode('normal'); }
     setSel({ r, c });
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d });
