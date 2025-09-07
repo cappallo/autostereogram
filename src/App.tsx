@@ -633,6 +633,10 @@ export default function App() {
     const saved = localStorage.getItem('bossword-nav-mode');
     return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
   });
+  const [temporaryPencil, setTemporaryPencil] = useState<boolean>(() => {
+    const saved = localStorage.getItem('bossword-temporary-pencil');
+    return saved === null ? true : saved === 'true';
+  });
   const dirtyCluesRef = useRef<string[]>([]);
   const visitedRef = useRef<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
@@ -1496,12 +1500,12 @@ export default function App() {
     }
 
     // Reset ink mode to pen when changing clues
-    if (prevClueId && nextClueId && prevClueId !== nextClueId) { setCurrentInkMode('normal'); }
+    if (temporaryPencil && prevClueId && nextClueId && prevClueId !== nextClueId) { setCurrentInkMode('normal'); }
     setSel({ r, c });
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
-  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters, temporaryPencil]);
 
   const moveToFirstAcrossClue = useCallback(() => {
     if (!puzzle) {
@@ -2102,6 +2106,11 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('bossword-color-by-player', colorByPlayer.toString());
   }, [colorByPlayer]);
+
+  // Persist temporaryPencil to localStorage
+  useEffect(() => {
+    localStorage.setItem('bossword-temporary-pencil', temporaryPencil.toString());
+  }, [temporaryPencil]);
 
   useEffect(() => {
     localStorage.setItem('bossword-sound-enabled', soundEnabled.toString());
@@ -2860,6 +2869,19 @@ export default function App() {
                         </div>
 
 
+
+                        {/* Temporary pencil toggle */}
+                        <div
+                          className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                          onClick={() => setTemporaryPencil(!temporaryPencil)}
+                          role="menuitemcheckbox"
+                          aria-checked={temporaryPencil}
+                        >
+                          <span>Temporary pencil</span>
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <Switch checked={temporaryPencil} onCheckedChange={setTemporaryPencil} className="ml-2" />
+                          </div>
+                        </div>
 
                         {/* Sound toggle */}
                         <div
