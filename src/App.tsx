@@ -116,7 +116,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, PenTool, Lock, Pencil } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -1607,7 +1607,7 @@ export default function App() {
         const clueIdStr = clueId(clue.num, clueDir);
         return !playerClueIds.has(clueIdStr);
       });
-      
+
       // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
       return filtered.length > 0 ? filtered : clues;
     };
@@ -1618,7 +1618,7 @@ export default function App() {
         const clueIdStr = clueId(clue.num, clue.dir);
         return !playerClueIds.has(clueIdStr);
       });
-      
+
       // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
       return filtered.length > 0 ? filtered : clues;
     };
@@ -1648,9 +1648,9 @@ export default function App() {
       let incomplete = smartCycle.filter(cs =>
         hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
       );
-      
+
       // Filter out clues occupied by other players, unless no other clues exist
-        incomplete = filterOccupiedCluesWithDir(incomplete);
+      incomplete = filterOccupiedCluesWithDir(incomplete);
       if (incomplete.length === 0) return;
 
       // Current clue (dir, num, start)
@@ -1721,13 +1721,13 @@ export default function App() {
         // 2) dirty queue wins: go to the first item, then return
         if (dirtyCluesRef.current.length > 0) {
           // Filter out dirty clues occupied by other players
-           const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
-             return !playerClueIds.has(id);
-           });
-          
+          const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
+            return !playerClueIds.has(id);
+          });
+
           // Use filtered list if it has clues, otherwise use all dirty clues
           const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
-          
+
           // Sort dirtyCluesRef in place based on the specified criteria
           const sortDirtyByBlanks = (dirtyList: string[]) => {
             return dirtyList.sort((idA, idB) => {
@@ -1825,9 +1825,9 @@ export default function App() {
           return !L[key] || L[key].trim() === '';
         });
       });
-      
+
       // Filter out clues occupied by other players, unless no other clues exist
-        cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir);
+      cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir);
       if (cluesWithEmptyCells.length === 0) return;
 
       const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
@@ -1880,9 +1880,9 @@ export default function App() {
             return !L[key] || L[key].trim() === '';
           });
         });
-        
+
         // Filter out clues occupied by other players in the other direction
-          otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir);
+        otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir);
 
         if (otherCluesWithEmptyCells.length > 0) {
           targetDir = otherDir;
@@ -1972,9 +1972,9 @@ export default function App() {
           return !letters[key] || letters[key].trim() === '';
         });
       });
-      
+
       // Filter out clues occupied by other players, unless no other clues exist
-        allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues);
 
       // If no incomplete clues found, fall back to all clues
       if (allClues.length === 0) {
@@ -2006,13 +2006,13 @@ export default function App() {
             downIdx++;
           }
         }
-        
+
         // Apply the same filtering for other players' clues
-          allClues = filterOccupiedCluesWithDir(allClues);
+        allClues = filterOccupiedCluesWithDir(allClues);
       }
     } else {
       // For completed puzzles, still filter out clues occupied by other players
-        allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues);
     }
 
     // Find current clue in the combined list
@@ -3466,40 +3466,18 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Ink mode buttons on the right */}
+                    {/* Pencil toggle button on the right */}
                     <div className="flex items-center gap-0">
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setCurrentInkMode('locked')}
-                        className={cn(
-                          "h-10 w-10 p-0",
-                          currentInkMode === 'locked' && "bg-accent"
-                        )}
-                      >
-                        <Lock className="h-10 w-10" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setCurrentInkMode('pencil')}
+                        onClick={() => setCurrentInkMode(currentInkMode === 'pencil' ? 'normal' : 'pencil')}
                         className={cn(
                           "h-10 w-10 p-0",
                           currentInkMode === 'pencil' && "bg-accent"
                         )}
                       >
                         <Pencil className="h-10 w-10" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setCurrentInkMode('normal')}
-                        className={cn(
-                          "h-10 w-10 p-0",
-                          currentInkMode === 'normal' && "bg-accent"
-                        )}
-                      >
-                        <PenTool className="h-10 w-10" />
                       </Button>
                     </div>
                   </div>
