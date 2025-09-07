@@ -33,17 +33,30 @@ function renderClueText(text: string): React.ReactNode {
   if (!text) return text;
 
   // Split text by markdown patterns while preserving the delimiters
-  const parts = text.split(/(\*\*.*?\*\*|\*.*?\*|_.*?_)/g);
+  // Use stricter patterns to match proper markdown formatting
+  const parts = text.split(/(\*\*[^*\s][^*]*?[^*\s]\*\*|\b\*[^*\s][^*]*?[^*\s]\*\b|\b_[^_\s][^_]*?[^_\s]_\b)/g);
 
   return parts.map((part, index) => {
-    // Bold: **text**
+    // Bold: **text** (must have non-space content)
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
+      const content = part.slice(2, -2);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return <strong key={index}>{content}</strong>;
+      }
     }
-    // Italics: *text* or _text_
-    if ((part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) ||
-      (part.startsWith('_') && part.endsWith('_') && part.length > 2)) {
-      return <em key={index}>{part.slice(1, -1)}</em>;
+    // Italics: *text* (must have non-space content and not be part of a word)
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) {
+      const content = part.slice(1, -1);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return <em key={index}>{content}</em>;
+      }
+    }
+    // Italics: _text_ (must have non-space content and not be part of a word)
+    if (part.startsWith('_') && part.endsWith('_') && part.length > 2) {
+      const content = part.slice(1, -1);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return <em key={index}>{content}</em>;
+      }
     }
     // Regular text
     return part;
