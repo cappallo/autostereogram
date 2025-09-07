@@ -4142,19 +4142,28 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                       {cell.num}
                     </span>
                   )}
-                  {/* Peer badges with highest z-order */}
-                  {peersHere.map((u, index) => (
-                    <span
-                      key={`${u.id}-peer-${index}`}
-                      className="absolute -bottom-1 -right-1 rounded px-1 text-white shadow-sm font-medium z-50"
-                      style={{
-                        backgroundColor: u.id === selfId ? color : u.color,
-                        fontSize: `${Math.max(6, cellSize * 0.2)}px`
-                      }}
-                    >
-                      {initials(u.id === selfId ? name : u.name)}
-                    </span>
-                  ))}
+                  {/* Peer badges with highest z-order - exclude own cursor */}
+                  {peersHere.filter(u => u.id !== selfId).map((u, index) => {
+                    // Position badge based on cursor direction
+                    const cursorDir = u.cursor?.dir || 'across';
+                    const positionClass = cursorDir === 'down'
+                      ? 'absolute -bottom-1 left-1/2 transform -translate-x-1/2' // 3/4 position on bottom edge for down clues
+                      : 'absolute -right-2 top-1/2 transform -translate-y-1/2';   // 3/4 position on right edge for across clues
+
+                    return (
+                      <span
+                        key={`${u.id}-peer-${index}`}
+                        className={`${positionClass} rounded px-1 text-white shadow-sm font-medium z-50`}
+                        style={{
+                          backgroundColor: u.color,
+                          opacity: 0.8,
+                          fontSize: `${Math.max(6, cellSize * 0.2)}px`
+                        }}
+                      >
+                        {initials(u.id === selfId ? name : u.name)}
+                      </span>
+                    );
+                  })}
                   {/* Emoji overlay */}
                   {activeEmojis && (() => {
                     const matchingEmojis = activeEmojis.filter(emoji => emoji.r === cell.r && emoji.c === cell.c);
