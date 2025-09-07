@@ -2155,35 +2155,33 @@ export default function App() {
 
       // Add cross-clue to dirtyClues if it exists, isn't already tracked, and has at least one blank
       // Use post-update letters to check for blanks
-      if (isDirty) {
-        const updatedLetters = { ...letters, [`${r},${c}`]: val };
-        const crossDir = dir === 'across' ? 'down' : 'across';
-        const crossClue = clueFor(puzzle, r, c, crossDir);
+      const updatedLetters = { ...letters, [`${r},${c}`]: val };
+      const crossDir = dir === 'across' ? 'down' : 'across';
+      const crossClue = clueFor(puzzle, r, c, crossDir);
 
-        if (crossClue) {
-          const crossClueCells = cellsForWord(puzzle, crossClue.r, crossClue.c, crossDir);
-          const hasBlank = crossClueCells.some(cell => {
-            const cellKey = keyOf(cell.r, cell.c);
-            const letter = updatedLetters[cellKey];
-            return !letter || letter === ' ';
-          });
+      if (crossClue) {
+        const crossClueCells = cellsForWord(puzzle, crossClue.r, crossClue.c, crossDir);
+        const hasBlank = crossClueCells.some(cell => {
+          const cellKey = keyOf(cell.r, cell.c);
+          const letter = updatedLetters[cellKey];
+          return !letter || letter === ' ';
+        });
 
-          const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
-          const crossClueId = `${crossClueNum}-${crossDir}`;
-          if (val.trim() && hasBlank && !dirtyCluesRef.current.includes(crossClueId)) {
-            dirtyCluesRef.current.push(crossClueId);
-            console.log(`[DEBUG] Cross clue ${crossClueId} is now dirty`);
-          }
-          // dirtyCluesRef.current.sort((a, b) => {
-          //   const aNum = parseInt(a.split('-')[0]);
-          //   const bNum = parseInt(b.split('-')[0]);
-          //   if (aNum === bNum) {
-          //     return a.split('-')[1] < b.split('-')[1] ? -1 : 1;
-          //   }
-          //   return aNum - bNum;
-          // });
-          console.log(`[DEBUG] dirtyCluesRef.current = ${dirtyCluesRef.current}`);
+        const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
+        const crossClueId = `${crossClueNum}-${crossDir}`;
+        if (isDirty && val.trim() && hasBlank && !dirtyCluesRef.current.includes(crossClueId)) {
+          dirtyCluesRef.current.push(crossClueId);
+          console.log(`[DEBUG] Cross clue ${crossClueId} is now dirty`);
         }
+        // dirtyCluesRef.current.sort((a, b) => {
+        //   const aNum = parseInt(a.split('-')[0]);
+        //   const bNum = parseInt(b.split('-')[0]);
+        //   if (aNum === bNum) {
+        //     return a.split('-')[1] < b.split('-')[1] ? -1 : 1;
+        //   }
+        //   return aNum - bNum;
+        // });
+        console.log(`[DEBUG] dirtyCluesRef.current = ${dirtyCluesRef.current}`);
       }
     }
     lastActivityRef.current = Date.now();
