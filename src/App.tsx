@@ -2282,8 +2282,7 @@ export default function App() {
       if (!puzzle || !(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
-        const currentLetter = get(r, c);
-        const isOverwriting = currentLetter && currentLetter.trim() !== '' && !(currentInkMode === 'normal' && cellInks[`${r},${c}`] === 'pencil');
+        const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
 
 
 
@@ -2330,7 +2329,7 @@ export default function App() {
           const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
           const currentWordCells = cellsForWord(puzzle, r, c, dir);
           const isWordCompleted = currentWordCells.every(cell => {
-            return isCellFilledForCompletion(cell.r, cell.c, updatedLetters, currentInkMode, cellInks);
+            return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
           });
 
           if (isWordCompleted) {
@@ -3599,8 +3598,7 @@ export default function App() {
           }}
           onKeyInput={(key: string) => {
             const { r, c } = sel;
-            const currentLetter = get(r, c);
-            const isOverwriting = currentLetter && currentLetter.trim() !== '' && !(currentInkMode === 'normal' && cellInks[`${r},${c}`] === 'pencil');
+            const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
 
             onCellInput(r, c, key);
 
@@ -3644,7 +3642,7 @@ export default function App() {
               const updatedLetters = { ...letters, [`${r},${c}`]: key.toUpperCase() };
               const currentWordCells = cellsForWord(puzzle, r, c, dir);
               const isWordCompleted = currentWordCells.every(cell => {
-                return isCellFilledForCompletion(cell.r, cell.c, updatedLetters, currentInkMode, cellInks);
+                return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
               });
 
               if (isWordCompleted) {
@@ -4474,31 +4472,32 @@ function cellsForWord(p: Puzzle | null, r: number, c: number, dir: Dir) {
   return cells;
 }
 
-function isCellFilledForCompletion(
+// treatPencilAsBlank: when true, pencil cells are treated as blank in normal mode
+function isCellFilled(
   r: number,
   c: number,
   letters: Record<string, string>,
-  currentInkMode: string,
-  cellInks: Record<string, string>
+  treatPencilAsBlank: boolean = false,
+  currentInkMode?: string,
+  cellInks?: Record<string, InkType>
 ): boolean {
   const key = `${r},${c}`;
   const letter = letters[key];
-  
+
   // If no letter, cell is not filled
   if (!letter || letter.trim() === '') {
     return false;
   }
-  
-  // If in pencil mode, all filled cells count as filled
-  if (currentInkMode === 'pencil') {
-    return true;
+
+  // If treatPencilAsBlank is true and we're in normal mode, treat pencil cells as blank
+  if (treatPencilAsBlank && currentInkMode === 'normal' && cellInks?.[key] === 'pencil') {
+    return false;
   }
-  
-  // If in normal mode, only count normal ink cells as filled
-  // Pencil cells should be treated as unfilled for completion purposes
-  const cellInk = cellInks[key];
-  return cellInk !== 'pencil';
+
+  return true;
 }
+
+
 
 function startsForDir(p: Puzzle, dir: Dir) {
   const { rows, cols, grid } = p; const starts: { r: number; c: number; num: number }[] = [];
@@ -4524,15 +4523,7 @@ function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { 
 function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir, currentInkMode?: string, cellInks?: Record<string, string>): { r: number; c: number } | null {
   const wordCells = cellsForWord(p, r, c, dir);
   for (const cell of wordCells) {
-    const key = `${cell.r},${cell.c}`;
-    const hasLetter = letters[key] && letters[key].trim() !== '';
-
-    if (!hasLetter) {
-      return cell;
-    }
-
-    // If in normal ink mode, consider pencil cells as blank for navigation
-    if (currentInkMode === 'normal' && cellInks && cellInks[key] === 'pencil') {
+    if (!isCellFilled(cell.r, cell.c, letters, true, currentInkMode || 'normal', (cellInks || {}) as Record<string, InkType>)) {
       return cell;
     }
   }
