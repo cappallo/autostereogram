@@ -2151,7 +2151,6 @@ export default function App() {
 
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     const currentVal = get(r, c) || '';
-    const isDirty = currentVal && (currentVal !== val); // dirty if letter changed, and not cleared
 
     // Only start timer if the cell value is actually changing and puzzle is not already solved
     if (val !== currentVal) {
@@ -2185,7 +2184,7 @@ export default function App() {
 
         const crossClueNum = parseInt(crossClue.label.split(" ")[0]);
         const crossClueId = `${crossClueNum}-${crossDir}`;
-        if (isDirty && val.trim() && hasBlank && !dirtyCluesRef.current.includes(crossClueId)) {
+        if (val.trim() && val !== currentVal && hasBlank && !dirtyCluesRef.current.includes(crossClueId)) {
           dirtyCluesRef.current.push(crossClueId);
           console.log(`[DEBUG] Cross clue ${crossClueId} is now dirty`);
         }
