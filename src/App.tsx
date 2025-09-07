@@ -2326,7 +2326,7 @@ export default function App() {
             jumpNextClue(1, updatedLetters);
           } else {
             // Word not completed, use comprehensive navigation with peer avoidance
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
 
             if (nextEmpty) {
               // Update direction if it changed
@@ -3641,7 +3641,7 @@ export default function App() {
                 jumpNextClue(1, updatedLetters);
               } else {
                 // Comprehensive navigation with peer avoidance
-                const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
+                const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
 
                 if (nextEmpty) {
                   // Update direction if it changed
@@ -4484,11 +4484,20 @@ function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
 function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { return a.r === b.r && a.c === b.c; }
 
 // Helper to find next blank cell in current word
-function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): { r: number; c: number } | null {
+function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir, currentInkMode?: string, cellInks?: Record<string, string>): { r: number; c: number } | null {
   const wordCells = cellsForWord(p, r, c, dir);
   for (const cell of wordCells) {
     const key = `${cell.r},${cell.c}`;
-    if (!letters[key]) return cell;
+    const hasLetter = letters[key] && letters[key].trim() !== '';
+    
+    if (!hasLetter) {
+      return cell;
+    }
+    
+    // If in normal ink mode, consider pencil cells as blank for navigation
+    if (currentInkMode === 'normal' && cellInks && cellInks[key] === 'pencil') {
+      return cell;
+    }
   }
   return null;
 }
@@ -4519,7 +4528,17 @@ function findNextEmptyCell(
   currentR: number,
   currentC: number,
   currentDir: Dir,
+  currentInkMode?: string,
+  cellInks?: Record<string, string>,
 ): { r: number; c: number; dir: Dir } | null {
+  // Helper function to check if a cell should be considered blank
+  const isCellBlank = (key: string) => {
+    const hasLetter = letters[key] && letters[key].trim() !== '';
+    if (!hasLetter) return true;
+    // If in normal ink mode, consider pencil cells as blank for navigation
+    return currentInkMode === 'normal' && cellInks && cellInks[key] === 'pencil';
+  };
+
   // First, try to find an empty cell in the current word from current position onwards
   const currentWordCells = cellsForWord(p, currentR, currentC, currentDir);
   const currentIndex = currentWordCells.findIndex(cell => cell.r === currentR && cell.c === currentC);
@@ -4527,7 +4546,7 @@ function findNextEmptyCell(
   for (let i = currentIndex + 1; i < currentWordCells.length; i++) {
     const cell = currentWordCells[i];
     const key = `${cell.r},${cell.c}`;
-    if ((!letters[key] || letters[key].trim() === '')) {
+    if (isCellBlank(key)) {
       return { r: cell.r, c: cell.c, dir: currentDir };
     }
   }
@@ -4536,7 +4555,7 @@ function findNextEmptyCell(
   for (let i = 0; i < currentIndex; i++) {
     const cell = currentWordCells[i];
     const key = `${cell.r},${cell.c}`;
-    if ((!letters[key] || letters[key].trim() === '')) {
+    if (isCellBlank(key)) {
       return { r: cell.r, c: cell.c, dir: currentDir };
     }
   }
@@ -4547,7 +4566,7 @@ function findNextEmptyCell(
     // Find the start of the current clue to use for crossing word lookup
     const currentClue = clueFor(p, currentR, currentC, currentDir);
     if (currentClue) {
-      const crossBlank = findNextBlankInWord(p, letters, currentClue.r, currentClue.c, otherDir);
+      const crossBlank = findNextBlankInWord(p, letters, currentClue.r, currentClue.c, otherDir, currentInkMode, cellInks);
       if (crossBlank) {
         return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
       }
@@ -4562,7 +4581,7 @@ function findNextEmptyCell(
     const idx = starts.findIndex(s => s.num === currentClueNum);
     const laterClues = starts.slice(Math.max(0, idx + 1));
     for (const start of laterClues) {
-      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir, currentInkMode, cellInks);
       if (blank) {
         return { r: blank.r, c: blank.c, dir: currentDir };
       }
@@ -4570,7 +4589,7 @@ function findNextEmptyCell(
     // WRAP within the same direction before switching
     const earlierClues = starts.slice(0, Math.max(0, idx));
     for (const start of earlierClues) {
-      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+      const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir, currentInkMode, cellInks);
       if (blank) {
         return { r: blank.r, c: blank.c, dir: currentDir };
       }
@@ -4582,7 +4601,7 @@ function findNextEmptyCell(
   const otherStarts = startsForDir(p, otherDir).sort((a, b) => a.num - b.num);
 
   for (const start of otherStarts) {
-    const blank = findNextBlankInWord(p, letters, start.r, start.c, otherDir);
+    const blank = findNextBlankInWord(p, letters, start.r, start.c, otherDir, currentInkMode, cellInks);
     if (blank) {
       return { r: blank.r, c: blank.c, dir: otherDir };
     }
@@ -4591,7 +4610,7 @@ function findNextEmptyCell(
   // If no empty cells in other direction, wrap back to beginning of current direction
   const currentStarts = startsForDir(p, currentDir).sort((a, b) => a.num - b.num);
   for (const start of currentStarts) {
-    const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
+    const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir, currentInkMode, cellInks);
     if (blank) {
       return { r: blank.r, c: blank.c, dir: currentDir };
     }
