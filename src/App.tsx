@@ -1590,6 +1590,39 @@ export default function App() {
     const L = lettersSnapshot ?? letters;
     const { r, c } = sel;
 
+    // Get list of clueIds that other players are currently on
+    const playerClueIds = new Set<string>();
+    roster.forEach(user => {
+      if (user.cursor) {
+        const userClue = clueFor(puzzle, user.cursor.r, user.cursor.c, user.cursor.dir);
+        if (userClue) {
+          playerClueIds.add(clueId(parseInt(userClue.label.split(" ")[0]), user.cursor.dir));
+        }
+      }
+    });
+
+    // Helper function to filter out clues occupied by other players
+    const filterOccupiedClues = <T extends { num: number }>(clues: T[], clueDir: Dir): T[] => {
+      const filtered = clues.filter(clue => {
+        const clueIdStr = clueId(clue.num, clueDir);
+        return !playerClueIds.has(clueIdStr);
+      });
+      
+      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+      return filtered.length > 0 ? filtered : clues;
+    };
+
+    // Helper function for clues that already have dir property
+    const filterOccupiedCluesWithDir = <T extends { num: number; dir: Dir }>(clues: T[]): T[] => {
+      const filtered = clues.filter(clue => {
+        const clueIdStr = clueId(clue.num, clue.dir);
+        return !playerClueIds.has(clueIdStr);
+      });
+      
+      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+      return filtered.length > 0 ? filtered : clues;
+    };
+
     // Helper to move to the first empty cell of a given clue start (falls back to start)
     const jumpToClueStart = (sr: number, sc: number, sdir: Dir) => {
       const cells = cellsForWord(puzzle, sr, sc, sdir);
@@ -1612,9 +1645,12 @@ export default function App() {
     } else if (navMode === 'cluster') {
       // -------- Regional deterministic cycle --------
       // Build list of incomplete clue IDs (dir+num), in precomputed smart order
-      const incomplete = smartCycle.filter(cs =>
+      let incomplete = smartCycle.filter(cs =>
         hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
       );
+      
+      // Filter out clues occupied by other players, unless no other clues exist
+        incomplete = filterOccupiedCluesWithDir(incomplete);
       if (incomplete.length === 0) return;
 
       // Current clue (dir, num, start)
@@ -1684,9 +1720,17 @@ export default function App() {
 
         // 2) dirty queue wins: go to the first item, then return
         if (dirtyCluesRef.current.length > 0) {
+          // Filter out dirty clues occupied by other players
+           const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
+             return !playerClueIds.has(id);
+           });
+          
+          // Use filtered list if it has clues, otherwise use all dirty clues
+          const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
+          
           // Sort dirtyCluesRef in place based on the specified criteria
-          const sortDirtyByBlanks = () => {
-            dirtyCluesRef.current.sort((idA, idB) => {
+          const sortDirtyByBlanks = (dirtyList: string[]) => {
+            return dirtyList.sort((idA, idB) => {
               const [nStrA, dStrA] = idA.split('-');
               const [nStrB, dStrB] = idB.split('-');
               const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
@@ -1726,8 +1770,8 @@ export default function App() {
             });
           };
 
-          sortDirtyByBlanks();
-          const id = dirtyCluesRef.current[0];             // queue front
+          const sortedDirty = sortDirtyByBlanks([...dirtyToUse]);
+          const id = sortedDirty[0];             // queue front
           const [nStr, dStr] = id.split('-');
           const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
           const fb = firstBlankIn(target);
@@ -1746,7 +1790,7 @@ export default function App() {
         const j = (curIdx + step) % base.length;
         const candidate = base[j];
         const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id)) {
+        if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id) && !playerClueIds.has(id)) {
           const fb = firstBlankIn(candidate);
           move(fb.r, fb.c, candidate.dir);
           return;
@@ -1757,7 +1801,7 @@ export default function App() {
         const j = (curIdx + step) % base.length;
         const candidate = base[j];
         const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id)) {
+        if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id) && !playerClueIds.has(id)) {
           const fb = firstBlankIn(candidate);
           move(fb.r, fb.c, candidate.dir);
           return;
@@ -1774,13 +1818,16 @@ export default function App() {
 
       const currentNum = parseInt(currentClue.label.split(" ")[0]);
       const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
-      const cluesWithEmptyCells = starts.filter(start => {
+      let cluesWithEmptyCells = starts.filter(start => {
         const wcells = cellsForWord(puzzle, start.r, start.c, dir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
           return !L[key] || L[key].trim() === '';
         });
       });
+      
+      // Filter out clues occupied by other players, unless no other clues exist
+        cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir);
       if (cluesWithEmptyCells.length === 0) return;
 
       const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
@@ -1826,13 +1873,16 @@ export default function App() {
         // Switch to the other direction
         const otherDir = dir === "across" ? "down" : "across";
         const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
-        const otherCluesWithEmptyCells = otherStarts.filter(start => {
+        let otherCluesWithEmptyCells = otherStarts.filter(start => {
           const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
           return wcells.some(cell => {
             const key = `${cell.r},${cell.c}`;
             return !L[key] || L[key].trim() === '';
           });
         });
+        
+        // Filter out clues occupied by other players in the other direction
+          otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir);
 
         if (otherCluesWithEmptyCells.length > 0) {
           targetDir = otherDir;
@@ -1922,6 +1972,9 @@ export default function App() {
           return !letters[key] || letters[key].trim() === '';
         });
       });
+      
+      // Filter out clues occupied by other players, unless no other clues exist
+        allClues = filterOccupiedCluesWithDir(allClues);
 
       // If no incomplete clues found, fall back to all clues
       if (allClues.length === 0) {
@@ -1953,7 +2006,13 @@ export default function App() {
             downIdx++;
           }
         }
+        
+        // Apply the same filtering for other players' clues
+          allClues = filterOccupiedCluesWithDir(allClues);
       }
+    } else {
+      // For completed puzzles, still filter out clues occupied by other players
+        allClues = filterOccupiedCluesWithDir(allClues);
     }
 
     // Find current clue in the combined list
@@ -1988,7 +2047,7 @@ export default function App() {
 
 
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current, currentInkMode, setCurrentInkMode]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current, currentInkMode, setCurrentInkMode, roster, selfId]);
 
 
 
