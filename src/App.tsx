@@ -1549,7 +1549,14 @@ export default function App() {
     // If no blank found from clicked position onwards, just move to clicked cell
     move(r, c, dir);
   }, [move, get, puzzle, dir, letters]);
-  const toggleDir = useCallback(() => setDir((d) => (d === "across" ? "down" : "across")), []);
+  const toggleDir = useCallback(() => {
+    const newDir = dir === "across" ? "down" : "across";
+    setDir(newDir);
+    if (puzzle && selfId && send) {
+      send({ type: "cursor", from: selfId, r: sel.r, c: sel.c, dir: newDir });
+      setPersistentCursors((prev) => ({ ...prev, [selfId]: { r: sel.r, c: sel.c, dir: newDir, ts: Date.now() } }));
+    }
+  }, [dir, puzzle, selfId, send, sel.r, sel.c, setPersistentCursors]);
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
@@ -1893,7 +1900,7 @@ export default function App() {
           // When switching direction due to forward wrap, go to first clue
           // When switching direction due to backward wrap, go to last clue
           nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
-          setDir(otherDir);
+          toggleDir();
         } else {
           // No empty cells in other direction, wrap within current direction
           nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
@@ -3073,7 +3080,10 @@ export default function App() {
                         onSelect={(r, c) => {
                           cancelDirtyResume();
                           // Toggle direction if clicking current selection
-                          if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
+                          if (sel.r === r && sel.c === c) {
+                            toggleDir();
+                            return; // Don't call smartMove to avoid overriding the cursor event
+                          }
                           // If the cell is currently occupied by a peer, nudge to the next safe blank
                           // const TTL_MS = 10000, now = Date.now();
                           // const occupied = new Set<string>();
@@ -3228,7 +3238,10 @@ export default function App() {
                     cellInks={cellInks}
                     onSelect={(r, c) => {
                       // Toggle direction if clicking current selection
-                      if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
+                      if (sel.r === r && sel.c === c) {
+                        toggleDir();
+                        return; // Don't call smartMove to avoid overriding the cursor event
+                      }
                       // If the cell is currently occupied by a peer, nudge to the next safe blank
                       // const TTL_MS = 10000, now = Date.now();
                       // const occupied = new Set<string>();
@@ -4147,8 +4160,8 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                     // Position badge based on cursor direction
                     const cursorDir = u.cursor?.dir || 'across';
                     const positionClass = cursorDir === 'down'
-                      ? 'absolute -bottom-1 left-1/2 transform -translate-x-1/2' // 3/4 position on bottom edge for down clues
-                      : 'absolute -right-2 top-1/2 transform -translate-y-1/2';   // 3/4 position on right edge for across clues
+                      ? 'absolute -bottom-1 left-1/2 transform -translate-x-1/2' // 1/2 position on bottom edge for down clues
+                      : 'absolute -right-2 top-1/2 transform -translate-y-1/2';   // 1/2 position on right edge for across clues
 
                     return (
                       <span
