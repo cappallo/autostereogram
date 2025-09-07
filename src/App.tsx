@@ -3075,14 +3075,14 @@ export default function App() {
                           // Toggle direction if clicking current selection
                           if (sel.r === r && sel.c === c) setDir((d) => (d === "across" ? "down" : "across"));
                           // If the cell is currently occupied by a peer, nudge to the next safe blank
-                          const TTL_MS = 10000, now = Date.now();
-                          const occupied = new Set<string>();
-                          for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
-                          for (const [uid, cur] of Object.entries(persistentCursors)) {
-                            if (uid === selfId) continue;
-                            const inRoster = !!roster.find(u => u.id === uid);
-                            if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
-                          }
+                          // const TTL_MS = 10000, now = Date.now();
+                          // const occupied = new Set<string>();
+                          // for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+                          // for (const [uid, cur] of Object.entries(persistentCursors)) {
+                          //   if (uid === selfId) continue;
+                          //   const inRoster = !!roster.find(u => u.id === uid);
+                          //   if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+                          // }
                           smartMove(r, c);
                         }}
                         onType={onCellInput}
@@ -3238,7 +3238,7 @@ export default function App() {
                       //   const inRoster = !!roster.find(u => u.id === uid);
                       //   if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
                       // }
-                      // smartMove(r, c);
+                      smartMove(r, c);
                     }}
                     onType={onCellInput}
                     onLongPress={(r, c, x, y) => {
