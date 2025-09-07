@@ -2251,7 +2251,7 @@ export default function App() {
             jumpNextClue(1, updatedLetters);
           } else {
             // Word not completed, use comprehensive navigation with peer avoidance
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
 
             if (nextEmpty) {
               // Update direction if it changed
@@ -3567,7 +3567,7 @@ export default function App() {
                 jumpNextClue(1, updatedLetters);
               } else {
                 // Comprehensive navigation with peer avoidance
-                const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, occupied);
+                const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir);
 
                 if (nextEmpty) {
                   // Update direction if it changed
@@ -4436,7 +4436,6 @@ function findNextEmptyCell(
   currentR: number,
   currentC: number,
   currentDir: Dir,
-  avoidSet?: Set<string>
 ): { r: number; c: number; dir: Dir } | null {
   // First, try to find an empty cell in the current word from current position onwards
   const currentWordCells = cellsForWord(p, currentR, currentC, currentDir);
@@ -4445,7 +4444,7 @@ function findNextEmptyCell(
   for (let i = currentIndex + 1; i < currentWordCells.length; i++) {
     const cell = currentWordCells[i];
     const key = `${cell.r},${cell.c}`;
-    if ((!letters[key] || letters[key].trim() === '') && !(avoidSet && avoidSet.has(key))) {
+    if ((!letters[key] || letters[key].trim() === '')) {
       return { r: cell.r, c: cell.c, dir: currentDir };
     }
   }
@@ -4454,7 +4453,7 @@ function findNextEmptyCell(
   for (let i = 0; i < currentIndex; i++) {
     const cell = currentWordCells[i];
     const key = `${cell.r},${cell.c}`;
-    if ((!letters[key] || letters[key].trim() === '') && !(avoidSet && avoidSet.has(key))) {
+    if ((!letters[key] || letters[key].trim() === '')) {
       return { r: cell.r, c: cell.c, dir: currentDir };
     }
   }
@@ -4467,10 +4466,7 @@ function findNextEmptyCell(
     if (currentClue) {
       const crossBlank = findNextBlankInWord(p, letters, currentClue.r, currentClue.c, otherDir);
       if (crossBlank) {
-        const k = `${crossBlank.r},${crossBlank.c}`;
-        if (!avoidSet || !avoidSet.has(k)) {
-          return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
-        }
+        return { r: crossBlank.r, c: crossBlank.c, dir: otherDir };
       }
     }
   }
@@ -4485,8 +4481,7 @@ function findNextEmptyCell(
     for (const start of laterClues) {
       const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
       if (blank) {
-        const k = `${blank.r},${blank.c}`;
-        if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
+        return { r: blank.r, c: blank.c, dir: currentDir };
       }
     }
     // WRAP within the same direction before switching
@@ -4494,8 +4489,7 @@ function findNextEmptyCell(
     for (const start of earlierClues) {
       const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
       if (blank) {
-        const k = `${blank.r},${blank.c}`;
-        if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
+        return { r: blank.r, c: blank.c, dir: currentDir };
       }
     }
   }
@@ -4507,8 +4501,7 @@ function findNextEmptyCell(
   for (const start of otherStarts) {
     const blank = findNextBlankInWord(p, letters, start.r, start.c, otherDir);
     if (blank) {
-      const k = `${blank.r},${blank.c}`;
-      if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: otherDir };
+      return { r: blank.r, c: blank.c, dir: otherDir };
     }
   }
 
@@ -4517,8 +4510,7 @@ function findNextEmptyCell(
   for (const start of currentStarts) {
     const blank = findNextBlankInWord(p, letters, start.r, start.c, currentDir);
     if (blank) {
-      const k = `${blank.r},${blank.c}`;
-      if (!avoidSet || !avoidSet.has(k)) return { r: blank.r, c: blank.c, dir: currentDir };
+      return { r: blank.r, c: blank.c, dir: currentDir };
     }
   }
 
