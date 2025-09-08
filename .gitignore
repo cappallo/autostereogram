@@ -30,3 +30,5 @@ prompt.txt
 prompt.json
 database_dump.txt
 puzzle_cache/*
+tools/
+reports/
