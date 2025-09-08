@@ -2758,7 +2758,7 @@ export default function App() {
     );
   } else {
     return (
-      <div 
+      <div
         className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0"
         onTouchStart={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
@@ -4952,22 +4952,79 @@ function CalendarMini({
     const dt = new Date(y, m - 2, 1);
     onMonthChange(dt.toISOString().slice(0, 7));
   };
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const tomorrowMonth = tomorrow.toISOString().slice(0, 7);
+
   const nextMonth = () => {
     const dt = new Date(y, m, 1);
+    const targetMonth = dt.toISOString().slice(0, 7);
+    if (targetMonth <= tomorrowMonth) {
+      onMonthChange(targetMonth);
+    }
+  };
+  const prevYear = () => {
+    const dt = new Date(y - 1, m - 1, 1);
     onMonthChange(dt.toISOString().slice(0, 7));
+  };
+  const nextYear = () => {
+    const dt = new Date(y + 1, m - 1, 1);
+    const targetMonth = dt.toISOString().slice(0, 7);
+    if (targetMonth <= tomorrowMonth) {
+      onMonthChange(targetMonth);
+    } else {
+      // If advancing by year would overshoot, go to current month
+      onMonthChange(tomorrowMonth);
+    }
+  };
+
+  // Check if navigation buttons should be enabled
+  const canGoNextMonth = new Date(y, m, 1).toISOString().slice(0, 7) <= tomorrowMonth;
+  const goToCurrentMonth = () => {
+    const today = new Date();
+    const currentMonth = today.toISOString().slice(0, 7);
+    onMonthChange(currentMonth);
   };
   return (
     <div className="mt-3 rounded-md border">
       <div className="flex items-center justify-between px-3 py-2 text-sm">
-        <button className="px-2 py-1 border rounded" onClick={prevMonth}>‹</button>
-        <div className="font-medium">{first.toLocaleString(undefined, { month: 'long', year: 'numeric' })}</div>
-        <button className="px-2 py-1 border rounded" onClick={nextMonth}>›</button>
+        <div className="flex items-center gap-1">
+          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevMonth}>‹</button>
+          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevYear}>‹‹</button>
+        </div>
+        <button
+          className="font-medium hover:bg-accent hover:text-accent-foreground px-2 py-1 rounded transition-colors cursor-pointer flex flex-col items-center"
+          onClick={goToCurrentMonth}
+          title="Go to current month"
+        >
+          <div className="text-base font-semibold">{first.toLocaleString(undefined, { month: 'long' })}</div>
+          <div className="text-xs text-muted-foreground">{first.getFullYear()}</div>
+        </button>
+        <div className="flex items-center gap-1">
+          <button
+            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
+              }`}
+            onClick={canGoNextMonth ? nextYear : undefined}
+            disabled={!canGoNextMonth}
+          >
+            ››
+          </button>
+          <button
+            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
+              }`}
+            onClick={canGoNextMonth ? nextMonth : undefined}
+            disabled={!canGoNextMonth}
+          >
+            ›
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-7 gap-1 px-3 pb-2 text-xs text-muted-foreground">
         {header.map(h => <div key={h} className="text-center">{h}</div>)}
       </div>
-      <div className="grid grid-cols-7 gap-1 px-3 pb-3">
-        {weeks.flat().map((d, i) => {
+      <div className="grid grid-cols-7 gap-1 px-3 pb-3 min-h-[192px]">
+        {Array.from({ length: 42 }, (_, i) => {
+          const d = weeks.flat()[i];
           const dateStr = d ? `${month}-${String(d).padStart(2, '0')}` : '';
           const fetched = d ? fetchedDates.has(dateStr) : false;
           const started = d ? startedDatesForMe.has(dateStr) : false;
