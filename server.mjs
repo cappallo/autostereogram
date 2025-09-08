@@ -235,6 +235,23 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 const server = http.createServer();
 const wss = new WebSocketServer({ server });
 
+// --- Heartbeat: keep idle WebSocket connections alive -----------------------
+// Many proxies/NATs drop idle TCP/WebSocket connections (~30–60s). We send
+// periodic ping control frames; browsers auto-respond with pong. This is
+// invisible to app-level 'message' handlers and won't affect client idle detection.
+const WS_PING_INTERVAL_MS = Number(process.env.WS_PING_INTERVAL_MS || 25000);
+const __wsHeartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      try { ws.terminate(); } catch {}
+      continue;
+    }
+    ws.isAlive = false;
+    try { ws.ping(); } catch { try { ws.terminate(); } catch {} }
+  }
+}, WS_PING_INTERVAL_MS);
+wss.on('close', () => clearInterval(__wsHeartbeat));
+
 server.listen(PORT, () => {
     logger.info('server', `listening on http://localhost:${PORT}`);
 });
@@ -1379,6 +1396,9 @@ server.on('request', async (req, res) => {
 });
 
 wss.on('connection', (ws, req) => {
+    // Mark each new connection alive and refresh on pong
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
     const client = { id: randomUUID(), ws, room: null, user: null };
 
     ws.on('message', async (data) => {
@@ -1742,6 +1762,12 @@ wss.on('connection', (ws, req) => {
 
             // Broadcast emoji to all clients in the room
             broadcast(client.room, emojiMessage);
+            return;
+        }
+
+        if (msg.type === 'ping') {
+            // Respond to ping with pong to keep connection alive
+            ws.send(JSON.stringify({ type: 'pong' }));
             return;
         }
 
