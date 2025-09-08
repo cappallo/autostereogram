@@ -204,7 +204,7 @@ function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
   return g;
 }
 
-function randomColor(seed: string, _isDark: boolean = false) {
+function randomColor(seed: string) {
   // Define default colors in order: teal, orange, purple, blue, green, indigo
   const defaultColors = [
     '#2563eb', // blue-600
@@ -255,7 +255,7 @@ async function fetchJSON(url: string) {
 async function getFetchDots(source: string, month: string): Promise<Set<string>> {
   try {
     const j = await fetchJSON(`${API_BASE_URL}/api/fetches?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
-    return new Set((j.fetches || []).map((f: any) => f.date));
+    return new Set((j.fetches || []).map((f: { date: string }) => f.date));
   } catch {
     return new Set<string>();
   }
@@ -264,7 +264,7 @@ async function getFetchDots(source: string, month: string): Promise<Set<string>>
 async function getStartedDates(userId: string, source: string, month: string): Promise<Set<string>> {
   try {
     const j = await fetchJSON(`${API_BASE_URL}/api/started?user_id=${encodeURIComponent(userId)}&source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
-    return new Set((j.started || []).map((s: any) => s.date));
+    return new Set((j.started || []).map((s: { date: string }) => s.date));
   } catch {
     return new Set<string>();
   }
@@ -291,7 +291,7 @@ async function getSolvedDatesForMe(userId: string, source: string, month: string
       if (s.date && s.date.startsWith(month) && s.source === source) {
         // Check if current user is in the participants list
         const participants = s.participants || [];
-        const userInSolve = participants.some((p: any) => p.id === userId);
+        const userInSolve = participants.some((p: { id: string }) => p.id === userId);
         if (userInSolve) {
           // Determine if solved solo or with friends based on participants
           const solveType = participants.length > 1 ? 'friends' : 'solo';
@@ -574,7 +574,7 @@ export default function App() {
     if (prev !== room) {
       prevRoomRef.current = room;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [room]);
 
   // Reset state when room changes to avoid showing stale data
@@ -3052,10 +3052,11 @@ export default function App() {
                 <div className="px-2 pt-1 flex-1 min-h-0">
                   <ScrollArea className="h-full">
                     <p
-                      className="clue-text text-foreground text-xl leading-relaxed break-words pr-4 cursor-pointer hover:opacity-80 transition-opacity"
+                      className="clue-text text-foreground text-xl leading-relaxed break-words pr-4 cursor-pointer hover:opacity-80 transition-opacity select-none"
                       style={{
                         fontSize: 'clamp(1.125rem, 2.5vw, 1.5rem)', // Responsive sizing: 18px to 24px
-                        lineHeight: '1.4'
+                        lineHeight: '1.4',
+                        userSelect: 'none'
                       }}
                       onClick={toggleDir}
                     >
@@ -3423,7 +3424,7 @@ export default function App() {
 
                         </AvatarFallback>
                       </Avatar>
-                      {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                      <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
                     </span>
                   ))}
                   {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -3505,7 +3506,7 @@ export default function App() {
                                 {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
                               </AvatarFallback>
                             </Avatar>
-                            {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                            <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
                           </span>
                         ))}
                         {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -4285,6 +4286,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
   ];
 
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
+  const [pressedKey, setPressedKey] = useState<string | null>(null);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     e.stopPropagation();
@@ -4343,10 +4345,11 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
             {/* Clue content */}
             <div className="flex-1 min-w-0">
               <div
-                className="clue-text text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words"
+                className="clue-text text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words select-none"
                 style={{
                   fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
-                  lineHeight: '1.3'
+                  lineHeight: '1.3',
+                  userSelect: 'none'
                 }}
                 onClick={toggleDir}
               >
@@ -4383,10 +4386,30 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
               {rowIndex === 2 && (
                 <Button
                   variant="outline"
-                  className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none"
-                  onClick={() => {
+                  className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none p-0 m-0"
+                  onTouchStart={(e) => {
+                    e.preventDefault();
+                    setPressedKey('...');
+                  }}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    setPressedKey(null);
                     triggerHapticFeedback('light');
                     onRebus?.();
+                  }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setPressedKey('...');
+                  }}
+                  onMouseUp={() => {
+                    setPressedKey(null);
+                  }}
+                  onMouseLeave={() => {
+                    setPressedKey(null);
+                  }}
+                  style={{
+                    transform: pressedKey === '...' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.1s ease-out'
                   }}
                 >
                   <span className="text-2xl select-none">...</span>
@@ -4396,10 +4419,30 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                 <Button
                   key={key}
                   variant="outline"
-                  className="flex-1 h-14 text-xl font-medium min-w-0 select-none"
-                  onClick={() => {
+                  className="flex-1 h-14 text-xl font-medium min-w-0 select-none p-0 m-0"
+                  onTouchStart={(e) => {
+                    e.preventDefault();
+                    setPressedKey(key);
+                  }}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    setPressedKey(null);
                     triggerHapticFeedback('light');
                     onKeyInput(key);
+                  }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setPressedKey(key);
+                  }}
+                  onMouseUp={() => {
+                    setPressedKey(null);
+                  }}
+                  onMouseLeave={() => {
+                    setPressedKey(null);
+                  }}
+                  style={{
+                    transform: pressedKey === key ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.1s ease-out'
                   }}
                 >
                   {key}
@@ -4408,10 +4451,30 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
               {rowIndex === 2 && (
                 <Button
                   variant="outline"
-                  className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none"
-                  onClick={() => {
+                  className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none p-0 m-0"
+                  onTouchStart={(e) => {
+                    e.preventDefault();
+                    setPressedKey('⌫');
+                  }}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    setPressedKey(null);
                     triggerHapticFeedback('medium');
                     onBackspace();
+                  }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setPressedKey('⌫');
+                  }}
+                  onMouseUp={() => {
+                    setPressedKey(null);
+                  }}
+                  onMouseLeave={() => {
+                    setPressedKey(null);
+                  }}
+                  style={{
+                    transform: pressedKey === '⌫' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.1s ease-out'
                   }}
                 >
                   ⌫
@@ -4421,6 +4484,7 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
           ))}
         </div>
       </div>
+
     </div>
   );
 }
@@ -4436,7 +4500,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }: { puzzle: Puzzle; dir: 
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="clue-text flex-1">{renderClueText((puzzle.clues as any)[dir][s.num])}</span>
+              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText((puzzle.clues as any)[dir][s.num])}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
@@ -5354,7 +5418,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   // ───────────────────────────────────────────────────────────────────────────
   type RebusTable = Record<number, string>;
   let rebusIndexBoard: Uint8Array | null = null; // GRBS
-  let rebusTable: RebusTable = {};               // RTBL
+  const rebusTable: RebusTable = {};               // RTBL
   let gext: Uint8Array | null = null;            // GEXT
 
   const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
@@ -5408,7 +5472,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
         const c = i % cols;
         const cell = numbered[i] as any;
         cell.circled = true;   // your original name
-        cell.circle = true;   // compatibility alias some UIs expect
+        // cell.circle = true;   // compatibility alias some UIs expect
         circleMap[`${r},${c}`] = true;
         console.log('Found circled cell at', r, c, 'GEXT value:', gextValue.toString(16));
       }
@@ -5522,7 +5586,7 @@ try {
     console.assert(startsA.length >= 2, "across starts >= 2");
     console.groupEnd();
   }
-} catch (e) {
-  // eslint-disable-next-line no-console
-  console.warn("[crossword] self-tests could not run:", e);
+} catch (error) {
+
+  console.warn("[crossword] self-tests could not run:", error);
 }
