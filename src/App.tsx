@@ -2758,7 +2758,13 @@ export default function App() {
     );
   } else {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0">
+      <div 
+        className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        onTouchCancel={(e) => e.stopPropagation()}
+      >
         <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
           <header className="flex items-center justify-between gap-4 pb-4">
             <div className="flex items-center gap-3">
@@ -4154,15 +4160,48 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                 // Apply thin grid lines using the centralized styling to all cells
                 ...gridLineStyles
               }}
-              onClick={() => !cell.block && handleCellClick(cell.r, cell.c)}
-              onTouchStart={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
-              onTouchMove={handleLongPressMove}
-              onTouchEnd={handleLongPressEnd}
-              onTouchCancel={handleLongPressEnd}
-              onMouseDown={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
-              onMouseMove={handleLongPressMove}
-              onMouseUp={handleLongPressEnd}
-              onMouseLeave={handleLongPressEnd}>
+              onClick={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleCellClick(cell.r, cell.c);
+                }
+              }}
+              onTouchStart={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleLongPressStart(cell.r, cell.c, e);
+                }
+              }}
+              onTouchMove={(e) => {
+                e.stopPropagation();
+                handleLongPressMove(e);
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onTouchCancel={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onMouseDown={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleLongPressStart(cell.r, cell.c, e);
+                }
+              }}
+              onMouseMove={(e) => {
+                e.stopPropagation();
+                handleLongPressMove(e);
+              }}
+              onMouseUp={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onMouseLeave={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}>
               {!cell.block && (
                 <>
                   {/* Use invisible input on mobile, regular input on desktop */}
@@ -4389,17 +4428,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('...');
+                    triggerHapticFeedback('light');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('light');
                     onRebus?.();
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('...');
+                    triggerHapticFeedback('light');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4408,8 +4451,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === '...' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === '...' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   <span className="text-2xl select-none">...</span>
@@ -4422,17 +4465,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="flex-1 h-14 text-xl font-medium min-w-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(key);
+                    triggerHapticFeedback('light');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('light');
                     onKeyInput(key);
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(key);
+                    triggerHapticFeedback('light');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4441,8 +4488,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === key ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === key ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   {key}
@@ -4454,17 +4501,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('⌫');
+                    triggerHapticFeedback('medium');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('medium');
                     onBackspace();
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('⌫');
+                    triggerHapticFeedback('medium');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4473,8 +4524,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === '⌫' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === '⌫' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   ⌫
