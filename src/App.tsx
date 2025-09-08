@@ -574,7 +574,7 @@ export default function App() {
     if (prev !== room) {
       prevRoomRef.current = room;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [room]);
 
   // Reset state when room changes to avoid showing stale data
@@ -5354,7 +5354,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   // ───────────────────────────────────────────────────────────────────────────
   type RebusTable = Record<number, string>;
   let rebusIndexBoard: Uint8Array | null = null; // GRBS
-  let rebusTable: RebusTable = {};               // RTBL
+  const rebusTable: RebusTable = {};               // RTBL
   let gext: Uint8Array | null = null;            // GEXT
 
   const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
@@ -5523,6 +5523,6 @@ try {
     console.groupEnd();
   }
 } catch (e) {
-  // eslint-disable-next-line no-console
+   
   console.warn("[crossword] self-tests could not run:", e);
 }
