@@ -131,12 +131,19 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { useTheme } from "@/lib/theme";
+import { useTheme } from './lib/use-theme';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
-const API_BASE_URL: string = (import.meta as any).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
+interface ImportMeta {
+  env?: {
+    VITE_WS_URL?: string;
+    VITE_API_BASE_URL?: string;
+  };
+}
+
+const WS_URL: string = (import.meta as ImportMeta).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
+const API_BASE_URL: string = (import.meta as ImportMeta).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
 
 type Dir = "across" | "down";
 
@@ -477,7 +484,7 @@ const lastEditableInClue = (puzzle: Puzzle, L: Record<string, string>, cl: { r: 
 // Main App
 
 export default function App() {
-  const { theme: _theme } = useTheme();
+  useTheme(); // Initialize theme context
   // Room + identity
   const [room, setRoom] = useState(() => {
     const url = new URL(window.location.href);
@@ -561,7 +568,7 @@ export default function App() {
         if (Array.isArray(rooms)) {
           setPreviousRooms(rooms);
         }
-      } catch (e) {
+      } catch {
         // Ignore invalid JSON
       }
     }
@@ -653,9 +660,7 @@ export default function App() {
   const dirtyCluesRef = useRef<string[]>([]);
   const visitedRef = useRef<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
-  const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
-  const [showUnreadIndicator, _setShowUnreadIndicator] = useState(true);
   const [newRoomName, setNewRoomName] = useState("");
   const [previousRooms, setPreviousRooms] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState("");
@@ -757,7 +762,9 @@ export default function App() {
       if (ws && ws.readyState === WebSocket.OPEN && wsConnected) {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color, ts: Date.now() } }));
       }
-    } catch { }
+    } catch {
+      // Ignore WebSocket errors
+    }
     setNameBook(prev => ({ ...prev, [selfId]: name.trim() }));
   }, [name, room, selfId, color, wsConnected]);
 
@@ -851,7 +858,7 @@ export default function App() {
             console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
             return;
           }
-          const msgWithRoom = msg as any;
+          const msgWithRoom = msg as WSIncoming & { room?: string };
           if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
             console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
             return;
@@ -1031,7 +1038,7 @@ export default function App() {
           }
 
           else if (msg.type === "user_update") {
-            const { user } = msg as any;
+            const { user } = msg as { user: PresenceUser };
             const serverName = (user.name || "").trim() || "Player";
             setNameBook(prev => ({ ...prev, [user.id]: serverName }));
             setRoster(prev => {
@@ -1060,10 +1067,6 @@ export default function App() {
               if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
                 const toastId = `${m.from}-${m.at}`;
                 setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
-                // Set unread messages flag if chat is closed on mobile
-                if (!isMobileChatOpen) {
-                  setHasUnreadMessages(true);
-                }
                 setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
                 triggerHapticFeedback('light');
                 lastSeenChatAtRef.current = m.at;
@@ -1181,7 +1184,9 @@ export default function App() {
             setIsLoading(false);
             console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
           }
-        } catch { }
+        } catch {
+          // Ignore WebSocket connection errors
+        }
       });
 
       ws.addEventListener("close", (event) => {
@@ -1342,7 +1347,7 @@ export default function App() {
 
   // Timer elapsed is managed in memory only (no persistence)
 
-  const send = useCallback((payload: any) => {
+  const send = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
@@ -2543,7 +2548,9 @@ export default function App() {
                       const fallbackAudio = new Audio('/fanfare.mp3');
                       fallbackAudio.volume = 0.7;
                       fallbackAudio.play().catch(() => { });
-                    } catch { }
+                    } catch {
+                      // Ignore parsing errors
+                    }
                   }
                 });
               } catch (err) {
@@ -2620,7 +2627,9 @@ export default function App() {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: finalName, color, ts: Date.now() } }));
       }
-    } catch { }
+    } catch {
+      // Ignore fetch errors
+    }
   };
 
   const onLoadPuz = async (file: File) => {
@@ -2734,7 +2743,7 @@ export default function App() {
       setShowFetchPuzzleDialog(false);
       setSelectedSource("");
       setSelectedDate("");
-    } catch (error) {
+    } catch {
       alert("Failed to download puzzle. Please check your selection and try again.");
     } finally {
       setIsDownloading(false);
@@ -3195,7 +3204,7 @@ export default function App() {
                                 <div className="mt-4 p-3 bg-green-100/50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-700">
                                   <div className="text-sm font-medium text-green-950 dark:text-green-200 mb-2">Team Effort!</div>
                                   <div className="space-y-1">
-                                    {playerContributions.map((player, _index) => (
+                                    {playerContributions.map((player) => (
                                       <div key={player.id} className="flex justify-between items-center text-sm">
                                         <span className="text-green-950 dark:text-green-300">{player.name}</span>
                                         <span className="font-medium text-green-950 dark:text-green-200">{player.count} cells ({player.pct}%)</span>
@@ -3478,7 +3487,6 @@ export default function App() {
 
                           // Clear unread messages when opening chat
                           if (newChatOpen) {
-                            setHasUnreadMessages(false);
                             // Scroll to bottom after opening
                             setTimeout(() => {
                               window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
@@ -3490,13 +3498,10 @@ export default function App() {
                             }, 100);
                           }
                         }}
-                        className={`ml-0 h-8 px-2 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'ring-2 ring-blue-500 bg-blue-50 border-blue-300' : ''}`}
+                        className={`ml-0 h-8 px-2`}
                       >
-                        <MessageSquare className={`h-4 w-4 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'text-blue-600' : ''}`} />
+                        <MessageSquare className={`h-4 w-4`} />
                         {isMobileChatOpen ? " Hide" : ""}
-                        {hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator && (
-                          <span className="ml-1 h-2 w-2 bg-blue-500 rounded-full animate-pulse" />
-                        )}
                       </Button>
 
                       {/* Player names */}
@@ -4551,7 +4556,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }: { puzzle: Puzzle; dir: 
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText((puzzle.clues as any)[dir][s.num])}</span>
+              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText(puzzle.clues[dir][s.num])}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
@@ -4629,7 +4634,7 @@ function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
   const { cols, grid, clues } = p; if (grid[idx(r, c, cols)].block) return null;
   let rr = r, cc = c; if (dir === "across") { while (cc - 1 >= 0 && !grid[idx(r, cc - 1, cols)].block) cc--; } else { while (rr - 1 >= 0 && !grid[idx(rr - 1, c, cols)].block) rr--; }
   const n = grid[idx(rr, cc, cols)].num; if (!n) return null;
-  return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: (clues as any)[dir][n], r: rr, c: cc, dir: dir, num: n };
+  return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: clues[dir][n], r: rr, c: cc, dir: dir, num: n };
 }
 
 function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { return a.r === b.r && a.c === b.c; }
@@ -5089,7 +5094,7 @@ function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
     (async () => {
       try {
         const j = await fetchJSON('/api/solves');
-        setRows((j.solves || []).map((r: any) => ({ source: r.source, date: r.date, seconds: r.seconds, name: r.name || '' })));
+        setRows((j.solves || []).map((r: { source: string; date: string; seconds: number; name?: string }) => ({ source: r.source, date: r.date, seconds: r.seconds, name: r.name || '' })));
       } catch {
         setRows([]);
       }
@@ -5461,7 +5466,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   };
 
   // Basic header sanity
-  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
+  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/[\0].*/s, "");
   if (magic !== "ACROSS&DOWN") {
     throw new Error("Not a .puz file (missing ACROSS&DOWN)");
   }
@@ -5578,7 +5583,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
       if ((gextValue & CIRCLE_MASK) !== 0) {
         const r = Math.floor(i / cols);
         const c = i % cols;
-        const cell = numbered[i] as any;
+        const cell = numbered[i] as Cell;
         cell.circled = true;   // your original name
         // cell.circle = true;   // compatibility alias some UIs expect
         circleMap[`${r},${c}`] = true;
@@ -5672,7 +5677,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
 // ──────────────────────────────────────────────────────────────────────────
 // Self-tests (run in dev only). These are quick sanity checks and do not affect runtime.
 try {
-  const mode = (import.meta as any)?.env?.MODE || "development";
+  const mode = import.meta.env?.MODE || "development";
   if (typeof window !== "undefined" && mode !== "production") {
     console.groupCollapsed("[crossword] self-tests");
     console.assert(isSameCell({ r: 1, c: 2 }, { r: 1, c: 2 }) === true, "isSameCell equal");
