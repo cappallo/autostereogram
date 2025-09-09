@@ -2223,6 +2223,8 @@ export default function App() {
   const [previouslyComplete, setPreviouslyComplete] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
   const [playerContributions, setPlayerContributions] = useState<Array<{ id: string, name: string, count: number, pct: number }>>([]);
+  // State to store offline user display names
+  const [offlineUserNames, setOfflineUserNames] = useState<Record<string, string>>({});
 
   // Calculate real-time player contributions for progress bar
   const currentPlayerContributions = useMemo(() => {
@@ -2230,6 +2232,7 @@ export default function App() {
 
     const contributions = new Map<string, number>();
     let totalFilledCells = 0;
+    const missingUserIds = new Set<string>();
 
     // Count filled cells by owner
     for (const cell of puzzle.grid) {
@@ -2242,16 +2245,38 @@ export default function App() {
       const ownerId = cellOwners[k];
       if (ownerId) {
         contributions.set(ownerId, (contributions.get(ownerId) || 0) + 1);
+        // Track users whose names we don't have
+        if (!nameBook[ownerId] && ownerId !== selfId && !offlineUserNames[ownerId]) {
+          missingUserIds.add(ownerId);
+        }
       }
+    }
+
+    // Fetch missing user names
+    if (missingUserIds.size > 0) {
+      Promise.all(
+        Array.from(missingUserIds).map(async (userId) => {
+          try {
+            const displayName = await loadUserDisplayName(userId);
+            if (displayName) {
+              setOfflineUserNames(prev => ({ ...prev, [userId]: displayName }));
+            }
+          } catch (error) {
+            console.error(`Failed to load display name for user ${userId}:`, error);
+          }
+        })
+      );
     }
 
     // Convert to array with names and percentages
     const result = Array.from(contributions.entries()).map(([id, count]) => {
-      const user = roster.find(u => u.id === id) || { id, name: id.slice(0, 8), color: randomColor(id) };
+      // Use nameBook first, then offlineUserNames, then fallbacks
+      const displayName = nameBook[id] || offlineUserNames[id] || (id === selfId ? name : id.slice(0, 8));
+      const user = roster.find(u => u.id === id);
       return {
         id,
-        name: user.name,
-        color: user.color,
+        name: displayName,
+        color: user?.color || randomColor(id),
         count,
         percentage: totalFilledCells > 0 ? (count / totalFilledCells) * 100 : 0
       };
@@ -2259,7 +2284,7 @@ export default function App() {
 
     // Sort by contribution count (descending)
     return result.sort((a, b) => b.count - a.count);
-  }, [puzzle, letters, cellOwners, roster]);
+  }, [puzzle, letters, cellOwners, nameBook, offlineUserNames, selfId, name, roster]);
 
   // Determine if progress bar should be shown
   const shouldShowProgressBar = useMemo(() => {
