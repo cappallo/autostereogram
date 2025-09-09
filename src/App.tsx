@@ -727,6 +727,9 @@ export default function App() {
 
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
+  
+  // Modification history for backspace functionality
+  const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
 
   const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
     const source = src ?? (selectedSource || 'lat');
@@ -876,6 +879,9 @@ export default function App() {
     dirtyCluesRef.current = [];
     dirtyResumeRef.current = null;
     visitedRef.current = [];
+    
+    // Reset modification history on puzzle/room change
+    modificationHistory.current = [];
 
     // Update current puzzle metadata
     const snapshotSource = msg.source || sanitizedPuzzle.source || '';
@@ -1486,6 +1492,7 @@ export default function App() {
   const move = useCallback((r: number, c: number, effectiveDir: Dir) => {
     if (!puzzle) return;
     console.log("move", r, c, effectiveDir);
+    
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
     const nextClueId = clueIdOf(puzzle, r, c, d);
@@ -1562,6 +1569,10 @@ export default function App() {
 
   const smartMove = useCallback((r: number, c: number) => {
     if (!puzzle) return;
+    
+    // Reset modification history on manual cell selection
+    modificationHistory.current = [];
+    
     // If clicking on a cell that already has a letter, position at that cell
     const currentLetter = get(r, c);
     if (currentLetter) {
@@ -2192,6 +2203,11 @@ export default function App() {
 
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     const currentVal = get(r, c) || '';
+
+    // Add to modification history when cell value changes to non-empty
+    if (val && val.trim() !== '') {
+      modificationHistory.current.push({ r, c, direction: dir });
+    }
 
     // Only start timer if the cell value is actually changing and puzzle is not already solved
     if (val !== currentVal) {
@@ -3786,7 +3802,18 @@ export default function App() {
               // If there's a letter in current cell, delete it and don't move cursor
               onCellInput(r, c, "");
             } else {
-              // If no letter in current cell, move to previous cell and delete its letter if any
+              // Check if we have modification history to use
+              if (modificationHistory.current.length > 0) {
+                // Pop the last modified coordinate from history
+                const lastModified = modificationHistory.current.pop()!;
+                
+                // Move to that coordinate and delete its value, restoring original direction
+                move(lastModified.r, lastModified.c, lastModified.direction);
+                onCellInput(lastModified.r, lastModified.c, "");
+                return;
+              }
+              
+              // Fallback to original logic if no modification history
               // Check if we're at the beginning of a word
               const wordCells = cellsForWord(puzzle, r, c, dir);
               const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
