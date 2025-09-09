@@ -1319,8 +1319,8 @@ server.on('request', async (req, res) => {
     if (applyCORS(req, res)) return;
 
     const { pathname, searchParams } = toURL(req);
-    // normalize to exact keys we registered
-    const key = `${req.method} ${pathname}`.padStart(5, ' '); // left pad so GET/POST align with our keys
+    // Normalize to the exact keys we registered: pad method to 4 chars ("GET ", "POST")
+    const key = `${req.method.padEnd(4, ' ')} ${pathname}`;
     const handler = ROUTES.get(key);
 
     if (!handler) return sendText(res, 404, 'Not Found');
