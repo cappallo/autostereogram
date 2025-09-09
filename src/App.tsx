@@ -841,7 +841,7 @@ export default function App() {
   }, [refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth, selectedSource, monthForCalendar]);
 
   // Message handlers extracted for reduced complexity
-  const handleSnapshotOrEpoch = useCallback((msg: any, _ws: WebSocket) => {
+  const handleSnapshotOrEpoch = useCallback((msg: WSIncoming & { type: 'snapshot' | 'epoch' }, _ws: WebSocket) => {
     console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
     console.log(`[DEBUG] Server letters:`, msg.letters);
     console.log(`[DEBUG] Current client letters before update:`, lettersRef.current);
@@ -943,7 +943,7 @@ export default function App() {
     setShouldMoveToFirstAcross(true);
   }, []);
 
-  const handleCommit = useCallback((msg: any, ws: WebSocket) => {
+  const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
     // Ordered reconciliation
     if ((seqRef.current ?? 0) + 1 !== msg.seq) {
       ws.send(JSON.stringify({ type: 'state' }));
@@ -981,7 +981,7 @@ export default function App() {
     }
   }, [room]);
 
-  const handlePresenceState = useCallback((msg: any) => {
+  const handlePresenceState = useCallback((msg: WSIncoming & { type: 'presence_state' }) => {
     // Update the nameBook with server names
     setNameBook(prev => {
       const next = { ...prev };
@@ -990,7 +990,7 @@ export default function App() {
     });
 
     // Update client's own name from server if present
-    const selfUser = msg.users.find((u: any) => u.id === selfId);
+    const selfUser = msg.users.find(u => u.id === selfId);
     if (selfUser) {
       const serverName = (selfUser.name || "").trim() || "Player";
       if (serverName !== name) {
@@ -1000,47 +1000,47 @@ export default function App() {
 
     // Update roster, preserving cursors and using server names
     setRoster(prev => {
-      const prevMap = new Map(prev.map((u: any) => [u.id, u]));
-      const next = msg.users.map((u: any) => ({
+      const prevMap = new Map(prev.map(u => [u.id, u]));
+      const next = msg.users.map(u => ({
         ...u,
         name: (u.name || "").trim() || "Player",
         cursor: prevMap.get(u.id)?.cursor || undefined,
       }));
-      return next.sort((a: any, b: any) => a.name.localeCompare(b.name));
+      return next.sort((a, b) => a.name.localeCompare(b.name));
     });
   }, [selfId, name]);
 
-  const handleUserUpdate = useCallback((msg: any) => {
-    const { user } = msg as { user: PresenceUser };
+  const handleUserUpdate = useCallback((msg: WSIncoming & { type: 'user_update' }) => {
+    const { user } = msg;
     const serverName = (user.name || "").trim() || "Player";
     setNameBook(prev => ({ ...prev, [user.id]: serverName }));
     setRoster(prev => {
-      const i = prev.findIndex((u: any) => u.id === user.id);
-      if (i === -1) return [...prev, { ...user, name: serverName }].sort((a: any, b: any) => a.name.localeCompare(b.name));
+      const i = prev.findIndex(u => u.id === user.id);
+      if (i === -1) return [...prev, { ...user, name: serverName }].sort((a, b) => a.name.localeCompare(b.name));
       const copy = prev.slice();
       copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
-      return copy.sort((a: any, b: any) => a.name.localeCompare(b.name));
+      return copy.sort((a, b) => a.name.localeCompare(b.name));
     });
   }, []);
 
-  const handleCursor = useCallback((msg: any) => {
-    const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
-    setRoster(prev => prev.map((u: any) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
+  const handleCursor = useCallback((msg: WSIncoming & { type: 'cursor' }) => {
+    const cursorData = { r: msg.r, c: msg.c, dir: msg.dir, ts: Date.now() };
+    setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
     setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
   }, []);
 
-  const handleChat = useCallback((msg: any) => {
-    const m = msg as ChatWire & { type: "chat" };
+  const handleChat = useCallback((msg: WSIncoming & { type: 'chat' }) => {
+    const m = msg;
     const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
     setChat(prev => {
-      if (prev.some((p: any) => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
+      if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
       const serverName = (m.name || "").trim() || "Player";
       setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
       const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
       if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
         const toastId = `${m.from}-${m.at}`;
-        setChatToasts((q: any) => [...q, { id: toastId, name: serverName, text: m.text }]);
-        setTimeout(() => setChatToasts((q: any) => q.filter((t: any) => t.id !== toastId)), 3500);
+        setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
+        setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
         triggerHapticFeedback('light');
         lastSeenChatAtRef.current = m.at;
       }
@@ -1049,7 +1049,7 @@ export default function App() {
     });
   }, [selfId]);
 
-  const handleTimerSync = useCallback((msg: any) => {
+  const handleTimerSync = useCallback((msg: WSIncoming & { type: 'timer_sync' }) => {
     console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
 
     if (msg.seconds !== undefined) {
@@ -1068,7 +1068,7 @@ export default function App() {
     }
   }, []);
 
-  const handleTimerUpdate = useCallback((msg: any) => {
+  const handleTimerUpdate = useCallback((msg: WSIncoming & { type: 'timer_update' }) => {
     if (msg.from === 'server') {
       if (msg.seconds !== undefined) {
         setTimerElapsed(msg.seconds);
@@ -1087,7 +1087,7 @@ export default function App() {
     }
   }, []);
 
-  const handleEmoji = useCallback((msg: any) => {
+  const handleEmoji = useCallback((msg: WSIncoming & { type: 'emoji' }) => {
     const newEmoji: ActiveEmoji = {
       id: nanoid(),
       emoji: msg.emoji,
@@ -1095,10 +1095,10 @@ export default function App() {
       c: msg.c,
       from: msg.from
     };
-    setActiveEmojis((prev: any) => [...prev, newEmoji]);
+    setActiveEmojis(prev => [...prev, newEmoji]);
   }, []);
 
-  const handlePuzzle = useCallback((msg: any) => {
+  const handlePuzzle = useCallback((msg: WSIncoming & { type: 'puzzle' }) => {
     const np = sanitizePuzzle(msg.puzzle);
 
     setPuzzle(np);
@@ -1248,7 +1248,7 @@ export default function App() {
       }
       wsRef.current?.close();
     };
-  }, [room]);
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Manage emoji animations
   useEffect(() => {
