@@ -701,6 +701,26 @@ export default function App() {
   // Authoritative names we've seen per userId
   const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
+  // ── Stable mirrors for frequently-changing values used inside WS handlers ─────────
+  const lettersRef = useRef(letters);
+  useEffect(() => { lettersRef.current = letters; }, [letters]);
+  const rosterRef = useRef(roster);
+  useEffect(() => { rosterRef.current = roster; }, [roster]);
+  const puzzleRef = useRef(puzzle);
+  useEffect(() => { puzzleRef.current = puzzle; }, [puzzle]);
+  const monthForCalendarRef = useRef(monthForCalendar);
+  useEffect(() => { monthForCalendarRef.current = monthForCalendar; }, [monthForCalendar]);
+  const wsConnectedRef = useRef(wsConnected);
+  useEffect(() => { wsConnectedRef.current = wsConnected; }, [wsConnected]);
+  const nameRef = useRef(name);
+  useEffect(() => { nameRef.current = name; }, [name]);
+  const colorRef = useRef(color);
+  useEffect(() => { colorRef.current = color; }, [color]);
+  const selfIdRef = useRef(selfId);
+  useEffect(() => { selfIdRef.current = selfId; }, [selfId]);
+
+  const onCellInputRef = useRef<(r: number, c: number, raw: string) => void>(() => { });
+
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
 
@@ -722,6 +742,15 @@ export default function App() {
     const map = await getSolvedDatesForMe(selfId, source, month);
     setSolvedDatesForMe(map);
   }, [selfId, selectedSource, monthForCalendar]);
+
+  const refreshCalendarDotsRef = useRef(refreshCalendarDots);
+  useEffect(() => { refreshCalendarDotsRef.current = refreshCalendarDots; }, [refreshCalendarDots]);
+
+  const refreshStartedDatesForMeRef = useRef(refreshStartedDatesForMe);
+  useEffect(() => { refreshStartedDatesForMeRef.current = refreshStartedDatesForMe; }, [refreshStartedDatesForMe]);
+
+  const refreshMySolvesForMonthRef = useRef(refreshMySolvesForMonth);
+  useEffect(() => { refreshMySolvesForMonthRef.current = refreshMySolvesForMonth; }, [refreshMySolvesForMonth]);
 
   // canonicalName function removed - server is now the single source of truth for names
 
@@ -811,6 +840,355 @@ export default function App() {
     refreshMySolvesForMonth(selectedSource, monthForCalendar);
   }, [refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth, selectedSource, monthForCalendar]);
 
+  // Message handlers extracted for reduced complexity
+  const handleSnapshotOrEpoch = useCallback((msg: any, _ws: WebSocket) => {
+    console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
+    console.log(`[DEBUG] Server letters:`, msg.letters);
+    console.log(`[DEBUG] Current client letters before update:`, lettersRef.current);
+    console.log(`[DEBUG] ${msg.type} metadata:`, {
+      msgSource: msg.source,
+      msgPublishDate: msg.publishDate,
+      puzzleSource: msg.puzzle.source,
+      puzzlePublishDate: msg.puzzle.publishDate
+    });
+
+    const sanitizedPuzzle = sanitizePuzzle({
+      ...msg.puzzle,
+      source: msg.source,
+      publishDate: msg.publishDate,
+      author: msg.author || msg.puzzle.author,
+      copyright: msg.copyright || msg.puzzle.copyright,
+      title: msg.title || msg.puzzle.title,
+      notes: msg.notes || msg.puzzle.notes
+    });
+
+    setPuzzle(sanitizedPuzzle);
+    setLetters(msg.letters || {});
+    setRebusEntries(msg.rebusEntries || {});
+    setCellOwners(msg.cellOwners || {});
+    setCellInks(msg.cellInks || {});
+
+    // Reset dirty clues when receiving snapshot/epoch from server
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
+
+    // Update current puzzle metadata
+    const snapshotSource = msg.source || sanitizedPuzzle.source || '';
+    const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
+    setCurrentPuzzleSource(snapshotSource);
+    setCurrentPuzzleDate(snapshotDate);
+    console.log(`[DEBUG] Set currentPuzzleSource to:`, snapshotSource);
+    console.log(`[DEBUG] Set currentPuzzleDate to:`, snapshotDate);
+
+    // Refresh calendar if we have valid metadata
+    const finalSource = msg.source || sanitizedPuzzle.source;
+    const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
+    if (finalSource && finalDate) {
+      const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
+      if (puzzleMonth !== monthForCalendarRef.current) {
+        setMonthForCalendar(puzzleMonth);
+      }
+      refreshCalendarDotsRef.current(msg.source, puzzleMonth);
+      refreshStartedDatesForMeRef.current(msg.source, puzzleMonth);
+      refreshMySolvesForMonthRef.current(msg.source, puzzleMonth);
+    }
+
+    epochRef.current = msg.epoch;
+    seqRef.current = msg.seq;
+
+    // Restore timer state from server if available
+    if (msg.timerSeconds !== undefined) {
+      console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds, running: ${msg.timerIsRunning}`);
+      setTimerElapsed(msg.timerSeconds || 0);
+      setTimerIsRunning(msg.timerIsRunning || false);
+
+      if (msg.timerIsRunning && msg.timerSeconds) {
+        const now = Date.now();
+        const startTime = now - (msg.timerSeconds * 1000);
+        setTimerStartTime(startTime);
+      } else {
+        setTimerStartTime(null);
+      }
+    }
+
+    console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
+
+    // Show about box when receiving puzzle from another player (epoch message)
+    if (msg.type === "epoch" && msg.source && msg.publishDate) {
+      setShowAboutPuzzleDialog(true);
+    }
+
+    // Record puzzle as started if this user hasn't started it yet and there are existing letters
+    const hasExistingLetters = Object.values(msg.letters || {}).some((letter: any) => letter && letter.trim() !== '');
+    if (hasExistingLetters && puzzleRef.current?.source && puzzleRef.current?.publishDate) {
+      void recordPuzzleStarted(selfIdRef.current, puzzleRef.current.source, puzzleRef.current.publishDate);
+    }
+
+    // Handle chat messages
+    const snapshotChats = (msg.chats || []).map((ch: any) => ({
+      from: ch.from,
+      name: ch.name || rosterRef.current.find((u: any) => u.id === ch.from)?.name || ch.from,
+      text: ch.text,
+      at: ch.at
+    }));
+    setChat(snapshotChats);
+
+    // Mark last seen so we don't toast the backlog
+    const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
+    lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
+
+    setIsLoading(false);
+    console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
+    setShouldMoveToFirstAcross(true);
+  }, []);
+
+  const handleCommit = useCallback((msg: any, ws: WebSocket) => {
+    // Ordered reconciliation
+    if ((seqRef.current ?? 0) + 1 !== msg.seq) {
+      ws.send(JSON.stringify({ type: 'state' }));
+      return;
+    }
+    seqRef.current = msg.seq;
+
+    if (msg.op.type === 'set_cell') {
+      console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
+
+      setLetters(prev => {
+        console.log(`[DEBUG] Previous letters state:`, prev);
+        const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
+        console.log(`[DEBUG] New letters state:`, next);
+        return next;
+      });
+
+      // Track owner from authoritative commit
+      setCellOwners(prev => {
+        const k = `${msg.op.r},${msg.op.c}`;
+        const next = { ...prev };
+        if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
+        else delete next[k];
+        return next;
+      });
+
+      // Track ink from authoritative commit
+      setCellInks(prev => {
+        const k = `${msg.op.r},${msg.op.c}`;
+        const next = { ...prev };
+        if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
+        else delete next[k];
+        return next;
+      });
+    }
+  }, [room]);
+
+  const handlePresenceState = useCallback((msg: any) => {
+    // Update the nameBook with server names
+    setNameBook(prev => {
+      const next = { ...prev };
+      for (const u of msg.users) next[u.id] = (u.name || "").trim() || "Player";
+      return next;
+    });
+
+    // Update client's own name from server if present
+    const selfUser = msg.users.find((u: any) => u.id === selfId);
+    if (selfUser) {
+      const serverName = (selfUser.name || "").trim() || "Player";
+      if (serverName !== name) {
+        setName(serverName);
+      }
+    }
+
+    // Update roster, preserving cursors and using server names
+    setRoster(prev => {
+      const prevMap = new Map(prev.map((u: any) => [u.id, u]));
+      const next = msg.users.map((u: any) => ({
+        ...u,
+        name: (u.name || "").trim() || "Player",
+        cursor: prevMap.get(u.id)?.cursor || undefined,
+      }));
+      return next.sort((a: any, b: any) => a.name.localeCompare(b.name));
+    });
+  }, [selfId, name]);
+
+  const handleUserUpdate = useCallback((msg: any) => {
+    const { user } = msg as { user: PresenceUser };
+    const serverName = (user.name || "").trim() || "Player";
+    setNameBook(prev => ({ ...prev, [user.id]: serverName }));
+    setRoster(prev => {
+      const i = prev.findIndex((u: any) => u.id === user.id);
+      if (i === -1) return [...prev, { ...user, name: serverName }].sort((a: any, b: any) => a.name.localeCompare(b.name));
+      const copy = prev.slice();
+      copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
+      return copy.sort((a: any, b: any) => a.name.localeCompare(b.name));
+    });
+  }, []);
+
+  const handleCursor = useCallback((msg: any) => {
+    const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
+    setRoster(prev => prev.map((u: any) => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
+    setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
+  }, []);
+
+  const handleChat = useCallback((msg: any) => {
+    const m = msg as ChatWire & { type: "chat" };
+    const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
+    setChat(prev => {
+      if (prev.some((p: any) => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
+      const serverName = (m.name || "").trim() || "Player";
+      setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
+      const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
+      if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
+        const toastId = `${m.from}-${m.at}`;
+        setChatToasts((q: any) => [...q, { id: toastId, name: serverName, text: m.text }]);
+        setTimeout(() => setChatToasts((q: any) => q.filter((t: any) => t.id !== toastId)), 3500);
+        triggerHapticFeedback('light');
+        lastSeenChatAtRef.current = m.at;
+      }
+      lastActivityRef.current = Date.now();
+      return next;
+    });
+  }, [selfId]);
+
+  const handleTimerSync = useCallback((msg: any) => {
+    console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
+
+    if (msg.seconds !== undefined) {
+      setTimerElapsed(msg.seconds);
+    }
+
+    if (msg.isRunning !== undefined) {
+      setTimerIsRunning(msg.isRunning);
+      if (msg.isRunning && msg.seconds !== undefined) {
+        const now = Date.now();
+        const startTime = now - (msg.seconds * 1000);
+        setTimerStartTime(startTime);
+      } else if (!msg.isRunning) {
+        setTimerStartTime(null);
+      }
+    }
+  }, []);
+
+  const handleTimerUpdate = useCallback((msg: any) => {
+    if (msg.from === 'server') {
+      if (msg.seconds !== undefined) {
+        setTimerElapsed(msg.seconds);
+      }
+
+      if (msg.isRunning !== undefined) {
+        setTimerIsRunning(msg.isRunning);
+        if (msg.isRunning && msg.seconds !== undefined) {
+          const now = Date.now();
+          const startTime = now - (msg.seconds * 1000);
+          setTimerStartTime(startTime);
+        } else if (!msg.isRunning) {
+          setTimerStartTime(null);
+        }
+      }
+    }
+  }, []);
+
+  const handleEmoji = useCallback((msg: any) => {
+    const newEmoji: ActiveEmoji = {
+      id: nanoid(),
+      emoji: msg.emoji,
+      r: msg.r,
+      c: msg.c,
+      from: msg.from
+    };
+    setActiveEmojis((prev: any) => [...prev, newEmoji]);
+  }, []);
+
+  const handlePuzzle = useCallback((msg: any) => {
+    const np = sanitizePuzzle(msg.puzzle);
+
+    setPuzzle(np);
+    setLetters({});
+    setRebusEntries({});
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
+
+    setShowAboutPuzzleDialog(true);
+    setCurrentPuzzleSource(np.source || '');
+    setCurrentPuzzleDate(np.publishDate || '');
+
+    if (np.source && np.publishDate) {
+      const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
+      if (puzzleMonth !== monthForCalendar) {
+        setMonthForCalendar(puzzleMonth);
+      }
+      refreshCalendarDots(np.source, puzzleMonth);
+      refreshStartedDatesForMe(np.source, puzzleMonth);
+      refreshMySolvesForMonth(np.source, puzzleMonth);
+    }
+
+    solveLoggedRef.current = null;
+    setShouldMoveToFirstAcross(true);
+    setIsLoading(false);
+    console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
+  }, [monthForCalendar, refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth]);
+
+  const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
+    try {
+      const msg = JSON.parse(ev.data) as WSIncoming;
+      console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
+
+      // Gate incoming messages by current socket instance and room
+      if (ws !== wsRef.current) {
+        console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
+        return;
+      }
+
+      const msgWithRoom = msg as WSIncoming & { room?: string };
+      if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
+        console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
+        return;
+      }
+
+      // Route messages to appropriate handlers
+      switch (msg.type) {
+        case "snapshot":
+        case "epoch":
+          handleSnapshotOrEpoch(msg, ws);
+          break;
+        case "commit":
+          handleCommit(msg, ws);
+          break;
+        case "presence_state":
+          handlePresenceState(msg);
+          break;
+        case "user_update":
+          handleUserUpdate(msg);
+          break;
+        case "cursor":
+          handleCursor(msg);
+          break;
+        case "chat":
+          handleChat(msg);
+          break;
+        case "clear_chat":
+          setChat([]);
+          setChatToasts([]);
+          lastActivityRef.current = Date.now();
+          break;
+        case "timer_sync":
+          handleTimerSync(msg);
+          break;
+        case "timer_update":
+          handleTimerUpdate(msg);
+          break;
+        case "emoji":
+          handleEmoji(msg);
+          break;
+        case "puzzle":
+          handlePuzzle(msg);
+          break;
+      }
+    } catch {
+      // Ignore WebSocket connection errors
+    }
+  }, [handleSnapshotOrEpoch, handleCommit, handlePresenceState, handleUserUpdate, handleCursor, handleChat, handleTimerSync, handleTimerUpdate, handleEmoji, handlePuzzle]);
+
   // Simplified WebSocket connection
   useEffect(() => {
     console.log('[DEBUG] Setting up WebSocket connection');
@@ -830,7 +1208,7 @@ export default function App() {
 
       // Add immediate state logging
       setTimeout(() => {
-        console.log('[DEBUG] WebSocket state after 100ms:', ws.readyState, 'Connected:', wsConnected);
+        console.log('[DEBUG] WebSocket state after 100ms:', ws.readyState, 'Connected:', wsConnectedRef.current);
       }, 100);
 
       ws.addEventListener("open", () => {
@@ -841,358 +1219,16 @@ export default function App() {
         ws.send(JSON.stringify({
           type: 'hello',
           room: roomRef.current,
-          user: { id: selfId, name, color }
+          user: { id: selfIdRef.current, name: nameRef.current, color: colorRef.current }
         }));
         console.log('[DEBUG] WebSocket connected, sent hello message');
-
       });
 
-      ws.addEventListener("message", (ev) => {
-        try {
-          const msg = JSON.parse(ev.data) as WSIncoming;
-          console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
-
-          // Gate incoming messages by current socket instance and room to prevent handling stale packets after a room switch
-          if (ws !== wsRef.current) {
-            console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
-            return;
-          }
-          const msgWithRoom = msg as WSIncoming & { room?: string };
-          if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
-            console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
-            return;
-          }
-          if (msg.type === "snapshot" || msg.type === "epoch") {
-            console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
-            console.log(`[DEBUG] Server letters:`, msg.letters);
-            console.log(`[DEBUG] Current client letters before update:`, letters);
-            console.log(`[DEBUG] ${msg.type} metadata:`, {
-              msgSource: msg.source,
-              msgPublishDate: msg.publishDate,
-              puzzleSource: msg.puzzle.source,
-              puzzlePublishDate: msg.puzzle.publishDate
-            });
-
-            const sanitizedPuzzle = sanitizePuzzle({
-              ...msg.puzzle,
-              source: msg.source,
-              publishDate: msg.publishDate,
-              author: msg.author || msg.puzzle.author,
-              copyright: msg.copyright || msg.puzzle.copyright,
-              title: msg.title || msg.puzzle.title,
-              notes: msg.notes || msg.puzzle.notes
-            });
-            setPuzzle(sanitizedPuzzle);
-            setLetters(msg.letters || {});
-            setRebusEntries(msg.rebusEntries || {});
-            setCellOwners(msg.cellOwners || {});
-            setCellInks(msg.cellInks || {});
-            // Reset dirty clues when receiving snapshot/epoch from server
-            dirtyCluesRef.current = [];
-            dirtyResumeRef.current = null;
-            visitedRef.current = [];
-
-            // Update current puzzle metadata - ensure we always have values
-            const snapshotSource = msg.source || sanitizedPuzzle.source || '';
-            const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
-            setCurrentPuzzleSource(snapshotSource);
-            setCurrentPuzzleDate(snapshotDate);
-            console.log(`[DEBUG] Set currentPuzzleSource to:`, snapshotSource);
-            console.log(`[DEBUG] Set currentPuzzleDate to:`, snapshotDate);
-
-            // Only refresh calendar if we have valid metadata
-            const finalSource = msg.source || sanitizedPuzzle.source;
-            const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
-            if (finalSource && finalDate) {
-              // Refresh calendar data for the new puzzle
-              const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
-              if (puzzleMonth !== monthForCalendar) {
-                setMonthForCalendar(puzzleMonth);
-              }
-              // Refresh calendar dots for the current source and month
-              refreshCalendarDots(msg.source, puzzleMonth);
-              refreshStartedDatesForMe(msg.source, puzzleMonth);
-              refreshMySolvesForMonth(msg.source, puzzleMonth);
-            }
-            // Reset cell ownership when receiving new puzzle state
-            epochRef.current = msg.epoch;
-            seqRef.current = msg.seq;
-
-            // Restore timer state from server if available
-            if (msg.timerSeconds !== undefined) {
-              console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds, running: ${msg.timerIsRunning}`);
-              setTimerElapsed(msg.timerSeconds || 0);
-              setTimerIsRunning(msg.timerIsRunning || false);
-
-              if (msg.timerIsRunning && msg.timerSeconds) {
-                // Calculate start time based on server's elapsed seconds
-                const now = Date.now();
-                const startTime = now - (msg.timerSeconds * 1000);
-                setTimerStartTime(startTime);
-              } else {
-                setTimerStartTime(null);
-              }
-            }
-
-            console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
-            // Don't set user input flag when loading existing state from server
-            // User input flag should only be true when user actually types something
-
-            // Show about box when receiving puzzle from another player (epoch message)
-            if (msg.type === "epoch" && msg.source && msg.publishDate) {
-              setShowAboutPuzzleDialog(true);
-            }
-
-            // Record puzzle as started if this user hasn't started it yet and there are existing letters
-            const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
-            if (hasExistingLetters) {
-              // Puzzle metadata is now managed through server state
-              if (puzzle?.source && puzzle?.publishDate) {
-                void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
-              }
-            }
-            // persist
-            const snapshotChats = (msg.chats || []).map(ch => ({
-              from: ch.from,
-              name: ch.name || roster.find(u => u.id === ch.from)?.name || ch.from,
-              text: ch.text,
-              at: ch.at
-            }));
-            setChat(snapshotChats);
-            // mark last seen so we don't toast the backlog
-            const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
-            lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
-
-            // Don't reset timer here - only reset on explicit user actions
-            setIsLoading(false);
-            console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
-
-            // Trigger cursor movement to first across clue after puzzle is loaded
-            setShouldMoveToFirstAcross(true);
-
-            return;
-          }
-          if (msg.type === "commit") {
-            // ordered reconciliation
-            if ((seqRef.current ?? 0) + 1 !== msg.seq) {
-              // fell behind: ask for a fresh snapshot
-              ws.send(JSON.stringify({ type: 'state' }));
-              return;
-            }
-            seqRef.current = msg.seq;
-            if (msg.op.type === 'set_cell') {
-              console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
-              setLetters(prev => {
-                console.log(`[DEBUG] Previous letters state:`, prev);
-                const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
-                console.log(`[DEBUG] New letters state:`, next);
-                return next;
-              });
-              // Track owner from authoritative commit
-              setCellOwners(prev => {
-                const k = `${msg.op.r},${msg.op.c}`;
-                const next = { ...prev };
-                if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
-                else delete next[k];
-                return next;
-              });
-              // Track ink from authoritative commit
-              setCellInks(prev => {
-                const k = `${msg.op.r},${msg.op.c}`;
-                const next = { ...prev };
-                if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
-                else delete next[k];
-                return next;
-              });
-            }
-          }
-          else if (msg.type === "presence_state") {
-            // 1) update the nameBook with server names
-            setNameBook(prev => {
-              const next = { ...prev };
-              for (const u of msg.users) next[u.id] = (u.name || "").trim() || "Player";
-              return next;
-            });
-
-            // 2) update client's own name from server if present
-            const selfUser = msg.users.find(u => u.id === selfId);
-            if (selfUser) {
-              const serverName = (selfUser.name || "").trim() || "Player";
-              // Only update name if it's different to prevent endless loop
-              if (serverName !== name) {
-                setName(serverName);
-              }
-            }
-
-            // 3) then update roster, preserving cursors and using server names
-            setRoster(prev => {
-              const prevMap = new Map(prev.map(u => [u.id, u]));
-              const next = msg.users.map(u => ({
-                ...u,
-                name: (u.name || "").trim() || "Player",
-                cursor: prevMap.get(u.id)?.cursor || undefined,
-              }));
-              return next.sort((a, b) => a.name.localeCompare(b.name));
-            });
-          }
-
-          else if (msg.type === "user_update") {
-            const { user } = msg as { user: PresenceUser };
-            const serverName = (user.name || "").trim() || "Player";
-            setNameBook(prev => ({ ...prev, [user.id]: serverName }));
-            setRoster(prev => {
-              const i = prev.findIndex(u => u.id === user.id);
-              if (i === -1) return [...prev, { ...user, name: serverName }].sort((a, b) => a.name.localeCompare(b.name));
-              const copy = prev.slice();
-              copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
-              return copy.sort((a, b) => a.name.localeCompare(b.name));
-            });
-          }
-
-          else if (msg.type === "cursor") {
-            const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
-            setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
-            setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
-          }
-          else if (msg.type === "chat") {
-            const m = msg as ChatWire & { type: "chat" };
-            const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
-            setChat(prev => {
-              if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
-              const serverName = (m.name || "").trim() || "Player";
-              // cache it too
-              setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
-              const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
-              if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
-                const toastId = `${m.from}-${m.at}`;
-                setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
-                setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
-                triggerHapticFeedback('light');
-                lastSeenChatAtRef.current = m.at;
-              }
-              lastActivityRef.current = Date.now();
-              return next;
-            });
-          }
-
-          else if (msg.type === "clear_chat") {
-            setChat([]);
-            setChatToasts([]);
-            lastActivityRef.current = Date.now();
-          }
-
-          else if (msg.type === "timer_sync") {
-            // Handle timer synchronization from server or other players
-            console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
-
-            // Update local timer state to match server state
-            if (msg.seconds !== undefined) {
-              setTimerElapsed(msg.seconds);
-            }
-
-            if (msg.isRunning !== undefined) {
-              setTimerIsRunning(msg.isRunning);
-              if (msg.isRunning && msg.seconds !== undefined) {
-                // Calculate start time based on server's elapsed seconds
-                const now = Date.now();
-                const startTime = now - (msg.seconds * 1000);
-                setTimerStartTime(startTime);
-              } else if (!msg.isRunning) {
-                setTimerStartTime(null);
-              }
-            }
-          }
-
-          else if (msg.type === "timer_update") {
-            // Handle timer updates from server
-
-
-            if (msg.from === 'server') {
-              // Server is authoritative - update local state
-              if (msg.seconds !== undefined) {
-                setTimerElapsed(msg.seconds);
-              }
-
-              if (msg.isRunning !== undefined) {
-                setTimerIsRunning(msg.isRunning);
-                if (msg.isRunning && msg.seconds !== undefined) {
-                  const now = Date.now();
-                  const startTime = now - (msg.seconds * 1000);
-                  setTimerStartTime(startTime);
-                } else if (!msg.isRunning) {
-                  setTimerStartTime(null);
-                }
-              }
-            }
-          }
-
-          else if (msg.type === "emoji") {
-            // Handle emoji messages from other players
-
-            // Add emoji to active emojis for display
-            const newEmoji: ActiveEmoji = {
-              id: nanoid(),
-              emoji: msg.emoji,
-              r: msg.r,
-              c: msg.c,
-              from: msg.from
-            };
-
-            setActiveEmojis(prev => [...prev, newEmoji]);
-          }
-
-          else if (msg.type === "puzzle") {
-            const np = sanitizePuzzle(msg.puzzle);
-
-            setPuzzle(np);
-            setLetters({});
-            setRebusEntries({});
-            // Reset dirty clues when receiving a new puzzle
-            dirtyCluesRef.current = [];
-            dirtyResumeRef.current = null;
-            visitedRef.current = [];
-
-            // Show about box when receiving puzzle from any player
-            setShowAboutPuzzleDialog(true);
-
-            // Update current puzzle metadata - ensure we always have values
-            setCurrentPuzzleSource(np.source || '');
-            setCurrentPuzzleDate(np.publishDate || '');
-
-
-            // Only refresh calendar if we have valid metadata
-            if (np.source && np.publishDate) {
-              // Refresh calendar data for the new puzzle
-              const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
-              if (puzzleMonth !== monthForCalendar) {
-                setMonthForCalendar(puzzleMonth);
-              }
-              // Refresh calendar dots for the current source and month
-              refreshCalendarDots(np.source, puzzleMonth);
-              refreshStartedDatesForMe(np.source, puzzleMonth);
-              refreshMySolvesForMonth(np.source, puzzleMonth);
-            }
-
-            // Reset solve log when new puzzle is received
-            solveLoggedRef.current = null;
-
-            // Trigger cursor movement to first across clue when new puzzle is loaded
-            setShouldMoveToFirstAcross(true);
-
-            // Mark state as loaded when puzzle is received
-            setIsLoading(false);
-            console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-          }
-        } catch {
-          // Ignore WebSocket connection errors
-        }
-      });
+      ws.addEventListener("message", (ev) => handleWebSocketMessage(ev, ws));
 
       ws.addEventListener("close", (event) => {
         console.log("[DEBUG] WebSocket disconnected. Code:", event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
         setWsConnected(false);
-
-        // Simple reconnection after 2 seconds
         console.log('Reconnecting in 2 seconds...');
         reconnectTimeoutRef.current = setTimeout(() => {
           connect();
@@ -1200,8 +1236,7 @@ export default function App() {
       });
 
       ws.addEventListener("error", (error) => {
-        console.error("[DEBUG] WebSocket error:", error, 'wsConnected:', wsConnected);
-        // Don't immediately try to reconnect on error, let the close event handle it
+        console.error("[DEBUG] WebSocket error:", error, 'wsConnected:', wsConnectedRef.current);
       });
     };
 
@@ -1213,7 +1248,7 @@ export default function App() {
       }
       wsRef.current?.close();
     };
-  }, [WS_URL, room,]);
+  }, [room]);
 
   // Manage emoji animations
   useEffect(() => {
@@ -1232,8 +1267,8 @@ export default function App() {
   }, [activeEmojis]);
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
-  const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
-  const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  const get = useCallback((r: number, c: number) => letters[keyOf(r, c)] || "", [letters]);
+  // const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
   // Precomputed deterministic "regional sweep" over clue starts
   const buildSmartCycle = (puzzle: Puzzle | null) => {
@@ -1368,31 +1403,6 @@ export default function App() {
     });
   }, [send]);
 
-  const goBackDirty = (eraseAfterMove = false) => {
-    console.log("gobackdirty, visited was:", visitedRef.current);
-    if (!puzzle) return false;
-    const prevId = trailPopToPrev();
-    console.log("prevId", prevId);
-    if (!prevId) return false;
-
-    const target = getClueStartById(puzzle, prevId);
-    console.log("target", target);
-    if (!target) return false;
-
-    console.log("new visited: ", visitedRef.current);
-
-    // Prefer last editable cell for a "back" semantics
-    const cell = eraseAfterMove ? lastEditableInClue(puzzle, letters, target) : firstBlankInClue(puzzle, letters, target);
-    move(cell.r, cell.c, target.dir);
-
-    if (eraseAfterMove) {
-      // if arriving on a filled cell because of Backspace, clear it
-      const k = `${cell.r},${cell.c}`;
-      if (letters[k]?.trim()) onCellInput(cell.r, cell.c, "");
-    }
-    return true;
-  };
-
   // const resetTimer = useCallback(() => {
   //   // Send timer sync to server - server will handle the state and broadcast back
   //   send({ 
@@ -1500,6 +1510,31 @@ export default function App() {
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
   }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
+
+  const goBackDirty = useCallback((eraseAfterMove = false) => {
+    console.log("gobackdirty, visited was:", visitedRef.current);
+    if (!puzzle) return false;
+    const prevId = trailPopToPrev();
+    console.log("prevId", prevId);
+    if (!prevId) return false;
+
+    const target = getClueStartById(puzzle, prevId);
+    console.log("target", target);
+    if (!target) return false;
+
+    console.log("new visited: ", visitedRef.current);
+
+    // Prefer last editable cell for a "back" semantics
+    const cell = eraseAfterMove ? lastEditableInClue(puzzle, letters, target) : firstBlankInClue(puzzle, letters, target);
+    move(cell.r, cell.c, target.dir);
+
+    if (eraseAfterMove) {
+      // if arriving on a filled cell because of Backspace, clear it
+      const k = `${cell.r},${cell.c}`;
+      if (letters[k]?.trim()) onCellInputRef.current(cell.r, cell.c, "");
+    }
+    return true;
+  }, [puzzle, move, letters]);
 
   const moveToFirstAcrossClue = useCallback(() => {
     if (!puzzle) {
@@ -2250,6 +2285,10 @@ export default function App() {
       }
     }
   }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning]);
+
+  useEffect(() => {
+    onCellInputRef.current = onCellInput;
+  }, [onCellInput]);
 
   // Helper functions for keyboard handling
   const handleAdvancedNavigation = useCallback((e: KeyboardEvent, r: number, c: number) => {
