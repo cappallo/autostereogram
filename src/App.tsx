@@ -587,7 +587,6 @@ export default function App() {
   // Reset state when room changes to avoid showing stale data
   useEffect(() => {
     console.log(`[DEBUG] Room changed to: ${room}`);
-    console.log(`[DEBUG] Current letters before room change:`, letters);
 
     // Update roomRef synchronously to prevent race condition with WebSocket messages
     roomRef.current = room;
@@ -1476,29 +1475,6 @@ export default function App() {
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
     const nextClueId = clueIdOf(puzzle, r, c, d);
-    // Remove the newly selected clue from dirtyClues if present
-    // if (puzzle) {
-    // const newClue = clueFor(puzzle, r, c, d);
-    // if (newClue) {
-    // const newClueNum = parseInt(newClue.label.split(" ")[0]);
-    // const newClueId = `${newClueNum}-${d}`;
-    // dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== newClueId);
-    // }
-    // }
-    // Dirty-mode bookkeeping: track visited order and back stack of incomplete clues
-    // if (navMode === 'dirty' && puzzle) {
-    //   const prevClue = clueFor(puzzle, sel.r, sel.c, dir);
-    //   const nextClue = clueFor(puzzle, r, c, d);
-    //   if (prevClue && nextClue) {
-    //     const prevId = `${parseInt(prevClue.label.split(" ")[0])}-${dir}` as const;
-    //     const nextId = `${parseInt(nextClue.label.split(" ")[0])}-${d}` as const;
-    //     if (prevId !== nextId) {
-    //       visitedRef.current = visitedRef.current.filter(id => id !== prevId);
-    //         visitedRef.current.push(prevId);
-    //     }
-    //   }
-    // }
-    // --- dirty trail bookkeeping ---
     if (navMode === 'dirty') {
       if (prevClueId && nextClueId && prevClueId !== nextClueId) {
         // wrap detection: if reading-order index decreases, we wrapped; reset trip
@@ -1523,7 +1499,7 @@ export default function App() {
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
-  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters, temporaryPencil]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
 
   const moveToFirstAcrossClue = useCallback(() => {
     if (!puzzle) {
@@ -2079,7 +2055,7 @@ export default function App() {
 
 
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current, currentInkMode, setCurrentInkMode, roster, selfId]);
+  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, currentInkMode, setCurrentInkMode, roster, selfId, cancelDirtyResume, goBackDirty, toggleDir]);
 
 
 
@@ -2157,7 +2133,7 @@ export default function App() {
     } else {
       setPrevMistakeCount(null);
     }
-  }, [solvedPct.filled, solvedPct.correct, solvedPct.total]);
+  }, [solvedPct.filled, solvedPct.correct, solvedPct.total, prevMistakeCount]);
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Don't allow input until we're synced with server epoch
