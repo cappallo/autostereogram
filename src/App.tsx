@@ -340,9 +340,10 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
   }
 }
 
+const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
+
 function randomRoomName() {
-  const A = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
-  return A[Math.floor(Math.random() * A.length)];
+  return ROOM_NAMES[Math.floor(Math.random() * ROOM_NAMES.length)];
 }
 
 // Fetch IP-based room name from server
@@ -483,26 +484,29 @@ const lastEditableInClue = (puzzle: Puzzle, L: Record<string, string>, cl: { r: 
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
+const DEBUG_PREFIX = '[DEBUG]';
+const ROOM_STORAGE_KEY = 'bossword-room';
+
 export default function App() {
   useTheme(); // Initialize theme context
   // Room + identity
   const [room, setRoom] = useState(() => {
     const url = new URL(window.location.href);
     let r = url.searchParams.get("room");
-    console.log('[DEBUG] Initial room from URL:', r);
+    console.log(`${DEBUG_PREFIX} Initial room from URL:`, r);
     if (!r) {
       // Check localStorage for saved room
-      const savedRoom = localStorage.getItem('bossword-room');
+      const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
       if (savedRoom) {
         r = savedRoom;
-        console.log('[DEBUG] No room in URL, using saved room:', r);
+        console.log(`${DEBUG_PREFIX} No room in URL, using saved room:`, r);
       } else {
         // Use temporary random room name, will be replaced by IP-based room
         r = randomRoomName();
-        console.log('[DEBUG] No room in URL or localStorage, using temporary random name:', r);
+        console.log(`${DEBUG_PREFIX} No room in URL or localStorage, using temporary random name:`, r);
       }
     }
-    console.log('[DEBUG] Final room set to:', r);
+    console.log(`${DEBUG_PREFIX} Final room set to:`, r);
     return r;
   });
 
@@ -510,7 +514,7 @@ export default function App() {
   useEffect(() => {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
 
     // Only fetch IP-based room if no room in URL and no saved room
     if (!urlRoom && !savedRoom) {
@@ -526,7 +530,7 @@ export default function App() {
   const [showRoomTooltip, setShowRoomTooltip] = useState(() => {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
 
     // Show tooltip only if no room in URL AND no saved room (meaning a new random room will be generated)
     // OR if URL room differs from saved room
@@ -545,7 +549,7 @@ export default function App() {
 
   // Show tooltip when room changes to something different from localStorage
   useEffect(() => {
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
     if (savedRoom !== null && room !== savedRoom) {
       setShowRoomTooltip(true);
     }
@@ -556,7 +560,7 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.set("room", room);
     history.replaceState(null, "", url.toString());
-    localStorage.setItem("bossword-room", room);
+    localStorage.setItem(ROOM_STORAGE_KEY, room);
   }, [room]);
 
   // Load previous rooms from localStorage on mount
@@ -842,10 +846,10 @@ export default function App() {
 
   // Message handlers extracted for reduced complexity
   const handleSnapshotOrEpoch = useCallback((msg: WSIncoming & { type: 'snapshot' | 'epoch' }, _ws: WebSocket) => {
-    console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
-    console.log(`[DEBUG] Server letters:`, msg.letters);
-    console.log(`[DEBUG] Current client letters before update:`, lettersRef.current);
-    console.log(`[DEBUG] ${msg.type} metadata:`, {
+    console.log(`${DEBUG_PREFIX} Received ${msg.type} message for room ${roomRef.current}`);
+    console.log(`${DEBUG_PREFIX} Server letters:`, msg.letters);
+    console.log(`${DEBUG_PREFIX} Current client letters before update:`, letters);
+    console.log(`${DEBUG_PREFIX} ${msg.type} metadata:`, {
       msgSource: msg.source,
       msgPublishDate: msg.publishDate,
       puzzleSource: msg.puzzle.source,
@@ -878,8 +882,8 @@ export default function App() {
     const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
     setCurrentPuzzleSource(snapshotSource);
     setCurrentPuzzleDate(snapshotDate);
-    console.log(`[DEBUG] Set currentPuzzleSource to:`, snapshotSource);
-    console.log(`[DEBUG] Set currentPuzzleDate to:`, snapshotDate);
+    console.log(`${DEBUG_PREFIX} Set currentPuzzleSource to:`, snapshotSource);
+    console.log(`${DEBUG_PREFIX} Set currentPuzzleDate to:`, snapshotDate);
 
     // Refresh calendar if we have valid metadata
     const finalSource = msg.source || sanitizedPuzzle.source;
@@ -920,15 +924,15 @@ export default function App() {
     }
 
     // Record puzzle as started if this user hasn't started it yet and there are existing letters
-    const hasExistingLetters = Object.values(msg.letters || {}).some((letter: any) => letter && letter.trim() !== '');
+    const hasExistingLetters = Object.values(msg.letters || {}).some((letter: string) => letter && letter.trim() !== '');
     if (hasExistingLetters && puzzleRef.current?.source && puzzleRef.current?.publishDate) {
       void recordPuzzleStarted(selfIdRef.current, puzzleRef.current.source, puzzleRef.current.publishDate);
     }
 
     // Handle chat messages
-    const snapshotChats = (msg.chats || []).map((ch: any) => ({
+    const snapshotChats = (msg.chats || []).map((ch: ChatWire) => ({
       from: ch.from,
-      name: ch.name || rosterRef.current.find((u: any) => u.id === ch.from)?.name || ch.from,
+      name: ch.name || rosterRef.current.find((u: PresenceUser) => u.id === ch.from)?.name || ch.from,
       text: ch.text,
       at: ch.at
     }));
@@ -941,7 +945,7 @@ export default function App() {
     setIsLoading(false);
     console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
     setShouldMoveToFirstAcross(true);
-  }, []);
+  }, [letters]);
 
   const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
     // Ordered reconciliation
@@ -952,12 +956,12 @@ export default function App() {
     seqRef.current = msg.seq;
 
     if (msg.op.type === 'set_cell') {
-      console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
+      console.log(`${DEBUG_PREFIX} Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
 
       setLetters(prev => {
-        console.log(`[DEBUG] Previous letters state:`, prev);
+        console.log(`${DEBUG_PREFIX} Previous letters state:`, prev);
         const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
-        console.log(`[DEBUG] New letters state:`, next);
+        console.log(`${DEBUG_PREFIX} New letters state:`, next);
         return next;
       });
 
@@ -1125,7 +1129,7 @@ export default function App() {
     solveLoggedRef.current = null;
     setShouldMoveToFirstAcross(true);
     setIsLoading(false);
-    console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
+    console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
   }, [monthForCalendar, refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth]);
 
   const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
@@ -1141,7 +1145,7 @@ export default function App() {
 
       const msgWithRoom = msg as WSIncoming & { room?: string };
       if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
-        console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
+        console.log(`${DEBUG_PREFIX} Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
         return;
       }
 
@@ -1227,7 +1231,7 @@ export default function App() {
       ws.addEventListener("message", (ev) => handleWebSocketMessage(ev, ws));
 
       ws.addEventListener("close", (event) => {
-        console.log("[DEBUG] WebSocket disconnected. Code:", event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
+        console.log(`${DEBUG_PREFIX} WebSocket disconnected. Code:`, event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
         setWsConnected(false);
         console.log('Reconnecting in 2 seconds...');
         reconnectTimeoutRef.current = setTimeout(() => {
@@ -1236,7 +1240,7 @@ export default function App() {
       });
 
       ws.addEventListener("error", (error) => {
-        console.error("[DEBUG] WebSocket error:", error, 'wsConnected:', wsConnectedRef.current);
+        console.error(`${DEBUG_PREFIX} WebSocket error:`, error, 'wsConnected:', wsConnected);
       });
     };
 
@@ -1628,12 +1632,8 @@ export default function App() {
    * - Updates dirty navigation state (dirtyBackStack, dirtyVisited) in dirty mode
    * - Cancels dirty resume state in non-dirty modes
    */
-  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
-    if (!puzzle) return;
-    const L = lettersSnapshot ?? letters;
-    const { r, c } = sel;
-
-    // Get list of clueIds that other players are currently on
+  // Helper function to get clue IDs that other players are currently on
+  const getPlayerClueIds = useCallback((roster: PresenceUser[], puzzle: Puzzle): Set<string> => {
     const playerClueIds = new Set<string>();
     roster.forEach(user => {
       if (user.cursor) {
@@ -1643,38 +1643,45 @@ export default function App() {
         }
       }
     });
+    return playerClueIds;
+  }, []);
 
-    // Helper function to filter out clues occupied by other players
-    const filterOccupiedClues = <T extends { num: number }>(clues: T[], clueDir: Dir): T[] => {
-      const filtered = clues.filter(clue => {
-        const clueIdStr = clueId(clue.num, clueDir);
-        return !playerClueIds.has(clueIdStr);
-      });
+  // Helper function to filter out clues occupied by other players
+  const filterOccupiedClues = useCallback(<T extends { num: number }>(clues: T[], clueDir: Dir, playerClueIds: Set<string>): T[] => {
+    const filtered = clues.filter(clue => {
+      const clueIdStr = clueId(clue.num, clueDir);
+      return !playerClueIds.has(clueIdStr);
+    });
+    // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+    return filtered.length > 0 ? filtered : clues;
+  }, []);
 
-      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
-      return filtered.length > 0 ? filtered : clues;
-    };
+  // Helper function for clues that already have dir property
+  const filterOccupiedCluesWithDir = useCallback(<T extends { num: number; dir: Dir }>(clues: T[], playerClueIds: Set<string>): T[] => {
+    const filtered = clues.filter(clue => {
+      const clueIdStr = clueId(clue.num, clue.dir);
+      return !playerClueIds.has(clueIdStr);
+    });
+    // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+    return filtered.length > 0 ? filtered : clues;
+  }, []);
 
-    // Helper function for clues that already have dir property
-    const filterOccupiedCluesWithDir = <T extends { num: number; dir: Dir }>(clues: T[]): T[] => {
-      const filtered = clues.filter(clue => {
-        const clueIdStr = clueId(clue.num, clue.dir);
-        return !playerClueIds.has(clueIdStr);
-      });
+  // Helper to move to the first empty cell of a given clue start (falls back to start)
+  const jumpToClueStart = useCallback((sr: number, sc: number, sdir: Dir, puzzle: Puzzle, letters: Record<string, string>) => {
+    const cells = cellsForWord(puzzle, sr, sc, sdir);
+    const target = cells.find(cell => {
+      const k = `${cell.r},${cell.c}`;
+      return !letters[k] || letters[k].trim() === '';
+    }) || { r: sr, c: sc };
+    move(target.r, target.c, sdir);
+  }, [move]);
 
-      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
-      return filtered.length > 0 ? filtered : clues;
-    };
+  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
+    if (!puzzle) return;
+    const L = lettersSnapshot ?? letters;
+    const { r, c } = sel;
 
-    // Helper to move to the first empty cell of a given clue start (falls back to start)
-    const jumpToClueStart = (sr: number, sc: number, sdir: Dir) => {
-      const cells = cellsForWord(puzzle, sr, sc, sdir);
-      const target = cells.find(cell => {
-        const k = `${cell.r},${cell.c}`;
-        return !L[k] || L[k].trim() === '';
-      }) || { r: sr, c: sc };
-      move(target.r, target.c, sdir);
-    };
+    const playerClueIds = getPlayerClueIds(roster, puzzle);
 
     // If board is completely filled, keep existing simple wrap behavior
     const allCellsFilled = puzzle.grid.every(cell => {
@@ -1693,7 +1700,7 @@ export default function App() {
       );
 
       // Filter out clues occupied by other players, unless no other clues exist
-      incomplete = filterOccupiedCluesWithDir(incomplete);
+      incomplete = filterOccupiedCluesWithDir(incomplete, playerClueIds);
       if (incomplete.length === 0) return;
 
       // Current clue (dir, num, start)
@@ -1716,7 +1723,7 @@ export default function App() {
         scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
       }
       if (picked) {
-        jumpToClueStart(picked.r, picked.c, picked.dir);
+        jumpToClueStart(picked.r, picked.c, picked.dir, puzzle, L);
         return;
       }
     } else if (navMode === 'dirty') {
@@ -1870,7 +1877,7 @@ export default function App() {
       });
 
       // Filter out clues occupied by other players, unless no other clues exist
-      cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir);
+      cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir, playerClueIds);
       if (cluesWithEmptyCells.length === 0) return;
 
       const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
@@ -1925,7 +1932,7 @@ export default function App() {
         });
 
         // Filter out clues occupied by other players in the other direction
-        otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir);
+        otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir, playerClueIds);
 
         if (otherCluesWithEmptyCells.length > 0) {
           targetDir = otherDir;
@@ -2014,7 +2021,7 @@ export default function App() {
       });
 
       // Filter out clues occupied by other players, unless no other clues exist
-      allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
 
       // If no incomplete clues found, fall back to all clues
       if (allClues.length === 0) {
@@ -2045,11 +2052,11 @@ export default function App() {
         }
 
         // Apply the same filtering for other players' clues
-        allClues = filterOccupiedCluesWithDir(allClues);
+        allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
       }
     } else {
       // For completed puzzles, still filter out clues occupied by other players
-      allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
     }
 
     // Find current clue in the combined list
@@ -2084,7 +2091,7 @@ export default function App() {
 
 
 
-  }, [puzzle, dir, move, setDir, sel, letters, navMode, smartCycle, roster, cancelDirtyResume, goBackDirty, toggleDir]);
+  }, [puzzle, dir, move, setDir, sel, letters, navMode, smartCycle, roster, cancelDirtyResume, goBackDirty, toggleDir, filterOccupiedClues, filterOccupiedCluesWithDir, getPlayerClueIds, jumpToClueStart]);
 
 
 
@@ -2167,7 +2174,7 @@ export default function App() {
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Don't allow input until we're synced with server epoch
     if (epochRef.current === null) {
-      console.log('[DEBUG] Ignoring input - not synced with server epoch yet');
+      console.log(`${DEBUG_PREFIX} Ignoring input - not synced with server epoch yet`);
       return;
     }
     if (!puzzle) return;
