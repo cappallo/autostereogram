@@ -1948,10 +1948,7 @@ export default function App() {
       if (!acrossClue) {
         allClues.push({ ...downClue!, dir: "down" });
         downIdx++;
-      } else if (!downClue) {
-        allClues.push({ ...acrossClue, dir: "across" });
-        acrossIdx++;
-      } else if (acrossClue.num < downClue.num) {
+      } else if (!downClue || acrossClue.num < downClue.num) {
         allClues.push({ ...acrossClue, dir: "across" });
         acrossIdx++;
       } else if (downClue.num < acrossClue.num) {
@@ -1997,10 +1994,7 @@ export default function App() {
           if (!acrossClue) {
             allClues.push({ ...downClue!, dir: "down" });
             downIdx++;
-          } else if (!downClue) {
-            allClues.push({ ...acrossClue, dir: "across" });
-            acrossIdx++;
-          } else if (acrossClue.num < downClue.num) {
+          } else if (!downClue || acrossClue.num < downClue.num) {
             allClues.push({ ...acrossClue, dir: "across" });
             acrossIdx++;
           } else if (downClue.num < acrossClue.num) {
@@ -2055,7 +2049,7 @@ export default function App() {
 
 
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, currentInkMode, setCurrentInkMode, roster, selfId, cancelDirtyResume, goBackDirty, toggleDir]);
+  }, [puzzle, dir, move, setDir, sel, letters, navMode, smartCycle, roster, cancelDirtyResume, goBackDirty, toggleDir]);
 
 
 
@@ -2258,41 +2252,9 @@ export default function App() {
   }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning]);
 
   // Helper functions for keyboard handling
-  const handleLetterInput = useCallback((e: KeyboardEvent, r: number, c: number) => {
-    if (!puzzle) return;
-    
-    const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
-    
-    triggerHapticFeedback('light');
-    onCellInput(r, c, e.key);
-
-    // Check if puzzle is already completely filled - if so, don't move cursor
-    const allCellsFilled = puzzle.grid.every(cell => {
-      if (cell.block) return true;
-      const k = `${cell.r},${cell.c}`;
-      return letters[k] && letters[k].trim() !== '';
-    });
-
-    if (allCellsFilled) {
-      return;
-    }
-
-    // Check if we're at the last cell of the current word
-    const wordCells = cellsForWord(puzzle, r, c, dir);
-    const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
-
-    if (isOverwriting && !isLastCellOfWord) {
-      // If overwriting and not at the end of word, just move to next cell
-      const next = nextCoord(puzzle, r, c, dir, +1);
-      move(next.r, next.c, dir);
-    } else {
-      handleAdvancedNavigation(e, r, c);
-    }
-  }, [letters, currentInkMode, cellInks, puzzle, dir, onCellInput, move]);
-
   const handleAdvancedNavigation = useCallback((e: KeyboardEvent, r: number, c: number) => {
     if (!puzzle) return;
-    
+
     // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
     const TTL_MS = 10000;
     const now = Date.now();
@@ -2307,7 +2269,7 @@ export default function App() {
       const inRoster = !!roster.find(u => u.id === uid);
       if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
     }
-    
+
     // Check if current word will be completed after this input
     const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
     const currentWordCells = cellsForWord(puzzle, r, c, dir);
@@ -2336,21 +2298,41 @@ export default function App() {
     }
   }, [roster, selfId, persistentCursors, letters, puzzle, dir, currentInkMode, cellInks, jumpNextClue, setDir, move]);
 
-  const handleBackspaceInput = useCallback((r: number, c: number) => {
-    const currentLetter = get(r, c);
+  const handleLetterInput = useCallback((e: KeyboardEvent, r: number, c: number) => {
+    if (!puzzle) return;
 
-    triggerHapticFeedback('medium');
-    if (currentLetter && currentLetter.trim() !== '') {
-      // If there's a letter in current cell, delete it and don't move cursor
-      onCellInput(r, c, "");
-    } else {
-      handleBackspaceNavigation(r, c);
+    const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
+
+    triggerHapticFeedback('light');
+    onCellInput(r, c, e.key);
+
+    // Check if puzzle is already completely filled - if so, don't move cursor
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return letters[k] && letters[k].trim() !== '';
+    });
+
+    if (allCellsFilled) {
+      return;
     }
-  }, [get, onCellInput]);
+
+    // Check if we're at the last cell of the current word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
+
+    if (isOverwriting && !isLastCellOfWord) {
+      // If overwriting and not at the end of word, just move to next cell
+      const next = nextCoord(puzzle, r, c, dir, +1);
+      move(next.r, next.c, dir);
+    } else {
+      handleAdvancedNavigation(e, r, c);
+    }
+  }, [letters, currentInkMode, cellInks, puzzle, dir, onCellInput, move, handleAdvancedNavigation]);
 
   const handleBackspaceNavigation = useCallback((r: number, c: number) => {
     if (!puzzle) return;
-    
+
     // Check if we're at the beginning of a word
     const wordCells = cellsForWord(puzzle, r, c, dir);
     const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
@@ -2386,12 +2368,24 @@ export default function App() {
     }
   }, [puzzle, dir, navMode, goBackDirty, move, get, onCellInput]);
 
+  const handleBackspaceInput = useCallback((r: number, c: number) => {
+    const currentLetter = get(r, c);
+
+    triggerHapticFeedback('medium');
+    if (currentLetter && currentLetter.trim() !== '') {
+      // If there's a letter in current cell, delete it and don't move cursor
+      onCellInput(r, c, "");
+    } else {
+      handleBackspaceNavigation(r, c);
+    }
+  }, [get, onCellInput, handleBackspaceNavigation]);
+
   const handleArrowKeys = useCallback((key: string, r: number, c: number) => {
     if (!puzzle) return;
-    
+
     let targetDir: Dir;
     let step: 1 | -1;
-    
+
     switch (key) {
       case "ArrowLeft":
         targetDir = "across";
@@ -2412,7 +2406,7 @@ export default function App() {
       default:
         return;
     }
-    
+
     const t = nextCoord(puzzle, r, c, targetDir, step);
     move(t.r, t.c, targetDir);
   }, [puzzle, move]);
@@ -2422,31 +2416,31 @@ export default function App() {
     const handler = (e: KeyboardEvent) => {
       if (!puzzle || !(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
-      
+
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
         handleLetterInput(e, r, c);
         e.preventDefault();
         return;
       }
-      
+
       if (e.key === "Backspace") {
         handleBackspaceInput(r, c);
         e.preventDefault();
         return;
       }
-      
+
       if (e.key === " " || e.key === "Enter") {
         toggleDir();
         e.preventDefault();
         return;
       }
-      
+
       if (e.key === "Tab") {
         jumpNextClue(e.shiftKey ? -1 : 1);
         e.preventDefault();
         return;
       }
-      
+
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
         handleArrowKeys(e.key, r, c);
         e.preventDefault();
@@ -2460,10 +2454,10 @@ export default function App() {
   // Helper functions for puzzle completion handling
   const calculatePlayerContributions = useCallback(() => {
     if (!puzzle) return [];
-    
+
     const contributions = new Map<string, number>();
     let unattributed = 0;
-    
+
     for (const cell of puzzle.grid) {
       if (cell.block) continue;
       const k = `${cell.r},${cell.c}`;
@@ -2482,16 +2476,16 @@ export default function App() {
       const pct = Math.round((count / denom) * 100);
       return { id: userId, name: userName, count, pct };
     }).sort((a, b) => b.count - a.count);
-    
+
     if (unattributed > 0) {
-      contributionsList.push({ 
-        id: '__unattr__', 
-        name: 'Unattributed', 
-        count: unattributed, 
-        pct: Math.round((unattributed / denom) * 100) 
+      contributionsList.push({
+        id: '__unattr__',
+        name: 'Unattributed',
+        count: unattributed,
+        pct: Math.round((unattributed / denom) * 100)
       });
     }
-    
+
     return contributionsList;
   }, [puzzle, letters, cellOwners, solvedPct, roster, selfId, name]);
 
@@ -2504,12 +2498,12 @@ export default function App() {
           id: user.id,
           name: user.name
         }));
-        
+
         const currentUserInRoster = participants.find(p => p.id === selfId);
         if (!currentUserInRoster) {
           participants.push({ id: selfId, name });
         }
-        
+
         wsRef.current?.send(JSON.stringify({
           type: 'solved',
           solveId,
@@ -2520,14 +2514,14 @@ export default function App() {
           name,
           participants
         }));
-        
+
         setSolvedDatesForMe(prev => {
           const newMap = new Map(prev);
           const solveType = participants.length > 1 ? 'friends' : 'solo';
           newMap.set(date, solveType);
           return newMap;
         });
-        
+
         const puzzleMonth = date.slice(0, 7);
         refreshMySolvesForMonth(source, puzzleMonth);
         solveLoggedRef.current = epoch;
@@ -2539,10 +2533,10 @@ export default function App() {
 
   const playCompletionFanfare = useCallback((date: string) => {
     if (!soundEnabled) return;
-    
+
     try {
       let fanfareFile = '/fanfare.mp3';
-      
+
       if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
         const puzzleDate = new Date(date + 'T00:00:00');
         if (!isNaN(puzzleDate.getTime())) {
@@ -2577,7 +2571,7 @@ export default function App() {
       setPlayerContributions(contributionsList);
       setShowCompletionFeedback('correct');
     }
-    
+
     pauseTimer();
 
     if (hasUserInput) {
@@ -5515,7 +5509,7 @@ function validatePuzHeader(bytes: Uint8Array, dv: DataView, dec: TextDecoder) {
 
 function readPuzStrings(bytes: Uint8Array, dec: TextDecoder, startOffset: number, nClues: number) {
   let off = startOffset;
-  
+
   const readCString = (): string => {
     let end = off;
     while (end < bytes.length && bytes[end] !== 0x00) end++;
@@ -5579,7 +5573,7 @@ function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, s
 
 function applyCirclesAndRebus(numbered: Cell[], rebusIndexBoard: Uint8Array | null, rebusTable: Record<number, string>, gext: Uint8Array | null, cols: number, boardLen: number) {
   const circleMap: Record<string, true> = {};
-  
+
   // Apply circles from GEXT
   if (gext) {
     const CIRCLE_MASK = 0x80 | 0x40;
