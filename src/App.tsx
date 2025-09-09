@@ -2255,145 +2255,349 @@ export default function App() {
         }
       }
     }
-  }, [selfId, send, startTimer, solvedPct, hasUserInput, currentInkMode]);
+  }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning]);
+
+  // Helper functions for keyboard handling
+  const handleLetterInput = useCallback((e: KeyboardEvent, r: number, c: number) => {
+    if (!puzzle) return;
+    
+    const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
+    
+    triggerHapticFeedback('light');
+    onCellInput(r, c, e.key);
+
+    // Check if puzzle is already completely filled - if so, don't move cursor
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return letters[k] && letters[k].trim() !== '';
+    });
+
+    if (allCellsFilled) {
+      return;
+    }
+
+    // Check if we're at the last cell of the current word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
+
+    if (isOverwriting && !isLastCellOfWord) {
+      // If overwriting and not at the end of word, just move to next cell
+      const next = nextCoord(puzzle, r, c, dir, +1);
+      move(next.r, next.c, dir);
+    } else {
+      handleAdvancedNavigation(e, r, c);
+    }
+  }, [letters, currentInkMode, cellInks, puzzle, dir, onCellInput, move]);
+
+  const handleAdvancedNavigation = useCallback((e: KeyboardEvent, r: number, c: number) => {
+    if (!puzzle) return;
+    
+    // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
+    const TTL_MS = 10000;
+    const now = Date.now();
+    const occupied = new Set<string>();
+    // Live roster cursors
+    for (const u of roster) {
+      if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+    }
+    // Recent ghost cursors
+    for (const [uid, cur] of Object.entries(persistentCursors)) {
+      if (uid === selfId) continue;
+      const inRoster = !!roster.find(u => u.id === uid);
+      if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+    }
+    
+    // Check if current word will be completed after this input
+    const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
+    const currentWordCells = cellsForWord(puzzle, r, c, dir);
+    const isWordCompleted = currentWordCells.every(cell => {
+      return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
+    });
+
+    if (isWordCompleted) {
+      // Word is completed, use navigation mode logic like the 'next' button
+      jumpNextClue(1, updatedLetters);
+    } else {
+      // Word not completed, use comprehensive navigation with peer avoidance
+      const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
+
+      if (nextEmpty) {
+        // Update direction if it changed
+        if (nextEmpty.dir !== dir) {
+          setDir(nextEmpty.dir);
+        }
+        move(nextEmpty.r, nextEmpty.c, nextEmpty.dir);
+      } else {
+        // Fallback to simple next coordinate if no empty cell found
+        const next = nextCoord(puzzle, r, c, dir, +1);
+        move(next.r, next.c, dir);
+      }
+    }
+  }, [roster, selfId, persistentCursors, letters, puzzle, dir, currentInkMode, cellInks, jumpNextClue, setDir, move]);
+
+  const handleBackspaceInput = useCallback((r: number, c: number) => {
+    const currentLetter = get(r, c);
+
+    triggerHapticFeedback('medium');
+    if (currentLetter && currentLetter.trim() !== '') {
+      // If there's a letter in current cell, delete it and don't move cursor
+      onCellInput(r, c, "");
+    } else {
+      handleBackspaceNavigation(r, c);
+    }
+  }, [get, onCellInput]);
+
+  const handleBackspaceNavigation = useCallback((r: number, c: number) => {
+    if (!puzzle) return;
+    
+    // Check if we're at the beginning of a word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+
+    if (isAtWordStart) {
+      if (navMode === 'dirty') {
+        if (goBackDirty(true)) return;
+      }
+
+      // At word start: jump to final letter of previous clue
+      const currentClue = clueFor(puzzle, r, c, dir);
+      if (currentClue) {
+        const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+        const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+        if (prevClueEnd) {
+          move(prevClueEnd.r, prevClueEnd.c, dir);
+          // Delete the letter in the previous cell if any
+          const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
+          if (prevLetter && prevLetter.trim() !== '') {
+            onCellInput(prevClueEnd.r, prevClueEnd.c, "");
+          }
+        }
+      }
+    } else {
+      // Not at word start: move back one cell
+      const prev = nextCoord(puzzle, r, c, dir, -1);
+      move(prev.r, prev.c, dir);
+      // Delete the letter in the previous cell if any
+      const prevLetter = get(prev.r, prev.c);
+      if (prevLetter && prevLetter.trim() !== '') {
+        onCellInput(prev.r, prev.c, "");
+      }
+    }
+  }, [puzzle, dir, navMode, goBackDirty, move, get, onCellInput]);
+
+  const handleArrowKeys = useCallback((key: string, r: number, c: number) => {
+    if (!puzzle) return;
+    
+    let targetDir: Dir;
+    let step: 1 | -1;
+    
+    switch (key) {
+      case "ArrowLeft":
+        targetDir = "across";
+        step = -1;
+        break;
+      case "ArrowRight":
+        targetDir = "across";
+        step = 1;
+        break;
+      case "ArrowUp":
+        targetDir = "down";
+        step = -1;
+        break;
+      case "ArrowDown":
+        targetDir = "down";
+        step = 1;
+        break;
+      default:
+        return;
+    }
+    
+    const t = nextCoord(puzzle, r, c, targetDir, step);
+    move(t.r, t.c, targetDir);
+  }, [puzzle, move]);
 
   // Keyboard handling
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!puzzle || !(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
+      
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
-        const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
-
-
-
-        triggerHapticFeedback('light');
-        onCellInput(r, c, e.key);
-
-        // Check if puzzle is already completely filled - if so, don't move cursor
-        const allCellsFilled = puzzle.grid.every(cell => {
-          if (cell.block) return true;
-          const k = `${cell.r},${cell.c}`;
-          return letters[k] && letters[k].trim() !== '';
-        });
-
-        if (allCellsFilled) {
-          // Puzzle is already filled out, don't move cursor at all
-          return;
-        }
-
-        // Check if we're at the last cell of the current word
-        const wordCells = cellsForWord(puzzle, r, c, dir);
-        const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
-
-        if (isOverwriting && !isLastCellOfWord) {
-          // If overwriting and not at the end of word, just move to next cell
-          const next = nextCoord(puzzle, r, c, dir, +1);
-          move(next.r, next.c, dir);
-        } else {
-          // Use comprehensive navigation logic for empty cells or last cell of word.
-          // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
-          const TTL_MS = 10000;
-          const now = Date.now();
-          const occupied = new Set<string>();
-          // Live roster cursors
-          for (const u of roster) {
-            if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
-          }
-          // Recent ghost cursors
-          for (const [uid, cur] of Object.entries(persistentCursors)) {
-            if (uid === selfId) continue;
-            const inRoster = !!roster.find(u => u.id === uid);
-            if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
-          }
-          // Check if current word will be completed after this input
-          const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
-          const currentWordCells = cellsForWord(puzzle, r, c, dir);
-          const isWordCompleted = currentWordCells.every(cell => {
-            return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
-          });
-
-          if (isWordCompleted) {
-            // Word is completed, use navigation mode logic like the 'next' button
-            jumpNextClue(1, updatedLetters);
-          } else {
-            // Word not completed, use comprehensive navigation with peer avoidance
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
-
-            if (nextEmpty) {
-              // Update direction if it changed
-              if (nextEmpty.dir !== dir) {
-                setDir(nextEmpty.dir);
-              }
-              move(nextEmpty.r, nextEmpty.c, nextEmpty.dir);
-            } else {
-              // Fallback to simple next coordinate if no empty cell found
-              const next = nextCoord(puzzle, r, c, dir, +1);
-              move(next.r, next.c, dir);
-            }
-          }
-        }
+        handleLetterInput(e, r, c);
         e.preventDefault();
         return;
       }
+      
       if (e.key === "Backspace") {
-        const currentLetter = get(r, c);
-
-        triggerHapticFeedback('medium');
-        if (currentLetter && currentLetter.trim() !== '') {
-          // If there's a letter in current cell, delete it and don't move cursor
-          onCellInput(r, c, "");
-        } else {
-          // If no letter in current cell, move to previous cell and delete its letter if any
-          // Check if we're at the beginning of a word
-          const wordCells = cellsForWord(puzzle, r, c, dir);
-          const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
-
-          if (isAtWordStart) {
-            if (navMode === 'dirty') {
-              if (goBackDirty(true)) { e.preventDefault(); return; }  // erase after move
-            }
-
-            // At word start: jump to final letter of previous clue
-            const currentClue = clueFor(puzzle, r, c, dir);
-            if (currentClue) {
-              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-              const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
-              if (prevClueEnd) {
-                move(prevClueEnd.r, prevClueEnd.c, dir);
-                // Delete the letter in the previous cell if any
-                const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
-                if (prevLetter && prevLetter.trim() !== '') {
-                  onCellInput(prevClueEnd.r, prevClueEnd.c, "");
-                }
-              }
-            }
-          } else {
-            // Not at word start: move back one cell
-            const prev = nextCoord(puzzle, r, c, dir, -1);
-            move(prev.r, prev.c, dir);
-            // Delete the letter in the previous cell if any
-            const prevLetter = get(prev.r, prev.c);
-            if (prevLetter && prevLetter.trim() !== '') {
-              onCellInput(prev.r, prev.c, "");
-            }
-          }
-        }
-
+        handleBackspaceInput(r, c);
         e.preventDefault();
         return;
       }
-      if (e.key === " ") { toggleDir(); e.preventDefault(); return; }
-      if (e.key === "Enter") { toggleDir(); e.preventDefault(); return; }
-      if (e.key === "Tab") { jumpNextClue(e.shiftKey ? -1 : 1); e.preventDefault(); return; }
-      if (e.key === "ArrowLeft") { const t = nextCoord(puzzle, r, c, "across", -1); move(t.r, t.c, "across"); e.preventDefault(); return; }
-      if (e.key === "ArrowRight") { const t = nextCoord(puzzle, r, c, "across", 1); move(t.r, t.c, "across"); e.preventDefault(); return; }
-      if (e.key === "ArrowUp") { const t = nextCoord(puzzle, r, c, "down", -1); move(t.r, t.c, "down"); e.preventDefault(); return; }
-      if (e.key === "ArrowDown") { const t = nextCoord(puzzle, r, c, "down", 1); move(t.r, t.c, "down"); e.preventDefault(); return; }
+      
+      if (e.key === " " || e.key === "Enter") {
+        toggleDir();
+        e.preventDefault();
+        return;
+      }
+      
+      if (e.key === "Tab") {
+        jumpNextClue(e.shiftKey ? -1 : 1);
+        e.preventDefault();
+        return;
+      }
+      
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        handleArrowKeys(e.key, r, c);
+        e.preventDefault();
+        return;
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
+  }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir, letters, currentInkMode, cellInks, roster, selfId, persistentCursors, navMode, goBackDirty, handleLetterInput, handleBackspaceInput, handleArrowKeys]);
+
+  // Helper functions for puzzle completion handling
+  const calculatePlayerContributions = useCallback(() => {
+    if (!puzzle) return [];
+    
+    const contributions = new Map<string, number>();
+    let unattributed = 0;
+    
+    for (const cell of puzzle.grid) {
+      if (cell.block) continue;
+      const k = `${cell.r},${cell.c}`;
+      const has = letters[k] && letters[k].trim() !== '';
+      if (!has) continue;
+      const uid = cellOwners[k];
+      if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
+      else unattributed += 1;
+    }
+
+    const { correct } = solvedPct;
+    const denom = Math.max(1, correct);
+    const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
+      const user = roster.find(u => u.id === userId);
+      const userName = user ? user.name : (userId === selfId ? name : userId);
+      const pct = Math.round((count / denom) * 100);
+      return { id: userId, name: userName, count, pct };
+    }).sort((a, b) => b.count - a.count);
+    
+    if (unattributed > 0) {
+      contributionsList.push({ 
+        id: '__unattr__', 
+        name: 'Unattributed', 
+        count: unattributed, 
+        pct: Math.round((unattributed / denom) * 100) 
+      });
+    }
+    
+    return contributionsList;
+  }, [puzzle, letters, cellOwners, solvedPct, roster, selfId, name]);
+
+  const logPuzzleSolve = useCallback((source: string, date: string) => {
+    try {
+      const epoch = epochRef.current ? String(epochRef.current) : '';
+      if (epoch && solveLoggedRef.current !== epoch) {
+        const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
+        const participants = roster.map(user => ({
+          id: user.id,
+          name: user.name
+        }));
+        
+        const currentUserInRoster = participants.find(p => p.id === selfId);
+        if (!currentUserInRoster) {
+          participants.push({ id: selfId, name });
+        }
+        
+        wsRef.current?.send(JSON.stringify({
+          type: 'solved',
+          solveId,
+          epoch,
+          source,
+          date,
+          seconds: timerElapsed,
+          name,
+          participants
+        }));
+        
+        setSolvedDatesForMe(prev => {
+          const newMap = new Map(prev);
+          const solveType = participants.length > 1 ? 'friends' : 'solo';
+          newMap.set(date, solveType);
+          return newMap;
+        });
+        
+        const puzzleMonth = date.slice(0, 7);
+        refreshMySolvesForMonth(source, puzzleMonth);
+        solveLoggedRef.current = epoch;
+      }
+    } catch (err) {
+      console.error('Failed to log solve:', err);
+    }
+  }, [roster, selfId, name, timerElapsed, refreshMySolvesForMonth]);
+
+  const playCompletionFanfare = useCallback((date: string) => {
+    if (!soundEnabled) return;
+    
+    try {
+      let fanfareFile = '/fanfare.mp3';
+      
+      if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
+        const puzzleDate = new Date(date + 'T00:00:00');
+        if (!isNaN(puzzleDate.getTime())) {
+          const dayOfWeek = puzzleDate.getDay();
+          const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
+          fanfareFile = `/fanfare${fanfareNumber}.mp3`;
+        }
+      }
+
+      const audio = new Audio(fanfareFile);
+      audio.volume = 0.7;
+      audio.play().catch(err => {
+        console.log('Audio playback failed:', err);
+        if (fanfareFile !== '/fanfare.mp3') {
+          try {
+            const fallbackAudio = new Audio('/fanfare.mp3');
+            fallbackAudio.volume = 0.7;
+            fallbackAudio.play().catch(() => { });
+          } catch {
+            // Ignore parsing errors
+          }
+        }
+      });
+    } catch (err) {
+      console.log('Audio creation failed:', err);
+    }
+  }, [soundEnabled]);
+
+  const handleCorrectCompletion = useCallback(() => {
+    if (hasUserInput) {
+      const contributionsList = calculatePlayerContributions();
+      setPlayerContributions(contributionsList);
+      setShowCompletionFeedback('correct');
+    }
+    
+    pauseTimer();
+
+    if (hasUserInput) {
+      const source = currentPuzzleSource || puzzle?.source;
+      const date = currentPuzzleDate || puzzle?.publishDate;
+
+      if (!source || !date) {
+        console.error('Cannot log solve: missing authoritative puzzle metadata', {
+          currentPuzzleSource,
+          currentPuzzleDate,
+          puzzleSource: puzzle?.source,
+          puzzlePublishDate: puzzle?.publishDate
+        });
+        console.warn('Skipping solve logging due to missing puzzle metadata');
+      } else {
+        logPuzzleSolve(source, date);
+        playCompletionFanfare(date);
+      }
+    }
+  }, [hasUserInput, calculatePlayerContributions, pauseTimer, currentPuzzleSource, currentPuzzleDate, puzzle, logPuzzleSolve, playCompletionFanfare]);
 
   // Check for grid completion and show feedback
   useEffect(() => {
@@ -2405,140 +2609,9 @@ export default function App() {
     const isCurrentlyComplete = filled === total && total > 0;
 
     if (isCurrentlyComplete) {
-      // Grid is completely filled
       if (correct === total) {
-        // All correct - calculate player contributions and show success animation
-        if (hasUserInput) {
-          // Calculate player contributions
-          const contributions = new Map<string, number>();
-          // count only filled cells; any missing owner becomes "unattributed"
-          let unattributed = 0;
-          for (const cell of puzzle.grid) {
-            if (cell.block) continue;
-            const k = `${cell.r},${cell.c}`;
-            const has = letters[k] && letters[k].trim() !== '';
-            if (!has) continue;
-            const uid = cellOwners[k];
-            if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
-            else unattributed += 1;
-          }
-
-          // Convert to array with names and sort by contribution count
-          const denom = Math.max(1, correct); // avoid div0; correct == total here
-          const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
-            const user = roster.find(u => u.id === userId);
-            const userName = user ? user.name : (userId === selfId ? name : userId);
-            const pct = Math.round((count / denom) * 100);
-            return { id: userId, name: userName, count, pct };
-          }).sort((a, b) => b.count - a.count);
-          if (unattributed > 0) {
-            contributionsList.push({ id: '__unattr__', name: 'Unattributed', count: unattributed, pct: Math.round((unattributed / denom) * 100) });
-          }
-
-          setPlayerContributions(contributionsList);
-          setShowCompletionFeedback('correct');
-        }
-        pauseTimer(); // Pause timer when puzzle is successfully completed
-
-        // Log solve exactly once per epoch and play fanfare only if user has just entered input
-        if (hasUserInput) {
-          // Get puzzle date for both logging and fanfare selection - use authoritative room metadata
-          const source = currentPuzzleSource || puzzle.source;
-          const date = currentPuzzleDate || puzzle.publishDate;
-
-          // Validate that we have authoritative metadata before logging solve
-          if (!source || !date) {
-            console.error('Cannot log solve: missing authoritative puzzle metadata', {
-              currentPuzzleSource,
-              currentPuzzleDate,
-              puzzleSource: puzzle.source,
-              puzzlePublishDate: puzzle.publishDate
-            });
-            // Skip solve logging but continue with completion celebration
-            console.warn('Skipping solve logging due to missing puzzle metadata');
-          } else {
-
-            try {
-              const epoch = epochRef.current ? String(epochRef.current) : '';
-              if (epoch && solveLoggedRef.current !== epoch) {
-                // Generate deterministic solve ID based on epoch, source, and date (same for all participants)
-                const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
-                // Include all participants who were present during the solve
-                const participants = roster.map(user => ({
-                  id: user.id,
-                  name: user.name
-                }));
-                // Ensure the current user is included in participants
-                const currentUserInRoster = participants.find(p => p.id === selfId);
-                if (!currentUserInRoster) {
-                  participants.push({ id: selfId, name });
-                }
-                wsRef.current?.send(JSON.stringify({
-                  type: 'solved',
-                  solveId,
-                  epoch,
-                  source,
-                  date,
-                  seconds: timerElapsed,
-                  name,
-                  participants
-                }));
-                setSolvedDatesForMe(prev => {
-                  const newMap = new Map(prev);
-                  const solveType = participants.length > 1 ? 'friends' : 'solo';
-                  newMap.set(date, solveType);
-                  return newMap;
-                });
-                // Refresh calendar dots to show the newly completed puzzle
-                const puzzleMonth = date.slice(0, 7); // YYYY-MM
-                refreshMySolvesForMonth(source, puzzleMonth);
-                solveLoggedRef.current = epoch;
-              }
-            } catch (err) {
-              console.error('Failed to log solve:', err);
-            }
-
-            // Play fanfare audio based on day of week (if sound is enabled)
-            if (soundEnabled) {
-              try {
-                let fanfareFile = '/fanfare.mp3'; // default fallback
-
-                // Try to determine day of week from puzzle date
-                if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
-                  const puzzleDate = new Date(date + 'T00:00:00');
-                  if (!isNaN(puzzleDate.getTime())) {
-                    const dayOfWeek = puzzleDate.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
-                    // Map to fanfare files: Monday=1, Tuesday=2, ..., Sunday=7
-                    const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
-                    fanfareFile = `/fanfare${fanfareNumber}.mp3`;
-                  }
-                }
-
-                const audio = new Audio(fanfareFile);
-                audio.volume = 0.7; // Set volume to 70%
-                audio.play().catch(err => {
-                  console.log('Audio playback failed:', err);
-                  // Fallback to default fanfare if specific one fails
-                  if (fanfareFile !== '/fanfare.mp3') {
-                    try {
-                      const fallbackAudio = new Audio('/fanfare.mp3');
-                      fallbackAudio.volume = 0.7;
-                      fallbackAudio.play().catch(() => { });
-                    } catch {
-                      // Ignore parsing errors
-                    }
-                  }
-                });
-              } catch (err) {
-                console.log('Audio creation failed:', err);
-              }
-            }
-          }
-
-          // Win message will stay open until user taps it (no auto-close timer)
-        }
+        handleCorrectCompletion();
       } else {
-        // Some incorrect - only show error popup if transitioning from incomplete to complete
         if (!previouslyComplete) {
           setShowCompletionFeedback('incorrect');
           setTimeout(() => setShowCompletionFeedback(null), 2000);
@@ -2551,7 +2624,7 @@ export default function App() {
     }
 
     setLastCompletionCheck(currentLettersStr);
-  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput, puzzle, previouslyComplete]);
+  }, [solvedPct, letters, lastCompletionCheck, puzzle, previouslyComplete, handleCorrectCompletion]);
 
   const curClue = useMemo(() => puzzle && clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
@@ -5424,24 +5497,8 @@ function QuickAction({ position, onEmojiSelect, onClose }: {
 // Clue list order is Across (reading order) then Down (reading order).
 // ─────────────────────────────────────────────────────────────────────────────
 
-function parsePuz(buf: ArrayBuffer): Puzzle {
-  const bytes = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  const dec = new TextDecoder("latin1");
-
-  // helper: does an extra section start at `off`?
-  const looksLikeExtraAt = (off: number) => {
-    if (off + 8 > bytes.length) return false;
-    for (let i = 0; i < 4; i++) {
-      const b = bytes[off + i];
-      if (b < 0x41 || b > 0x5A) return false; // A–Z only
-    }
-    const len = dv.getUint16(off + 4, true);
-    const end = off + 8 + len;
-    return end <= bytes.length; // payload fits
-  };
-
-  // Basic header sanity
+// Helper functions for parsePuz to reduce cognitive complexity
+function validatePuzHeader(bytes: Uint8Array, dv: DataView, dec: TextDecoder) {
   const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/[\0].*/s, "");
   if (magic !== "ACROSS&DOWN") {
     throw new Error("Not a .puz file (missing ACROSS&DOWN)");
@@ -5453,17 +5510,12 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
 
   if (!rows || !cols) throw new Error("Invalid .puz dimensions");
 
-  // Read solution + state boards
-  let off = 0x34;
-  const boardLen = rows * cols;
+  return { cols, rows, nClues };
+}
 
-  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
-  off += boardLen;
-
-  // Player state exists but is irrelevant for parsing shape/meta; skip it.
-  off += boardLen;
-
-  // Read the NUL-terminated strings: title, author, copyright, clues..., notes
+function readPuzStrings(bytes: Uint8Array, dec: TextDecoder, startOffset: number, nClues: number) {
+  let off = startOffset;
+  
   const readCString = (): string => {
     let end = off;
     while (end < bytes.length && bytes[end] !== 0x00) end++;
@@ -5479,59 +5531,36 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   const clueStrings: string[] = [];
   for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
 
-  let notes = "";
-  if (bytes[off] === 0x00) {
-    // explicit empty notepad present
-    off += 1;
-  } else if (!looksLikeExtraAt(off)) {
-    // real notepad string present
-    notes = readCString();
-  } // else: notepad omitted entirely; leave notes = ""
+  return { title, author, copyright, clueStrings, offset: off, readCString };
+}
 
-  // Build initial grid from solution string ('.' = block)
-  const grid: Cell[] = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ch = solStr[r * cols + c];
-      const block = ch === ".";
-      grid.push({ r, c, block, sol: block ? undefined : ch });
-    }
-  }
-
-  // Assign numbers now; we'll map clues after extras are parsed (for robustness)
-  const numbered = numberGrid(grid, rows, cols);
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Extra sections (GRBS/RTBL/GEXT/LTIM/RUSR …)
-  // Each section = 4-char tag, uint16 length, uint16 checksum, `length` bytes, NUL
-  // ───────────────────────────────────────────────────────────────────────────
+function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, startOffset: number, boardLen: number) {
+  let off = startOffset;
   type RebusTable = Record<number, string>;
-  let rebusIndexBoard: Uint8Array | null = null; // GRBS
-  const rebusTable: RebusTable = {};               // RTBL
-  let gext: Uint8Array | null = null;            // GEXT
+  let rebusIndexBoard: Uint8Array | null = null;
+  const rebusTable: RebusTable = {};
+  let gext: Uint8Array | null = null;
 
   const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
 
   while (off + 8 <= bytes.length) {
     const tag = dec.decode(bytes.subarray(off, off + 4));
-    if (!likelyTag(tag)) break; // no more sections
+    if (!likelyTag(tag)) break;
     off += 4;
 
     const len = dv.getUint16(off, true); off += 2;
-    /* const cksum = */ dv.getUint16(off, true); off += 2; // checksum not enforced here
+    dv.getUint16(off, true); off += 2; // checksum not enforced
 
-    if (off + len > bytes.length) break; // corrupt/EOF guard
+    if (off + len > bytes.length) break;
     const data = bytes.subarray(off, off + len);
     off += len;
 
     // Consume trailing NUL if present (spec says data is NUL-terminated)
     if (off < bytes.length && bytes[off] === 0x00) off += 1;
 
-    if (tag === "GRBS") {
-      // One byte per cell: 0 = not rebus; 1+n => use RTBL key n
-      if (data.length === boardLen) rebusIndexBoard = new Uint8Array(data);
+    if (tag === "GRBS" && data.length === boardLen) {
+      rebusIndexBoard = new Uint8Array(data);
     } else if (tag === "RTBL") {
-      // ASCII like " 0:HEART; 1:DIAMOND;17:CLUB;23:SPADE;"
       const s = dec.decode(data);
       const parts = s.split(";").map((p) => p.trim()).filter(Boolean);
       for (const part of parts) {
@@ -5540,37 +5569,32 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
         const key = parseInt(kRaw.trim(), 10);
         if (!Number.isNaN(key)) rebusTable[key] = val;
       }
-    } else if (tag === "GEXT") {
-      // One byte per cell: 0x80 = circled (0x40 given, 0x20/0x10 incorrect markers)
-      if (data.length === boardLen) gext = new Uint8Array(data);
-    } else {
-      // LTIM/RUSR/… ignored by this app
+    } else if (tag === "GEXT" && data.length === boardLen) {
+      gext = new Uint8Array(data);
     }
   }
 
-  // Apply circles from GEXT (treat 0x80 and 0x40 as "circle")
+  return { rebusIndexBoard, rebusTable, gext };
+}
+
+function applyCirclesAndRebus(numbered: Cell[], rebusIndexBoard: Uint8Array | null, rebusTable: Record<number, string>, gext: Uint8Array | null, cols: number, boardLen: number) {
   const circleMap: Record<string, true> = {};
-  console.log('GEXT data available:', !!gext, 'length:', gext?.length);
+  
+  // Apply circles from GEXT
   if (gext) {
     const CIRCLE_MASK = 0x80 | 0x40;
-    console.log('Checking GEXT data for circles, boardLen:', boardLen);
     for (let i = 0; i < boardLen; i++) {
       const gextValue = gext[i];
       if ((gextValue & CIRCLE_MASK) !== 0) {
         const r = Math.floor(i / cols);
         const c = i % cols;
-        const cell = numbered[i] as Cell;
-        cell.circled = true;   // your original name
-        // cell.circle = true;   // compatibility alias some UIs expect
+        numbered[i].circled = true;
         circleMap[`${r},${c}`] = true;
-        console.log('Found circled cell at', r, c, 'GEXT value:', gextValue.toString(16));
       }
     }
-    console.log('Total circled cells found:', Object.keys(circleMap).length);
   }
 
-  // Apply rebus mapping from GRBS+RTBL to cells and expose the table on puzzle
-  // GRBS byte value v: 0 => no rebus; v >= 1 => use RTBL key (v - 1)
+  // Apply rebus mapping
   if (rebusIndexBoard) {
     for (let i = 0; i < boardLen; i++) {
       const v = rebusIndexBoard[i];
@@ -5578,15 +5602,16 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
         const key = v - 1;
         const text = rebusTable[key];
         if (text) {
-          numbered[i].rebus = text; // full multi-char solution for that cell
-          // Keep `sol` as the first letter; AcrossLite does this too.
+          numbered[i].rebus = text;
         }
       }
     }
   }
 
-  // Build Across/Down clue maps from the clueStrings list.
-  // Order: Numerical order with Across before Down when numbers are the same.
+  return circleMap;
+}
+
+function buildClueMap(numbered: Cell[], rows: number, cols: number, clueStrings: string[]) {
   const across: Record<number, string> = {};
   const down: Record<number, string> = {};
   const startsAcross: Array<{ num: number; r: number; c: number }> = [];
@@ -5596,6 +5621,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     ? true
     : numbered[r * cols + c].block;
 
+  // Find clue starts
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
@@ -5610,7 +5636,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     }
   }
 
-  // Sort both arrays by number
+  // Sort and assign clues
   startsAcross.sort((a, b) => a.num - b.num);
   startsDown.sort((a, b) => a.num - b.num);
 
@@ -5633,8 +5659,69 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     }
   }
 
-  // Final puzzle object
-  const puzzle: Puzzle = {
+  return { across, down };
+}
+
+function parsePuz(buf: ArrayBuffer): Puzzle {
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const dec = new TextDecoder("latin1");
+
+  // Helper for checking extra sections
+  const looksLikeExtraAt = (off: number) => {
+    if (off + 8 > bytes.length) return false;
+    for (let i = 0; i < 4; i++) {
+      const b = bytes[off + i];
+      if (b < 0x41 || b > 0x5A) return false;
+    }
+    const len = dv.getUint16(off + 4, true);
+    const end = off + 8 + len;
+    return end <= bytes.length;
+  };
+
+  // Validate header and get dimensions
+  const { cols, rows, nClues } = validatePuzHeader(bytes, dv, dec);
+  const boardLen = rows * cols;
+
+  // Read solution board
+  let off = 0x34;
+  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+  off += boardLen * 2; // skip solution and state boards
+
+  // Read strings
+  const { title, author, copyright, clueStrings, offset: newOffset, readCString } = readPuzStrings(bytes, dec, off, nClues);
+  off = newOffset;
+
+  // Handle notes
+  let notes = "";
+  if (bytes[off] === 0x00) {
+    off += 1;
+  } else if (!looksLikeExtraAt(off)) {
+    notes = readCString();
+  }
+
+  // Build initial grid
+  const grid: Cell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = solStr[r * cols + c];
+      const block = ch === ".";
+      grid.push({ r, c, block, sol: block ? undefined : ch });
+    }
+  }
+
+  const numbered = numberGrid(grid, rows, cols);
+
+  // Parse extra sections
+  const { rebusIndexBoard, rebusTable, gext } = parseExtraSections(bytes, dv, dec, off, boardLen);
+
+  // Apply circles and rebus
+  const circleMap = applyCirclesAndRebus(numbered, rebusIndexBoard, rebusTable, gext, cols, boardLen);
+
+  // Build clue maps
+  const { across, down } = buildClueMap(numbered, rows, cols, clueStrings);
+
+  return {
     title,
     author,
     copyright,
@@ -5644,10 +5731,8 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     clues: { across, down },
     notes: notes || undefined,
     rebuses: Object.keys(rebusTable).length ? rebusTable : undefined,
-    circles: Object.keys(circleMap).length ? circleMap : undefined, // JSON-safe
+    circles: Object.keys(circleMap).length ? circleMap : undefined,
   };
-
-  return puzzle;
 }
 
 // ──────────────────────────────────────────────────────────────────────────
