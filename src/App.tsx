@@ -1676,303 +1676,289 @@ export default function App() {
     move(target.r, target.c, sdir);
   }, [move]);
 
-  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
-    if (!puzzle) return;
-    const L = lettersSnapshot ?? letters;
-    const { r, c } = sel;
+  // Helper function for cluster navigation mode
+  const handleClusterNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    // Build list of incomplete clue IDs (dir+num), in precomputed smart order
+    let incomplete = smartCycle.filter(cs =>
+      hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
+    );
 
-    const playerClueIds = getPlayerClueIds(roster, puzzle);
+    // Filter out clues occupied by other players, unless no other clues exist
+    incomplete = filterOccupiedCluesWithDir(incomplete, playerClueIds);
+    if (incomplete.length === 0) return false;
 
-    // If board is completely filled, keep existing simple wrap behavior
-    const allCellsFilled = puzzle.grid.every(cell => {
-      if (cell.block) return true;
-      const k = `${cell.r},${cell.c}`;
-      return L[k] && L[k].trim() !== '';
+    // Current clue (dir, num, start)
+    const cur = clueFor(puzzle, r, c, dir);
+    // Current index in the global smart order (use start r/c + dir/num for robustness)
+    const curIdx =
+      cur
+        ? smartCycle.findIndex(cs => cs.dir === (dir) &&
+          puzzle.grid[idx(cur.r, cur.c, puzzle.cols)].num === cs.num &&
+          cs.r === cur.r && cs.c === cur.c)
+        : -1;
+
+    // Starting scan index in smartCycle
+    let scan = curIdx >= 0 ? (curIdx + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length : 0;
+    // Find the next element of smartCycle that is incomplete
+    let picked: typeof smartCycle[number] | null = null;
+    for (let step = 0; step < smartCycle.length; step++) {
+      const cs = smartCycle[scan];
+      if (incomplete.some(ic => ic.dir === cs.dir && ic.num === cs.num)) { picked = cs; break; }
+      scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
+    }
+    if (picked) {
+      jumpToClueStart(picked.r, picked.c, picked.dir, puzzle, L);
+      return true;
+    }
+    return false;
+  }, [puzzle, dir, smartCycle, filterOccupiedCluesWithDir, jumpToClueStart]);
+
+  // Helper function for dirty navigation mode
+  const handleDirtyNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    const base = allClueStartsReadingOrder(puzzle);
+    const isIncomplete = (cl: { r: number; c: number; dir: Dir }) => {
+      const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+      return wc.some(cell => {
+        const k = `${cell.r},${cell.c}`;
+        return !L[k] || L[k].trim() === '';
+      });
+    };
+    const firstBlankIn = (cl: { r: number; c: number; dir: Dir }) => {
+      const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+      const fb = wc.find(cell => {
+        const k = `${cell.r},${cell.c}`;
+        return !L[k] || L[k].trim() === '';
+      });
+      return fb || { r: cl.r, c: cl.c };
+    };
+
+    const cur = clueFor(puzzle, r, c, dir);
+    const curNum = cur ? parseInt(cur.label.split(" ")[0]) : -1;
+    const curId = cur ? clueId(curNum, dir) : null;
+
+    if (delta === -1) {
+      if (goBackDirty(false)) return true;           // <- walk the trail
+      return false;
+    }
+
+    if (delta === 1) {
+      // 1) prune dirty list: drop current clue and any that are now complete
+      dirtyCluesRef.current = dirtyCluesRef.current.filter(id => {
+        if (id === curId) return false;
+        const [nStr, dStr] = id.split('-');
+        const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir));
+        return !!target && isIncomplete(target);
+      });
+
+      // 2) dirty queue wins: go to the first item, then return
+      if (dirtyCluesRef.current.length > 0) {
+        // Filter out dirty clues occupied by other players
+        const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
+          return !playerClueIds.has(id);
+        });
+
+        // Use filtered list if it has clues, otherwise use all dirty clues
+        const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
+
+        // Sort dirtyCluesRef in place based on the specified criteria
+        const sortDirtyByBlanks = (dirtyList: string[]) => {
+          return dirtyList.sort((idA, idB) => {
+            const [nStrA, dStrA] = idA.split('-');
+            const [nStrB, dStrB] = idB.split('-');
+            const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
+            const clueB = base.find(cl => cl.num === +nStrB && cl.dir === (dStrB as Dir));
+
+            if (!clueA || !clueB) return 0;
+
+            const cellsA = cellsForWord(puzzle, clueA.r, clueA.c, clueA.dir);
+            const cellsB = cellsForWord(puzzle, clueB.r, clueB.c, clueB.dir);
+
+            // Count blank and filled cells for each clue
+            const blanksA = cellsA.filter(cell => {
+              const k = `${cell.r},${cell.c}`;
+              return !L[k] || L[k].trim() === '';
+            }).length;
+            const blanksB = cellsB.filter(cell => {
+              const k = `${cell.r},${cell.c}`;
+              return !L[k] || L[k].trim() === '';
+            }).length;
+
+            const filledA = cellsA.length - blanksA;
+            const filledB = cellsB.length - blanksB;
+
+            // 1. Minimize blank cells
+            if (blanksA !== blanksB) return blanksA - blanksB;
+
+            // 2. Maximize filled cells
+            if (filledA !== filledB) return filledB - filledA;
+
+            // 3. Clue number ascending
+            if (+nStrA !== +nStrB) return +nStrA - +nStrB;
+
+            // 4. Across before down
+            if (dStrA !== dStrB) return dStrA === 'across' ? -1 : 1;
+
+            return 0;
+          });
+        };
+
+        const sortedDirty = sortDirtyByBlanks([...dirtyToUse]);
+        const id = sortedDirty[0];             // queue front
+        const [nStr, dStr] = id.split('-');
+        const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
+        const fb = firstBlankIn(target);
+        move(fb.r, fb.c, target.dir);
+        return true;
+      }
+    }
+
+    // 3) fallback: your existing reading-order scan (skip current)
+    const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+
+    // Prefer visited-but-dirty in reading order
+    for (let step = 1; step < base.length; step++) {
+      const j = (curIdx + step) % base.length;
+      const candidate = base[j];
+      const id = clueId(candidate.num, candidate.dir);
+      if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id) && !playerClueIds.has(id)) {
+        const fb = firstBlankIn(candidate);
+        move(fb.r, fb.c, candidate.dir);
+        return true;
+      }
+    }
+    // Next unvisited incomplete in reading order
+    for (let step = 1; step < base.length; step++) {
+      const j = (curIdx + step) % base.length;
+      const candidate = base[j];
+      const id = clueId(candidate.num, candidate.dir);
+      if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id) && !playerClueIds.has(id)) {
+        const fb = firstBlankIn(candidate);
+        move(fb.r, fb.c, candidate.dir);
+        return true;
+      }
+    }
+    return false;
+  }, [puzzle, dir, goBackDirty, move]);
+
+  // Helper function for classic navigation mode
+  const handleClassicNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    cancelDirtyResume();
+
+    // Navigate to next/previous clue with empty cells within the current orientation, then wrap/switch
+    const currentClue = clueFor(puzzle, r, c, dir);
+    if (!currentClue) return false;
+
+    const currentNum = parseInt(currentClue.label.split(" ")[0]);
+    const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
+    let cluesWithEmptyCells = starts.filter(start => {
+      const wcells = cellsForWord(puzzle, start.r, start.c, dir);
+      return wcells.some(cell => {
+        const key = `${cell.r},${cell.c}`;
+        return !L[key] || L[key].trim() === '';
+      });
     });
 
-    if (allCellsFilled) {
-      // fall back to "simple" movement below
-    } else if (navMode === 'cluster') {
-      // -------- Regional deterministic cycle --------
-      // Build list of incomplete clue IDs (dir+num), in precomputed smart order
-      let incomplete = smartCycle.filter(cs =>
-        hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
-      );
+    // Filter out clues occupied by other players, unless no other clues exist
+    cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir, playerClueIds);
+    if (cluesWithEmptyCells.length === 0) return false;
 
-      // Filter out clues occupied by other players, unless no other clues exist
-      incomplete = filterOccupiedCluesWithDir(incomplete, playerClueIds);
-      if (incomplete.length === 0) return;
+    const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
+    let nextIdx;
+    let shouldSwitchDirection = false;
 
-      // Current clue (dir, num, start)
-      const cur = clueFor(puzzle, r, c, dir);
-      // Current index in the global smart order (use start r/c + dir/num for robustness)
-      const curIdx =
-        cur
-          ? smartCycle.findIndex(cs => cs.dir === (dir) &&
-            puzzle.grid[idx(cur.r, cur.c, puzzle.cols)].num === cs.num &&
-            cs.r === cur.r && cs.c === cur.c)
-          : -1;
-
-      // Starting scan index in smartCycle
-      let scan = curIdx >= 0 ? (curIdx + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length : 0;
-      // Find the next element of smartCycle that is incomplete
-      let picked: typeof smartCycle[number] | null = null;
-      for (let step = 0; step < smartCycle.length; step++) {
-        const cs = smartCycle[scan];
-        if (incomplete.some(ic => ic.dir === cs.dir && ic.num === cs.num)) { picked = cs; break; }
-        scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
-      }
-      if (picked) {
-        jumpToClueStart(picked.r, picked.c, picked.dir, puzzle, L);
-        return;
-      }
-    } else if (navMode === 'dirty') {
-      const base = allClueStartsReadingOrder(puzzle);
-      const isIncomplete = (cl: { r: number; c: number; dir: Dir }) => {
-        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
-        return wc.some(cell => {
-          const k = `${cell.r},${cell.c}`;
-          return !L[k] || L[k].trim() === '';
-        });
-      };
-      const firstBlankIn = (cl: { r: number; c: number; dir: Dir }) => {
-        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
-        const fb = wc.find(cell => {
-          const k = `${cell.r},${cell.c}`;
-          return !L[k] || L[k].trim() === '';
-        });
-        return fb || { r: cl.r, c: cl.c };
-      };
-
-      const cur = clueFor(puzzle, r, c, dir);
-      const curNum = cur ? parseInt(cur.label.split(" ")[0]) : -1;
-      const curId = cur ? clueId(curNum, dir) : null;
-
-      if (delta === -1) {
-        if (goBackDirty(false)) return;           // <- walk the trail
-        // fall back to read-order previous if trail is empty
-        // const curIdx = base.findIndex(cl => clueId(cl.num, cl.dir) === curId);
-        // const prevIdx = ( (curIdx === -1 ? 0 : curIdx) - 1 + base.length ) % base.length;
-        // const prev = base[prevIdx];
-        // const fb = firstBlankIn(prev);
-        // move(fb.r, fb.c, prev.dir);
-        return;
-      }
-
+    if (currentIdx === -1) {
+      // Current clue not in list (likely complete), find next clue with empty cells
       if (delta === 1) {
-        // 1) prune dirty list: drop current clue and any that are now complete
-        dirtyCluesRef.current = dirtyCluesRef.current.filter(id => {
-          if (id === curId) return false;
-          const [nStr, dStr] = id.split('-');
-          const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir));
-          return !!target && isIncomplete(target);
-        });
-
-        // 2) dirty queue wins: go to the first item, then return
-        if (dirtyCluesRef.current.length > 0) {
-          // Filter out dirty clues occupied by other players
-          const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
-            return !playerClueIds.has(id);
-          });
-
-          // Use filtered list if it has clues, otherwise use all dirty clues
-          const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
-
-          // Sort dirtyCluesRef in place based on the specified criteria
-          const sortDirtyByBlanks = (dirtyList: string[]) => {
-            return dirtyList.sort((idA, idB) => {
-              const [nStrA, dStrA] = idA.split('-');
-              const [nStrB, dStrB] = idB.split('-');
-              const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
-              const clueB = base.find(cl => cl.num === +nStrB && cl.dir === (dStrB as Dir));
-
-              if (!clueA || !clueB) return 0;
-
-              const cellsA = cellsForWord(puzzle, clueA.r, clueA.c, clueA.dir);
-              const cellsB = cellsForWord(puzzle, clueB.r, clueB.c, clueB.dir);
-
-              // Count blank and filled cells for each clue
-              const blanksA = cellsA.filter(cell => {
-                const k = `${cell.r},${cell.c}`;
-                return !L[k] || L[k].trim() === '';
-              }).length;
-              const blanksB = cellsB.filter(cell => {
-                const k = `${cell.r},${cell.c}`;
-                return !L[k] || L[k].trim() === '';
-              }).length;
-
-              const filledA = cellsA.length - blanksA;
-              const filledB = cellsB.length - blanksB;
-
-              // 1. Minimize blank cells
-              if (blanksA !== blanksB) return blanksA - blanksB;
-
-              // 2. Maximize filled cells
-              if (filledA !== filledB) return filledB - filledA;
-
-              // 3. Clue number ascending
-              if (+nStrA !== +nStrB) return +nStrA - +nStrB;
-
-              // 4. Across before down
-              if (dStrA !== dStrB) return dStrA === 'across' ? -1 : 1;
-
-              return 0;
-            });
-          };
-
-          const sortedDirty = sortDirtyByBlanks([...dirtyToUse]);
-          const id = sortedDirty[0];             // queue front
-          const [nStr, dStr] = id.split('-');
-          const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
-          const fb = firstBlankIn(target);
-          move(fb.r, fb.c, target.dir);
-          return;
+        // Find first clue with empty cells that comes after current clue number
+        const nextClueIdx = cluesWithEmptyCells.findIndex(start => start.num > currentNum);
+        nextIdx = nextClueIdx !== -1 ? nextClueIdx : 0; // wrap to beginning if none found
+      } else {
+        // Find last clue with empty cells that comes before current clue number
+        let prevClueIdx = -1;
+        for (let i = cluesWithEmptyCells.length - 1; i >= 0; i--) {
+          if (cluesWithEmptyCells[i].num < currentNum) {
+            prevClueIdx = i;
+            break;
+          }
         }
+        nextIdx = prevClueIdx !== -1 ? prevClueIdx : cluesWithEmptyCells.length - 1; // wrap to end if none found
       }
-
-
-      // 3) fallback: your existing reading-order scan (skip current)
-      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
-      // const curIdx = base.findIndex(cl => cl.num === 1 && cl.dir === 'across');
-
-      // Prefer visited-but-dirty in reading order
-      for (let step = 1; step < base.length; step++) {
-        const j = (curIdx + step) % base.length;
-        const candidate = base[j];
-        const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id) && !playerClueIds.has(id)) {
-          const fb = firstBlankIn(candidate);
-          move(fb.r, fb.c, candidate.dir);
-          return;
-        }
+    } else {
+      const newIdx = currentIdx + delta;
+      if (newIdx >= cluesWithEmptyCells.length) {
+        // Wrapping forward past the end - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = 0;
+      } else if (newIdx < 0) {
+        // Wrapping backward past the beginning - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = cluesWithEmptyCells.length - 1;
+      } else {
+        nextIdx = newIdx;
       }
-      // Next unvisited incomplete in reading order
-      for (let step = 1; step < base.length; step++) {
-        const j = (curIdx + step) % base.length;
-        const candidate = base[j];
-        const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id) && !playerClueIds.has(id)) {
-          const fb = firstBlankIn(candidate);
-          move(fb.r, fb.c, candidate.dir);
-          return;
-        }
-      }
-    } else if (navMode === 'classic') {
-      cancelDirtyResume();
+    }
 
-      // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
-      // (existing body preserved, only moved under "classic" branch)
-      // Navigate to next/previous clue with empty cells within the current orientation, then wrap/switch
-      const currentClue = clueFor(puzzle, r, c, dir);
-      if (!currentClue) return;
+    let targetDir = dir;
+    let targetClues = cluesWithEmptyCells;
 
-      const currentNum = parseInt(currentClue.label.split(" ")[0]);
-      const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
-      let cluesWithEmptyCells = starts.filter(start => {
-        const wcells = cellsForWord(puzzle, start.r, start.c, dir);
+    if (shouldSwitchDirection) {
+      // Switch to the other direction
+      const otherDir = dir === "across" ? "down" : "across";
+      const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
+      let otherCluesWithEmptyCells = otherStarts.filter(start => {
+        const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
           return !L[key] || L[key].trim() === '';
         });
       });
 
-      // Filter out clues occupied by other players, unless no other clues exist
-      cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir, playerClueIds);
-      if (cluesWithEmptyCells.length === 0) return;
+      // Filter out clues occupied by other players in the other direction
+      otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir, playerClueIds);
 
-      const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
-      let nextIdx;
-      let shouldSwitchDirection = false;
-
-      if (currentIdx === -1) {
-        // Current clue not in list (likely complete), find next clue with empty cells
-        if (delta === 1) {
-          // Find first clue with empty cells that comes after current clue number
-          const nextClueIdx = cluesWithEmptyCells.findIndex(start => start.num > currentNum);
-          nextIdx = nextClueIdx !== -1 ? nextClueIdx : 0; // wrap to beginning if none found
-        } else {
-          // Find last clue with empty cells that comes before current clue number
-          let prevClueIdx = -1;
-          for (let i = cluesWithEmptyCells.length - 1; i >= 0; i--) {
-            if (cluesWithEmptyCells[i].num < currentNum) {
-              prevClueIdx = i;
-              break;
-            }
-          }
-          nextIdx = prevClueIdx !== -1 ? prevClueIdx : cluesWithEmptyCells.length - 1; // wrap to end if none found
-        }
+      if (otherCluesWithEmptyCells.length > 0) {
+        targetDir = otherDir;
+        targetClues = otherCluesWithEmptyCells;
+        // When switching direction due to forward wrap, go to first clue
+        // When switching direction due to backward wrap, go to last clue
+        nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
+        toggleDir();
       } else {
-        const newIdx = currentIdx + delta;
-        if (newIdx >= cluesWithEmptyCells.length) {
-          // Wrapping forward past the end - switch to other direction
-          shouldSwitchDirection = true;
-          nextIdx = 0;
-        } else if (newIdx < 0) {
-          // Wrapping backward past the beginning - switch to other direction
-          shouldSwitchDirection = true;
-          nextIdx = cluesWithEmptyCells.length - 1;
-        } else {
-          nextIdx = newIdx;
-        }
+        // No empty cells in other direction, wrap within current direction
+        nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
       }
-
-      let targetDir = dir;
-      let targetClues = cluesWithEmptyCells;
-
-      if (shouldSwitchDirection) {
-        // Switch to the other direction
-        const otherDir = dir === "across" ? "down" : "across";
-        const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
-        let otherCluesWithEmptyCells = otherStarts.filter(start => {
-          const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
-          return wcells.some(cell => {
-            const key = `${cell.r},${cell.c}`;
-            return !L[key] || L[key].trim() === '';
-          });
-        });
-
-        // Filter out clues occupied by other players in the other direction
-        otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir, playerClueIds);
-
-        if (otherCluesWithEmptyCells.length > 0) {
-          targetDir = otherDir;
-          targetClues = otherCluesWithEmptyCells;
-          // When switching direction due to forward wrap, go to first clue
-          // When switching direction due to backward wrap, go to last clue
-          nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
-          toggleDir();
-        } else {
-          // No empty cells in other direction, wrap within current direction
-          nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
-        }
-      }
-
-      const nextClue = targetClues[nextIdx];
-      const wcells2 = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
-
-      // Find first empty cell in the clue
-      const firstEmptyCell = wcells2.find(cell => {
-        const key = `${cell.r},${cell.c}`;
-        return !L[key] || L[key].trim() === '';
-      });
-
-      if (firstEmptyCell) {
-        move(firstEmptyCell.r, firstEmptyCell.c, targetDir);
-      } else {
-        move(nextClue.r, nextClue.c, targetDir);
-      }
-      return;
     }
 
-    // -------- Simple behavior --------
+    const nextClue = targetClues[nextIdx];
+    const wcells2 = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
+
+    // Find first empty cell in the clue
+    const firstEmptyCell = wcells2.find(cell => {
+      const key = `${cell.r},${cell.c}`;
+      return !L[key] || L[key].trim() === '';
+    });
+
+    if (firstEmptyCell) {
+      move(firstEmptyCell.r, firstEmptyCell.c, targetDir);
+    } else {
+      move(nextClue.r, nextClue.c, targetDir);
+    }
+    return true;
+  }, [puzzle, dir, cancelDirtyResume, filterOccupiedClues, toggleDir, move]);
+
+  // Helper function for simple navigation mode
+  const handleSimpleNavigation = useCallback((delta: 1 | -1, allCellsFilled: boolean, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
     // Skip fully-completed clues unless the entire puzzle is complete.
     if (navMode !== 'dirty') cancelDirtyResume();
     const currentClue = clueFor(puzzle, r, c, dir);
-    if (!currentClue) return;
+    if (!currentClue) return false;
 
     const currentNum = parseInt(currentClue.label.split(" ")[0]);
-
 
     // Get all clue starts for both directions, sorted by number
     const acrossStarts = startsForDir(puzzle, "across").sort((a, b) => a.num - b.num);
@@ -2064,7 +2050,7 @@ export default function App() {
       clue.num === currentNum && clue.dir === dir
     );
 
-    if (currentIdx === -1) return;
+    if (currentIdx === -1) return false;
 
     // Calculate next index with wrapping
     const nextIdx = (currentIdx + delta + allClues.length) % allClues.length;
@@ -2087,11 +2073,36 @@ export default function App() {
     } else {
       move(nextClue.r, nextClue.c, nextClue.dir);
     }
+    return true;
+  }, [puzzle, dir, navMode, cancelDirtyResume, letters, filterOccupiedCluesWithDir, setDir, move]);
 
+  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
+    if (!puzzle) return;
+    const L = lettersSnapshot ?? letters;
+    const { r, c } = sel;
 
+    const playerClueIds = getPlayerClueIds(roster, puzzle);
 
+    // If board is completely filled, keep existing simple wrap behavior
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return L[k] && L[k].trim() !== '';
+    });
 
-  }, [puzzle, dir, move, setDir, sel, letters, navMode, smartCycle, roster, cancelDirtyResume, goBackDirty, toggleDir, filterOccupiedClues, filterOccupiedCluesWithDir, getPlayerClueIds, jumpToClueStart]);
+    if (allCellsFilled) {
+      // fall back to "simple" movement below
+    } else if (navMode === 'cluster') {
+      if (handleClusterNavigation(delta, L, r, c, playerClueIds)) return;
+    } else if (navMode === 'dirty') {
+      if (handleDirtyNavigation(delta, L, r, c, playerClueIds)) return;
+    } else if (navMode === 'classic') {
+      if (handleClassicNavigation(delta, L, r, c, playerClueIds)) return;
+    }
+
+    // Simple behavior fallback
+    handleSimpleNavigation(delta, allCellsFilled, r, c, playerClueIds);
+  }, [puzzle, sel, letters, roster, navMode, getPlayerClueIds, handleClusterNavigation, handleDirtyNavigation, handleClassicNavigation, handleSimpleNavigation]);
 
 
 
