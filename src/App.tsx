@@ -175,17 +175,19 @@ function PlayerProgressBar({
   return (
     <div className="flex justify-center mb-2">
       <div className="relative" style={{ width: gridWidth }}>
-        <div className="h-[10px] bg-muted rounded-sm overflow-visible flex">
+        {/* Enhanced progress bar with gradient and shadow */}
+        <div className="h-3 bg-gradient-to-r from-muted/50 to-muted rounded-full shadow-inner border border-border/20 overflow-visible flex relative">
           {contributions.map((player, index) => {
             const leading = isLeading(player.percentage);
             return (
               <div
                 key={player.id}
-                className="relative flex items-center"
+                className="relative flex items-center transition-all duration-300 ease-out"
                 style={{
                   width: `${player.percentage}%`,
-                  backgroundColor: player.color,
-                  minWidth: player.percentage > 0 ? '2px' : '0'
+                  background: `linear-gradient(135deg, ${player.color}, ${player.color}dd)`,
+                  minWidth: player.percentage > 0 ? '3px' : '0',
+                  boxShadow: player.percentage > 0 ? `inset 0 1px 0 rgba(255,255,255,0.2), 0 1px 2px rgba(0,0,0,0.1)` : 'none'
                 }}
                 title={`${player.name}: ${player.count} cells (${player.percentage.toFixed(1)}%)`}
               >
@@ -193,14 +195,14 @@ function PlayerProgressBar({
                 {(index === 0 || (index === contributions.length - 1 && contributions.length === 2)) && (
                   <div
                     className={cn(
-                      "absolute rounded-full border font-bold flex items-center justify-center z-10",
-                      index === 0 ? "-left-1.5" : "-right-1.5",
+                      "absolute rounded-full border-2 font-bold flex items-center justify-center z-20 transition-all duration-200",
+                      index === 0 ? "-left-2" : "-right-2",
                       leading
-                        ? "w-[18px] h-[18px] -top-2 text-[8px] shadow-lg ring-2 ring-yellow-400/50 shadow-yellow-400/30"
-                        : "w-3 h-3 -top-1 text-[7px] shadow-md",
+                        ? "w-5 h-5 -top-2.5 text-[9px] shadow-lg ring-2 ring-yellow-400/60 shadow-yellow-400/40 animate-pulse"
+                        : "w-4 h-4 -top-2 text-[8px] shadow-md hover:scale-110",
                       isLightColor(player.color)
-                        ? "border-gray-600 text-gray-800 bg-white"
-                        : "border-gray-300 text-white bg-gray-800"
+                        ? "border-gray-700 text-gray-800 bg-white/95 backdrop-blur-sm"
+                        : "border-gray-200 text-white bg-gray-800/95 backdrop-blur-sm"
                     )}
                   >
                     {player.name.charAt(0).toUpperCase()}
@@ -209,13 +211,23 @@ function PlayerProgressBar({
               </div>
             );
           })}
+          
+          {/* Midpoint bisecting line */}
+          <div 
+            className="absolute top-0 bottom-0 w-0.5 bg-foreground/30 z-10 shadow-sm"
+            style={{ left: '50%', transform: 'translateX(-50%)' }}
+          >
+            {/* Subtle highlight at the top and bottom of the line */}
+            <div className="absolute -top-0.5 left-1/2 transform -translate-x-1/2 w-1 h-1 bg-foreground/40 rounded-full"></div>
+            <div className="absolute -bottom-0.5 left-1/2 transform -translate-x-1/2 w-1 h-1 bg-foreground/40 rounded-full"></div>
+          </div>
         </div>
 
         {/* Percentage labels at color boundaries */}
         {boundaries.map((boundary, index) => (
           <div
             key={index}
-            className="absolute -top-3 transform -translate-x-1/2 text-[8px] text-muted-foreground font-medium bg-background/80 px-1 rounded"
+            className="absolute -top-4 transform -translate-x-1/2 text-[9px] text-muted-foreground font-semibold bg-background/90 backdrop-blur-sm px-1.5 py-0.5 rounded-md border border-border/30 shadow-sm"
             style={{ left: `${boundary.position}%` }}
           >
             {boundary.percentage.toFixed(0)}%
@@ -2282,8 +2294,8 @@ export default function App() {
       };
     });
 
-    // Sort by contribution count (descending)
-    return result.sort((a, b) => b.count - a.count);
+    // Sort by player ID lexicographically for stable ordering
+    return result.sort((a, b) => a.id.localeCompare(b.id));
   }, [puzzle, letters, cellOwners, nameBook, offlineUserNames, selfId, name, roster]);
 
   // Determine if progress bar should be shown
