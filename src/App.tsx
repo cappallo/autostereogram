@@ -129,6 +129,67 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+
+// Player Progress Bar Component
+function PlayerProgressBar({ 
+  contributions, 
+  gridWidth,
+  shouldShow 
+}: { 
+  contributions: Array<{id: string, name: string, color: string, count: number, percentage: number}>, 
+  gridWidth: number,
+  shouldShow: boolean 
+}) {
+  if (!shouldShow) {
+    return null;
+  }
+
+  // Helper function to determine if a color is light or dark
+  const isLightColor = (color: string) => {
+    const hex = color.replace('#', '');
+    const r = parseInt(hex.substr(0, 2), 16);
+    const g = parseInt(hex.substr(2, 2), 16);
+    const b = parseInt(hex.substr(4, 2), 16);
+    const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+    return brightness > 128;
+  };
+
+  return (
+    <div className="flex justify-center mb-2">
+      <div className="relative" style={{ width: gridWidth }}>
+        <div className="h-[10px] bg-muted rounded-sm overflow-visible flex">
+          {contributions.map((player, index) => (
+            <div
+              key={player.id}
+              className="relative flex items-center"
+              style={{
+                width: `${player.percentage}%`,
+                backgroundColor: player.color,
+                minWidth: player.percentage > 0 ? '2px' : '0'
+              }}
+              title={`${player.name}: ${player.count} cells (${player.percentage.toFixed(1)}%)`}
+            >
+              {/* Show badge only for first and last player (2 players) or just first (3+ players) */}
+              {(index === 0 || (index === contributions.length - 1 && contributions.length === 2)) && (
+                <div 
+                  className={cn(
+                    "absolute -top-1 w-3 h-3 rounded-full border text-[7px] font-bold flex items-center justify-center shadow-md z-10",
+                    index === 0 ? "-left-1.5" : "-right-1.5",
+                    isLightColor(player.color) 
+                      ? "border-gray-600 text-gray-800 bg-white" 
+                      : "border-gray-300 text-white bg-gray-800"
+                  )}
+                >
+                  {player.name.charAt(0).toUpperCase()}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from './lib/use-theme';
@@ -2126,7 +2187,49 @@ export default function App() {
   const [hasUserInput, setHasUserInput] = useState(false);
   const [previouslyComplete, setPreviouslyComplete] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
-  const [playerContributions, setPlayerContributions] = useState<Array<{ id: string, name: string, count: number, pct: number }>>([]);
+  const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
+
+  // Calculate real-time player contributions for progress bar
+  const currentPlayerContributions = useMemo(() => {
+    if (!puzzle) return [];
+    
+    const contributions = new Map<string, number>();
+    let totalFilledCells = 0;
+    
+    // Count filled cells by owner
+    for (const cell of puzzle.grid) {
+      if (cell.block) continue;
+      const k = `${cell.r},${cell.c}`;
+      const hasLetter = letters[k] && letters[k].trim() !== '';
+      if (!hasLetter) continue;
+      
+      totalFilledCells++;
+      const ownerId = cellOwners[k];
+      if (ownerId) {
+        contributions.set(ownerId, (contributions.get(ownerId) || 0) + 1);
+      }
+    }
+    
+    // Convert to array with names and percentages
+    const result = Array.from(contributions.entries()).map(([id, count]) => {
+      const user = roster.find(u => u.id === id) || { id, name: id.slice(0, 8), color: randomColor(id) };
+      return {
+        id,
+        name: user.name,
+        color: user.color,
+        count,
+        percentage: totalFilledCells > 0 ? (count / totalFilledCells) * 100 : 0
+      };
+    });
+    
+    // Sort by contribution count (descending)
+    return result.sort((a, b) => b.count - a.count);
+  }, [puzzle, letters, cellOwners, roster]);
+  
+  // Determine if progress bar should be shown
+  const shouldShowProgressBar = useMemo(() => {
+    return currentPlayerContributions.length > 1 && currentPlayerContributions.some(p => p.count > 0);
+  }, [currentPlayerContributions]);
   const [colorByPlayer, setColorByPlayer] = useState<boolean>(() => {
     const saved = localStorage.getItem('bossword-color-by-player');
     return saved === null ? true : saved === 'true';
@@ -3219,6 +3322,15 @@ export default function App() {
                 );
               })()}
 
+              {/* Player progress bar for desktop - appears above grid when multiple players have contributed */}
+              <div className="hidden lg:block">
+                <PlayerProgressBar 
+                  contributions={currentPlayerContributions} 
+                  gridWidth={gridRefDesktop.current?.offsetWidth || 0}
+                  shouldShow={shouldShowProgressBar}
+                />
+              </div>
+
               {/* Card with crossword grid - hidden on mobile */}
               <Card className="hidden lg:block overflow-hidden">
                 <CardContent className="p-0">
@@ -3360,6 +3472,15 @@ export default function App() {
 
                 </CardContent>
               </Card>
+
+              {/* Player progress bar for mobile - appears above grid when multiple players have contributed */}
+               <div className="lg:hidden">
+                 <PlayerProgressBar 
+                   contributions={currentPlayerContributions} 
+                   gridWidth={gridRefMobile.current?.offsetWidth || 0}
+                   shouldShow={shouldShowProgressBar}
+                 />
+               </div>
 
               {/* Mobile-only grid without Card wrapper */}
               <div className="lg:hidden flex justify-center relative">
