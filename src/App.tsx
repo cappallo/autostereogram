@@ -131,14 +131,14 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 // Player Progress Bar Component
-function PlayerProgressBar({ 
-  contributions, 
+function PlayerProgressBar({
+  contributions,
   gridWidth,
-  shouldShow 
-}: { 
-  contributions: Array<{id: string, name: string, color: string, count: number, percentage: number}>, 
+  shouldShow
+}: {
+  contributions: Array<{ id: string, name: string, color: string, count: number, percentage: number }>,
   gridWidth: number,
-  shouldShow: boolean 
+  shouldShow: boolean
 }) {
   if (!shouldShow) {
     return null;
@@ -154,38 +154,73 @@ function PlayerProgressBar({
     return brightness > 128;
   };
 
+  // Find the highest percentage to identify leading player(s)
+  const maxPercentage = Math.max(...contributions.map(p => p.percentage));
+  const isLeading = (percentage: number) => percentage === maxPercentage;
+
+  // Calculate cumulative percentages for boundary labels
+  let cumulativePercentage = 0;
+  const boundaries: Array<{ position: number, percentage: number }> = [];
+
+  contributions.forEach((player, index) => {
+    if (index > 0 && player.percentage > 0) {
+      boundaries.push({
+        position: cumulativePercentage,
+        percentage: cumulativePercentage
+      });
+    }
+    cumulativePercentage += player.percentage;
+  });
+
   return (
     <div className="flex justify-center mb-2">
       <div className="relative" style={{ width: gridWidth }}>
         <div className="h-[10px] bg-muted rounded-sm overflow-visible flex">
-          {contributions.map((player, index) => (
-            <div
-              key={player.id}
-              className="relative flex items-center"
-              style={{
-                width: `${player.percentage}%`,
-                backgroundColor: player.color,
-                minWidth: player.percentage > 0 ? '2px' : '0'
-              }}
-              title={`${player.name}: ${player.count} cells (${player.percentage.toFixed(1)}%)`}
-            >
-              {/* Show badge only for first and last player (2 players) or just first (3+ players) */}
-              {(index === 0 || (index === contributions.length - 1 && contributions.length === 2)) && (
-                <div 
-                  className={cn(
-                    "absolute -top-1 w-3 h-3 rounded-full border text-[7px] font-bold flex items-center justify-center shadow-md z-10",
-                    index === 0 ? "-left-1.5" : "-right-1.5",
-                    isLightColor(player.color) 
-                      ? "border-gray-600 text-gray-800 bg-white" 
-                      : "border-gray-300 text-white bg-gray-800"
-                  )}
-                >
-                  {player.name.charAt(0).toUpperCase()}
-                </div>
-              )}
-            </div>
-          ))}
+          {contributions.map((player, index) => {
+            const leading = isLeading(player.percentage);
+            return (
+              <div
+                key={player.id}
+                className="relative flex items-center"
+                style={{
+                  width: `${player.percentage}%`,
+                  backgroundColor: player.color,
+                  minWidth: player.percentage > 0 ? '2px' : '0'
+                }}
+                title={`${player.name}: ${player.count} cells (${player.percentage.toFixed(1)}%)`}
+              >
+                {/* Show badge only for first and last player (2 players) or just first (3+ players) */}
+                {(index === 0 || (index === contributions.length - 1 && contributions.length === 2)) && (
+                  <div
+                    className={cn(
+                      "absolute rounded-full border font-bold flex items-center justify-center z-10",
+                      index === 0 ? "-left-1.5" : "-right-1.5",
+                      leading
+                        ? "w-[18px] h-[18px] -top-2 text-[8px] shadow-lg ring-2 ring-yellow-400/50 shadow-yellow-400/30"
+                        : "w-3 h-3 -top-1 text-[7px] shadow-md",
+                      isLightColor(player.color)
+                        ? "border-gray-600 text-gray-800 bg-white"
+                        : "border-gray-300 text-white bg-gray-800"
+                    )}
+                  >
+                    {player.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
+
+        {/* Percentage labels at color boundaries */}
+        {boundaries.map((boundary, index) => (
+          <div
+            key={index}
+            className="absolute -top-3 transform -translate-x-1/2 text-[8px] text-muted-foreground font-medium bg-background/80 px-1 rounded"
+            style={{ left: `${boundary.position}%` }}
+          >
+            {boundary.percentage.toFixed(0)}%
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -788,7 +823,7 @@ export default function App() {
 
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
-  
+
   // Modification history for backspace functionality
   const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
 
@@ -940,7 +975,7 @@ export default function App() {
     dirtyCluesRef.current = [];
     dirtyResumeRef.current = null;
     visitedRef.current = [];
-    
+
     // Reset modification history on puzzle/room change
     modificationHistory.current = [];
 
@@ -1553,7 +1588,7 @@ export default function App() {
   const move = useCallback((r: number, c: number, effectiveDir: Dir) => {
     if (!puzzle) return;
     console.log("move", r, c, effectiveDir);
-    
+
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
     const nextClueId = clueIdOf(puzzle, r, c, d);
@@ -1630,10 +1665,10 @@ export default function App() {
 
   const smartMove = useCallback((r: number, c: number) => {
     if (!puzzle) return;
-    
+
     // Reset modification history on manual cell selection
     modificationHistory.current = [];
-    
+
     // If clicking on a cell that already has a letter, position at that cell
     const currentLetter = get(r, c);
     if (currentLetter) {
@@ -2187,29 +2222,29 @@ export default function App() {
   const [hasUserInput, setHasUserInput] = useState(false);
   const [previouslyComplete, setPreviouslyComplete] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
-  const [playerContributions, setPlayerContributions] = useState<Array<{id: string, name: string, count: number, pct: number}>>([]);
+  const [playerContributions, setPlayerContributions] = useState<Array<{ id: string, name: string, count: number, pct: number }>>([]);
 
   // Calculate real-time player contributions for progress bar
   const currentPlayerContributions = useMemo(() => {
     if (!puzzle) return [];
-    
+
     const contributions = new Map<string, number>();
     let totalFilledCells = 0;
-    
+
     // Count filled cells by owner
     for (const cell of puzzle.grid) {
       if (cell.block) continue;
       const k = `${cell.r},${cell.c}`;
       const hasLetter = letters[k] && letters[k].trim() !== '';
       if (!hasLetter) continue;
-      
+
       totalFilledCells++;
       const ownerId = cellOwners[k];
       if (ownerId) {
         contributions.set(ownerId, (contributions.get(ownerId) || 0) + 1);
       }
     }
-    
+
     // Convert to array with names and percentages
     const result = Array.from(contributions.entries()).map(([id, count]) => {
       const user = roster.find(u => u.id === id) || { id, name: id.slice(0, 8), color: randomColor(id) };
@@ -2221,11 +2256,11 @@ export default function App() {
         percentage: totalFilledCells > 0 ? (count / totalFilledCells) * 100 : 0
       };
     });
-    
+
     // Sort by contribution count (descending)
     return result.sort((a, b) => b.count - a.count);
   }, [puzzle, letters, cellOwners, roster]);
-  
+
   // Determine if progress bar should be shown
   const shouldShowProgressBar = useMemo(() => {
     return currentPlayerContributions.length > 1 && currentPlayerContributions.some(p => p.count > 0);
@@ -3324,8 +3359,8 @@ export default function App() {
 
               {/* Player progress bar for desktop - appears above grid when multiple players have contributed */}
               <div className="hidden lg:block">
-                <PlayerProgressBar 
-                  contributions={currentPlayerContributions} 
+                <PlayerProgressBar
+                  contributions={currentPlayerContributions}
                   gridWidth={gridRefDesktop.current?.offsetWidth || 0}
                   shouldShow={shouldShowProgressBar}
                 />
@@ -3474,13 +3509,13 @@ export default function App() {
               </Card>
 
               {/* Player progress bar for mobile - appears above grid when multiple players have contributed */}
-               <div className="lg:hidden">
-                 <PlayerProgressBar 
-                   contributions={currentPlayerContributions} 
-                   gridWidth={gridRefMobile.current?.offsetWidth || 0}
-                   shouldShow={shouldShowProgressBar}
-                 />
-               </div>
+              <div className="lg:hidden">
+                <PlayerProgressBar
+                  contributions={currentPlayerContributions}
+                  gridWidth={gridRefMobile.current?.offsetWidth || 0}
+                  shouldShow={shouldShowProgressBar}
+                />
+              </div>
 
               {/* Mobile-only grid without Card wrapper */}
               <div className="lg:hidden flex justify-center relative">
@@ -3927,13 +3962,13 @@ export default function App() {
               if (modificationHistory.current.length > 0) {
                 // Pop the last modified coordinate from history
                 const lastModified = modificationHistory.current.pop()!;
-                
+
                 // Move to that coordinate and delete its value, restoring original direction
                 move(lastModified.r, lastModified.c, lastModified.direction);
                 onCellInput(lastModified.r, lastModified.c, "");
                 return;
               }
-              
+
               // Fallback to original logic if no modification history
               // Check if we're at the beginning of a word
               const wordCells = cellsForWord(puzzle, r, c, dir);
