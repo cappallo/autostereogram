@@ -131,12 +131,19 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { useTheme } from "@/lib/theme";
+import { useTheme } from './lib/use-theme';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const WS_URL: string = (import.meta as any).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
-const API_BASE_URL: string = (import.meta as any).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
+interface ImportMeta {
+  env?: {
+    VITE_WS_URL?: string;
+    VITE_API_BASE_URL?: string;
+  };
+}
+
+const WS_URL: string = (import.meta as ImportMeta).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
+const API_BASE_URL: string = (import.meta as ImportMeta).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
 
 type Dir = "across" | "down";
 
@@ -333,9 +340,10 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
   }
 }
 
+const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
+
 function randomRoomName() {
-  const A = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
-  return A[Math.floor(Math.random() * A.length)];
+  return ROOM_NAMES[Math.floor(Math.random() * ROOM_NAMES.length)];
 }
 
 // Fetch IP-based room name from server
@@ -476,26 +484,29 @@ const lastEditableInClue = (puzzle: Puzzle, L: Record<string, string>, cl: { r: 
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
 
+const DEBUG_PREFIX = '[DEBUG]';
+const ROOM_STORAGE_KEY = 'bossword-room';
+
 export default function App() {
-  const { theme: _theme } = useTheme();
+  useTheme(); // Initialize theme context
   // Room + identity
   const [room, setRoom] = useState(() => {
     const url = new URL(window.location.href);
     let r = url.searchParams.get("room");
-    console.log('[DEBUG] Initial room from URL:', r);
+    console.log(`${DEBUG_PREFIX} Initial room from URL:`, r);
     if (!r) {
       // Check localStorage for saved room
-      const savedRoom = localStorage.getItem('bossword-room');
+      const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
       if (savedRoom) {
         r = savedRoom;
-        console.log('[DEBUG] No room in URL, using saved room:', r);
+        console.log(`${DEBUG_PREFIX} No room in URL, using saved room:`, r);
       } else {
         // Use temporary random room name, will be replaced by IP-based room
         r = randomRoomName();
-        console.log('[DEBUG] No room in URL or localStorage, using temporary random name:', r);
+        console.log(`${DEBUG_PREFIX} No room in URL or localStorage, using temporary random name:`, r);
       }
     }
-    console.log('[DEBUG] Final room set to:', r);
+    console.log(`${DEBUG_PREFIX} Final room set to:`, r);
     return r;
   });
 
@@ -503,7 +514,7 @@ export default function App() {
   useEffect(() => {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
 
     // Only fetch IP-based room if no room in URL and no saved room
     if (!urlRoom && !savedRoom) {
@@ -519,7 +530,7 @@ export default function App() {
   const [showRoomTooltip, setShowRoomTooltip] = useState(() => {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
 
     // Show tooltip only if no room in URL AND no saved room (meaning a new random room will be generated)
     // OR if URL room differs from saved room
@@ -538,7 +549,7 @@ export default function App() {
 
   // Show tooltip when room changes to something different from localStorage
   useEffect(() => {
-    const savedRoom = localStorage.getItem('bossword-room');
+    const savedRoom = localStorage.getItem(ROOM_STORAGE_KEY);
     if (savedRoom !== null && room !== savedRoom) {
       setShowRoomTooltip(true);
     }
@@ -549,7 +560,7 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.set("room", room);
     history.replaceState(null, "", url.toString());
-    localStorage.setItem("bossword-room", room);
+    localStorage.setItem(ROOM_STORAGE_KEY, room);
   }, [room]);
 
   // Load previous rooms from localStorage on mount
@@ -561,7 +572,7 @@ export default function App() {
         if (Array.isArray(rooms)) {
           setPreviousRooms(rooms);
         }
-      } catch (e) {
+      } catch {
         // Ignore invalid JSON
       }
     }
@@ -580,7 +591,6 @@ export default function App() {
   // Reset state when room changes to avoid showing stale data
   useEffect(() => {
     console.log(`[DEBUG] Room changed to: ${room}`);
-    console.log(`[DEBUG] Current letters before room change:`, letters);
 
     // Update roomRef synchronously to prevent race condition with WebSocket messages
     roomRef.current = room;
@@ -653,9 +663,7 @@ export default function App() {
   const dirtyCluesRef = useRef<string[]>([]);
   const visitedRef = useRef<string[]>([]);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
-  const [hasUnreadMessages, setHasUnreadMessages] = useState(false);
   // Centralized flag to control unread message indicator visibility
-  const [showUnreadIndicator, _setShowUnreadIndicator] = useState(true);
   const [newRoomName, setNewRoomName] = useState("");
   const [previousRooms, setPreviousRooms] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState("");
@@ -697,6 +705,26 @@ export default function App() {
   // Authoritative names we've seen per userId
   const [nameBook, setNameBook] = useState<Record<string, string>>(() => ({ [selfId]: "" }));
 
+  // ── Stable mirrors for frequently-changing values used inside WS handlers ─────────
+  const lettersRef = useRef(letters);
+  useEffect(() => { lettersRef.current = letters; }, [letters]);
+  const rosterRef = useRef(roster);
+  useEffect(() => { rosterRef.current = roster; }, [roster]);
+  const puzzleRef = useRef(puzzle);
+  useEffect(() => { puzzleRef.current = puzzle; }, [puzzle]);
+  const monthForCalendarRef = useRef(monthForCalendar);
+  useEffect(() => { monthForCalendarRef.current = monthForCalendar; }, [monthForCalendar]);
+  const wsConnectedRef = useRef(wsConnected);
+  useEffect(() => { wsConnectedRef.current = wsConnected; }, [wsConnected]);
+  const nameRef = useRef(name);
+  useEffect(() => { nameRef.current = name; }, [name]);
+  const colorRef = useRef(color);
+  useEffect(() => { colorRef.current = color; }, [color]);
+  const selfIdRef = useRef(selfId);
+  useEffect(() => { selfIdRef.current = selfId; }, [selfId]);
+
+  const onCellInputRef = useRef<(r: number, c: number, raw: string) => void>(() => { });
+
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
 
@@ -718,6 +746,15 @@ export default function App() {
     const map = await getSolvedDatesForMe(selfId, source, month);
     setSolvedDatesForMe(map);
   }, [selfId, selectedSource, monthForCalendar]);
+
+  const refreshCalendarDotsRef = useRef(refreshCalendarDots);
+  useEffect(() => { refreshCalendarDotsRef.current = refreshCalendarDots; }, [refreshCalendarDots]);
+
+  const refreshStartedDatesForMeRef = useRef(refreshStartedDatesForMe);
+  useEffect(() => { refreshStartedDatesForMeRef.current = refreshStartedDatesForMe; }, [refreshStartedDatesForMe]);
+
+  const refreshMySolvesForMonthRef = useRef(refreshMySolvesForMonth);
+  useEffect(() => { refreshMySolvesForMonthRef.current = refreshMySolvesForMonth; }, [refreshMySolvesForMonth]);
 
   // canonicalName function removed - server is now the single source of truth for names
 
@@ -757,7 +794,9 @@ export default function App() {
       if (ws && ws.readyState === WebSocket.OPEN && wsConnected) {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color, ts: Date.now() } }));
       }
-    } catch { }
+    } catch {
+      // Ignore WebSocket errors
+    }
     setNameBook(prev => ({ ...prev, [selfId]: name.trim() }));
   }, [name, room, selfId, color, wsConnected]);
 
@@ -805,6 +844,355 @@ export default function App() {
     refreshMySolvesForMonth(selectedSource, monthForCalendar);
   }, [refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth, selectedSource, monthForCalendar]);
 
+  // Message handlers extracted for reduced complexity
+  const handleSnapshotOrEpoch = useCallback((msg: WSIncoming & { type: 'snapshot' | 'epoch' }, _ws: WebSocket) => {
+    console.log(`${DEBUG_PREFIX} Received ${msg.type} message for room ${roomRef.current}`);
+    console.log(`${DEBUG_PREFIX} Server letters:`, msg.letters);
+    console.log(`${DEBUG_PREFIX} Current client letters before update:`, letters);
+    console.log(`${DEBUG_PREFIX} ${msg.type} metadata:`, {
+      msgSource: msg.source,
+      msgPublishDate: msg.publishDate,
+      puzzleSource: msg.puzzle.source,
+      puzzlePublishDate: msg.puzzle.publishDate
+    });
+
+    const sanitizedPuzzle = sanitizePuzzle({
+      ...msg.puzzle,
+      source: msg.source,
+      publishDate: msg.publishDate,
+      author: msg.author || msg.puzzle.author,
+      copyright: msg.copyright || msg.puzzle.copyright,
+      title: msg.title || msg.puzzle.title,
+      notes: msg.notes || msg.puzzle.notes
+    });
+
+    setPuzzle(sanitizedPuzzle);
+    setLetters(msg.letters || {});
+    setRebusEntries(msg.rebusEntries || {});
+    setCellOwners(msg.cellOwners || {});
+    setCellInks(msg.cellInks || {});
+
+    // Reset dirty clues when receiving snapshot/epoch from server
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
+
+    // Update current puzzle metadata
+    const snapshotSource = msg.source || sanitizedPuzzle.source || '';
+    const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
+    setCurrentPuzzleSource(snapshotSource);
+    setCurrentPuzzleDate(snapshotDate);
+    console.log(`${DEBUG_PREFIX} Set currentPuzzleSource to:`, snapshotSource);
+    console.log(`${DEBUG_PREFIX} Set currentPuzzleDate to:`, snapshotDate);
+
+    // Refresh calendar if we have valid metadata
+    const finalSource = msg.source || sanitizedPuzzle.source;
+    const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
+    if (finalSource && finalDate) {
+      const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
+      if (puzzleMonth !== monthForCalendarRef.current) {
+        setMonthForCalendar(puzzleMonth);
+      }
+      refreshCalendarDotsRef.current(msg.source, puzzleMonth);
+      refreshStartedDatesForMeRef.current(msg.source, puzzleMonth);
+      refreshMySolvesForMonthRef.current(msg.source, puzzleMonth);
+    }
+
+    epochRef.current = msg.epoch;
+    seqRef.current = msg.seq;
+
+    // Restore timer state from server if available
+    if (msg.timerSeconds !== undefined) {
+      console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds, running: ${msg.timerIsRunning}`);
+      setTimerElapsed(msg.timerSeconds || 0);
+      setTimerIsRunning(msg.timerIsRunning || false);
+
+      if (msg.timerIsRunning && msg.timerSeconds) {
+        const now = Date.now();
+        const startTime = now - (msg.timerSeconds * 1000);
+        setTimerStartTime(startTime);
+      } else {
+        setTimerStartTime(null);
+      }
+    }
+
+    console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
+
+    // Show about box when receiving puzzle from another player (epoch message)
+    if (msg.type === "epoch" && msg.source && msg.publishDate) {
+      setShowAboutPuzzleDialog(true);
+    }
+
+    // Record puzzle as started if this user hasn't started it yet and there are existing letters
+    const hasExistingLetters = Object.values(msg.letters || {}).some((letter: string) => letter && letter.trim() !== '');
+    if (hasExistingLetters && puzzleRef.current?.source && puzzleRef.current?.publishDate) {
+      void recordPuzzleStarted(selfIdRef.current, puzzleRef.current.source, puzzleRef.current.publishDate);
+    }
+
+    // Handle chat messages
+    const snapshotChats = (msg.chats || []).map((ch: ChatWire) => ({
+      from: ch.from,
+      name: ch.name || rosterRef.current.find((u: PresenceUser) => u.id === ch.from)?.name || ch.from,
+      text: ch.text,
+      at: ch.at
+    }));
+    setChat(snapshotChats);
+
+    // Mark last seen so we don't toast the backlog
+    const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
+    lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
+
+    setIsLoading(false);
+    console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
+    setShouldMoveToFirstAcross(true);
+  }, [letters]);
+
+  const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
+    // Ordered reconciliation
+    if ((seqRef.current ?? 0) + 1 !== msg.seq) {
+      ws.send(JSON.stringify({ type: 'state' }));
+      return;
+    }
+    seqRef.current = msg.seq;
+
+    if (msg.op.type === 'set_cell') {
+      console.log(`${DEBUG_PREFIX} Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
+
+      setLetters(prev => {
+        console.log(`${DEBUG_PREFIX} Previous letters state:`, prev);
+        const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
+        console.log(`${DEBUG_PREFIX} New letters state:`, next);
+        return next;
+      });
+
+      // Track owner from authoritative commit
+      setCellOwners(prev => {
+        const k = `${msg.op.r},${msg.op.c}`;
+        const next = { ...prev };
+        if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
+        else delete next[k];
+        return next;
+      });
+
+      // Track ink from authoritative commit
+      setCellInks(prev => {
+        const k = `${msg.op.r},${msg.op.c}`;
+        const next = { ...prev };
+        if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
+        else delete next[k];
+        return next;
+      });
+    }
+  }, [room]);
+
+  const handlePresenceState = useCallback((msg: WSIncoming & { type: 'presence_state' }) => {
+    // Update the nameBook with server names
+    setNameBook(prev => {
+      const next = { ...prev };
+      for (const u of msg.users) next[u.id] = (u.name || "").trim() || "Player";
+      return next;
+    });
+
+    // Update client's own name from server if present
+    const selfUser = msg.users.find(u => u.id === selfId);
+    if (selfUser) {
+      const serverName = (selfUser.name || "").trim() || "Player";
+      if (serverName !== name) {
+        setName(serverName);
+      }
+    }
+
+    // Update roster, preserving cursors and using server names
+    setRoster(prev => {
+      const prevMap = new Map(prev.map(u => [u.id, u]));
+      const next = msg.users.map(u => ({
+        ...u,
+        name: (u.name || "").trim() || "Player",
+        cursor: prevMap.get(u.id)?.cursor || undefined,
+      }));
+      return next.sort((a, b) => a.name.localeCompare(b.name));
+    });
+  }, [selfId, name]);
+
+  const handleUserUpdate = useCallback((msg: WSIncoming & { type: 'user_update' }) => {
+    const { user } = msg;
+    const serverName = (user.name || "").trim() || "Player";
+    setNameBook(prev => ({ ...prev, [user.id]: serverName }));
+    setRoster(prev => {
+      const i = prev.findIndex(u => u.id === user.id);
+      if (i === -1) return [...prev, { ...user, name: serverName }].sort((a, b) => a.name.localeCompare(b.name));
+      const copy = prev.slice();
+      copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
+      return copy.sort((a, b) => a.name.localeCompare(b.name));
+    });
+  }, []);
+
+  const handleCursor = useCallback((msg: WSIncoming & { type: 'cursor' }) => {
+    const cursorData = { r: msg.r, c: msg.c, dir: msg.dir, ts: Date.now() };
+    setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
+    setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
+  }, []);
+
+  const handleChat = useCallback((msg: WSIncoming & { type: 'chat' }) => {
+    const m = msg;
+    const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
+    setChat(prev => {
+      if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
+      const serverName = (m.name || "").trim() || "Player";
+      setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
+      const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
+      if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
+        const toastId = `${m.from}-${m.at}`;
+        setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
+        setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
+        triggerHapticFeedback('light');
+        lastSeenChatAtRef.current = m.at;
+      }
+      lastActivityRef.current = Date.now();
+      return next;
+    });
+  }, [selfId]);
+
+  const handleTimerSync = useCallback((msg: WSIncoming & { type: 'timer_sync' }) => {
+    console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
+
+    if (msg.seconds !== undefined) {
+      setTimerElapsed(msg.seconds);
+    }
+
+    if (msg.isRunning !== undefined) {
+      setTimerIsRunning(msg.isRunning);
+      if (msg.isRunning && msg.seconds !== undefined) {
+        const now = Date.now();
+        const startTime = now - (msg.seconds * 1000);
+        setTimerStartTime(startTime);
+      } else if (!msg.isRunning) {
+        setTimerStartTime(null);
+      }
+    }
+  }, []);
+
+  const handleTimerUpdate = useCallback((msg: WSIncoming & { type: 'timer_update' }) => {
+    if (msg.from === 'server') {
+      if (msg.seconds !== undefined) {
+        setTimerElapsed(msg.seconds);
+      }
+
+      if (msg.isRunning !== undefined) {
+        setTimerIsRunning(msg.isRunning);
+        if (msg.isRunning && msg.seconds !== undefined) {
+          const now = Date.now();
+          const startTime = now - (msg.seconds * 1000);
+          setTimerStartTime(startTime);
+        } else if (!msg.isRunning) {
+          setTimerStartTime(null);
+        }
+      }
+    }
+  }, []);
+
+  const handleEmoji = useCallback((msg: WSIncoming & { type: 'emoji' }) => {
+    const newEmoji: ActiveEmoji = {
+      id: nanoid(),
+      emoji: msg.emoji,
+      r: msg.r,
+      c: msg.c,
+      from: msg.from
+    };
+    setActiveEmojis(prev => [...prev, newEmoji]);
+  }, []);
+
+  const handlePuzzle = useCallback((msg: WSIncoming & { type: 'puzzle' }) => {
+    const np = sanitizePuzzle(msg.puzzle);
+
+    setPuzzle(np);
+    setLetters({});
+    setRebusEntries({});
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
+
+    setShowAboutPuzzleDialog(true);
+    setCurrentPuzzleSource(np.source || '');
+    setCurrentPuzzleDate(np.publishDate || '');
+
+    if (np.source && np.publishDate) {
+      const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
+      if (puzzleMonth !== monthForCalendar) {
+        setMonthForCalendar(puzzleMonth);
+      }
+      refreshCalendarDots(np.source, puzzleMonth);
+      refreshStartedDatesForMe(np.source, puzzleMonth);
+      refreshMySolvesForMonth(np.source, puzzleMonth);
+    }
+
+    solveLoggedRef.current = null;
+    setShouldMoveToFirstAcross(true);
+    setIsLoading(false);
+    console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
+  }, [monthForCalendar, refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth]);
+
+  const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
+    try {
+      const msg = JSON.parse(ev.data) as WSIncoming;
+      console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
+
+      // Gate incoming messages by current socket instance and room
+      if (ws !== wsRef.current) {
+        console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
+        return;
+      }
+
+      const msgWithRoom = msg as WSIncoming & { room?: string };
+      if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
+        console.log(`${DEBUG_PREFIX} Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
+        return;
+      }
+
+      // Route messages to appropriate handlers
+      switch (msg.type) {
+        case "snapshot":
+        case "epoch":
+          handleSnapshotOrEpoch(msg, ws);
+          break;
+        case "commit":
+          handleCommit(msg, ws);
+          break;
+        case "presence_state":
+          handlePresenceState(msg);
+          break;
+        case "user_update":
+          handleUserUpdate(msg);
+          break;
+        case "cursor":
+          handleCursor(msg);
+          break;
+        case "chat":
+          handleChat(msg);
+          break;
+        case "clear_chat":
+          setChat([]);
+          setChatToasts([]);
+          lastActivityRef.current = Date.now();
+          break;
+        case "timer_sync":
+          handleTimerSync(msg);
+          break;
+        case "timer_update":
+          handleTimerUpdate(msg);
+          break;
+        case "emoji":
+          handleEmoji(msg);
+          break;
+        case "puzzle":
+          handlePuzzle(msg);
+          break;
+      }
+    } catch {
+      // Ignore WebSocket connection errors
+    }
+  }, [handleSnapshotOrEpoch, handleCommit, handlePresenceState, handleUserUpdate, handleCursor, handleChat, handleTimerSync, handleTimerUpdate, handleEmoji, handlePuzzle]);
+
   // Simplified WebSocket connection
   useEffect(() => {
     console.log('[DEBUG] Setting up WebSocket connection');
@@ -824,7 +1212,7 @@ export default function App() {
 
       // Add immediate state logging
       setTimeout(() => {
-        console.log('[DEBUG] WebSocket state after 100ms:', ws.readyState, 'Connected:', wsConnected);
+        console.log('[DEBUG] WebSocket state after 100ms:', ws.readyState, 'Connected:', wsConnectedRef.current);
       }, 100);
 
       ws.addEventListener("open", () => {
@@ -835,360 +1223,16 @@ export default function App() {
         ws.send(JSON.stringify({
           type: 'hello',
           room: roomRef.current,
-          user: { id: selfId, name, color }
+          user: { id: selfIdRef.current, name: nameRef.current, color: colorRef.current }
         }));
         console.log('[DEBUG] WebSocket connected, sent hello message');
-
       });
 
-      ws.addEventListener("message", (ev) => {
-        try {
-          const msg = JSON.parse(ev.data) as WSIncoming;
-          console.log(`[DEBUG] Received WebSocket message:`, msg.type, msg);
-
-          // Gate incoming messages by current socket instance and room to prevent handling stale packets after a room switch
-          if (ws !== wsRef.current) {
-            console.log(`[DEBUG] Ignoring message from stale WebSocket instance`);
-            return;
-          }
-          const msgWithRoom = msg as any;
-          if (msgWithRoom.room && roomRef.current !== msgWithRoom.room) {
-            console.log(`[DEBUG] Ignoring message for wrong room: roomRef=${roomRef.current}, message room=${msgWithRoom.room}, message type=${msg.type}`);
-            return;
-          }
-          if (msg.type === "snapshot" || msg.type === "epoch") {
-            console.log(`[DEBUG] Received ${msg.type} message for room ${roomRef.current}`);
-            console.log(`[DEBUG] Server letters:`, msg.letters);
-            console.log(`[DEBUG] Current client letters before update:`, letters);
-            console.log(`[DEBUG] ${msg.type} metadata:`, {
-              msgSource: msg.source,
-              msgPublishDate: msg.publishDate,
-              puzzleSource: msg.puzzle.source,
-              puzzlePublishDate: msg.puzzle.publishDate
-            });
-
-            const sanitizedPuzzle = sanitizePuzzle({
-              ...msg.puzzle,
-              source: msg.source,
-              publishDate: msg.publishDate,
-              author: msg.author || msg.puzzle.author,
-              copyright: msg.copyright || msg.puzzle.copyright,
-              title: msg.title || msg.puzzle.title,
-              notes: msg.notes || msg.puzzle.notes
-            });
-            setPuzzle(sanitizedPuzzle);
-            setLetters(msg.letters || {});
-            setRebusEntries(msg.rebusEntries || {});
-            setCellOwners(msg.cellOwners || {});
-            setCellInks(msg.cellInks || {});
-            // Reset dirty clues when receiving snapshot/epoch from server
-            dirtyCluesRef.current = [];
-            dirtyResumeRef.current = null;
-            visitedRef.current = [];
-
-            // Update current puzzle metadata - ensure we always have values
-            const snapshotSource = msg.source || sanitizedPuzzle.source || '';
-            const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
-            setCurrentPuzzleSource(snapshotSource);
-            setCurrentPuzzleDate(snapshotDate);
-            console.log(`[DEBUG] Set currentPuzzleSource to:`, snapshotSource);
-            console.log(`[DEBUG] Set currentPuzzleDate to:`, snapshotDate);
-
-            // Only refresh calendar if we have valid metadata
-            const finalSource = msg.source || sanitizedPuzzle.source;
-            const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
-            if (finalSource && finalDate) {
-              // Refresh calendar data for the new puzzle
-              const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
-              if (puzzleMonth !== monthForCalendar) {
-                setMonthForCalendar(puzzleMonth);
-              }
-              // Refresh calendar dots for the current source and month
-              refreshCalendarDots(msg.source, puzzleMonth);
-              refreshStartedDatesForMe(msg.source, puzzleMonth);
-              refreshMySolvesForMonth(msg.source, puzzleMonth);
-            }
-            // Reset cell ownership when receiving new puzzle state
-            epochRef.current = msg.epoch;
-            seqRef.current = msg.seq;
-
-            // Restore timer state from server if available
-            if (msg.timerSeconds !== undefined) {
-              console.log(`[DEBUG] Restoring timer state from server: ${msg.timerSeconds} seconds, running: ${msg.timerIsRunning}`);
-              setTimerElapsed(msg.timerSeconds || 0);
-              setTimerIsRunning(msg.timerIsRunning || false);
-
-              if (msg.timerIsRunning && msg.timerSeconds) {
-                // Calculate start time based on server's elapsed seconds
-                const now = Date.now();
-                const startTime = now - (msg.timerSeconds * 1000);
-                setTimerStartTime(startTime);
-              } else {
-                setTimerStartTime(null);
-              }
-            }
-
-            console.log(`[DEBUG] Updated letters state to:`, msg.letters || {});
-            // Don't set user input flag when loading existing state from server
-            // User input flag should only be true when user actually types something
-
-            // Show about box when receiving puzzle from another player (epoch message)
-            if (msg.type === "epoch" && msg.source && msg.publishDate) {
-              setShowAboutPuzzleDialog(true);
-            }
-
-            // Record puzzle as started if this user hasn't started it yet and there are existing letters
-            const hasExistingLetters = Object.values(msg.letters || {}).some(letter => letter && letter.trim() !== '');
-            if (hasExistingLetters) {
-              // Puzzle metadata is now managed through server state
-              if (puzzle?.source && puzzle?.publishDate) {
-                void recordPuzzleStarted(selfId, puzzle.source, puzzle.publishDate);
-              }
-            }
-            // persist
-            const snapshotChats = (msg.chats || []).map(ch => ({
-              from: ch.from,
-              name: ch.name || roster.find(u => u.id === ch.from)?.name || ch.from,
-              text: ch.text,
-              at: ch.at
-            }));
-            setChat(snapshotChats);
-            // mark last seen so we don't toast the backlog
-            const lastAt = snapshotChats.length ? snapshotChats[snapshotChats.length - 1].at : 0;
-            lastSeenChatAtRef.current = Math.max(lastSeenChatAtRef.current, lastAt);
-
-            // Don't reset timer here - only reset on explicit user actions
-            setIsLoading(false);
-            console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
-
-            // Trigger cursor movement to first across clue after puzzle is loaded
-            setShouldMoveToFirstAcross(true);
-
-            return;
-          }
-          if (msg.type === "commit") {
-            // ordered reconciliation
-            if ((seqRef.current ?? 0) + 1 !== msg.seq) {
-              // fell behind: ask for a fresh snapshot
-              ws.send(JSON.stringify({ type: 'state' }));
-              return;
-            }
-            seqRef.current = msg.seq;
-            if (msg.op.type === 'set_cell') {
-              console.log(`[DEBUG] Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
-              setLetters(prev => {
-                console.log(`[DEBUG] Previous letters state:`, prev);
-                const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
-                console.log(`[DEBUG] New letters state:`, next);
-                return next;
-              });
-              // Track owner from authoritative commit
-              setCellOwners(prev => {
-                const k = `${msg.op.r},${msg.op.c}`;
-                const next = { ...prev };
-                if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
-                else delete next[k];
-                return next;
-              });
-              // Track ink from authoritative commit
-              setCellInks(prev => {
-                const k = `${msg.op.r},${msg.op.c}`;
-                const next = { ...prev };
-                if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
-                else delete next[k];
-                return next;
-              });
-            }
-          }
-          else if (msg.type === "presence_state") {
-            // 1) update the nameBook with server names
-            setNameBook(prev => {
-              const next = { ...prev };
-              for (const u of msg.users) next[u.id] = (u.name || "").trim() || "Player";
-              return next;
-            });
-
-            // 2) update client's own name from server if present
-            const selfUser = msg.users.find(u => u.id === selfId);
-            if (selfUser) {
-              const serverName = (selfUser.name || "").trim() || "Player";
-              // Only update name if it's different to prevent endless loop
-              if (serverName !== name) {
-                setName(serverName);
-              }
-            }
-
-            // 3) then update roster, preserving cursors and using server names
-            setRoster(prev => {
-              const prevMap = new Map(prev.map(u => [u.id, u]));
-              const next = msg.users.map(u => ({
-                ...u,
-                name: (u.name || "").trim() || "Player",
-                cursor: prevMap.get(u.id)?.cursor || undefined,
-              }));
-              return next.sort((a, b) => a.name.localeCompare(b.name));
-            });
-          }
-
-          else if (msg.type === "user_update") {
-            const { user } = msg as any;
-            const serverName = (user.name || "").trim() || "Player";
-            setNameBook(prev => ({ ...prev, [user.id]: serverName }));
-            setRoster(prev => {
-              const i = prev.findIndex(u => u.id === user.id);
-              if (i === -1) return [...prev, { ...user, name: serverName }].sort((a, b) => a.name.localeCompare(b.name));
-              const copy = prev.slice();
-              copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
-              return copy.sort((a, b) => a.name.localeCompare(b.name));
-            });
-          }
-
-          else if (msg.type === "cursor") {
-            const cursorData = { r: msg.r, c: msg.c, dir: msg.dir as Dir, ts: Date.now() };
-            setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir as Dir } } : u));
-            setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
-          }
-          else if (msg.type === "chat") {
-            const m = msg as ChatWire & { type: "chat" };
-            const idKey = `${m.opId || m.id || m.from}-${m.at}-${m.text}`;
-            setChat(prev => {
-              if (prev.some(p => `${p.from}-${p.at}-${p.text}` === idKey)) return prev;
-              const serverName = (m.name || "").trim() || "Player";
-              // cache it too
-              setNameBook(nb => (nb[m.from] === serverName ? nb : { ...nb, [m.from]: serverName }));
-              const next = [...prev, { from: m.from, name: serverName, text: m.text, at: m.at }];
-              if (m.from !== selfId && m.at > lastSeenChatAtRef.current) {
-                const toastId = `${m.from}-${m.at}`;
-                setChatToasts(q => [...q, { id: toastId, name: serverName, text: m.text }]);
-                // Set unread messages flag if chat is closed on mobile
-                if (!isMobileChatOpen) {
-                  setHasUnreadMessages(true);
-                }
-                setTimeout(() => setChatToasts(q => q.filter(t => t.id !== toastId)), 3500);
-                triggerHapticFeedback('light');
-                lastSeenChatAtRef.current = m.at;
-              }
-              lastActivityRef.current = Date.now();
-              return next;
-            });
-          }
-
-          else if (msg.type === "clear_chat") {
-            setChat([]);
-            setChatToasts([]);
-            lastActivityRef.current = Date.now();
-          }
-
-          else if (msg.type === "timer_sync") {
-            // Handle timer synchronization from server or other players
-            console.log(`[DEBUG] Received timer_sync: action=${msg.action}, seconds=${msg.seconds}, isRunning=${msg.isRunning}, from=${msg.from}`);
-
-            // Update local timer state to match server state
-            if (msg.seconds !== undefined) {
-              setTimerElapsed(msg.seconds);
-            }
-
-            if (msg.isRunning !== undefined) {
-              setTimerIsRunning(msg.isRunning);
-              if (msg.isRunning && msg.seconds !== undefined) {
-                // Calculate start time based on server's elapsed seconds
-                const now = Date.now();
-                const startTime = now - (msg.seconds * 1000);
-                setTimerStartTime(startTime);
-              } else if (!msg.isRunning) {
-                setTimerStartTime(null);
-              }
-            }
-          }
-
-          else if (msg.type === "timer_update") {
-            // Handle timer updates from server
-
-
-            if (msg.from === 'server') {
-              // Server is authoritative - update local state
-              if (msg.seconds !== undefined) {
-                setTimerElapsed(msg.seconds);
-              }
-
-              if (msg.isRunning !== undefined) {
-                setTimerIsRunning(msg.isRunning);
-                if (msg.isRunning && msg.seconds !== undefined) {
-                  const now = Date.now();
-                  const startTime = now - (msg.seconds * 1000);
-                  setTimerStartTime(startTime);
-                } else if (!msg.isRunning) {
-                  setTimerStartTime(null);
-                }
-              }
-            }
-          }
-
-          else if (msg.type === "emoji") {
-            // Handle emoji messages from other players
-
-            // Add emoji to active emojis for display
-            const newEmoji: ActiveEmoji = {
-              id: nanoid(),
-              emoji: msg.emoji,
-              r: msg.r,
-              c: msg.c,
-              from: msg.from
-            };
-
-            setActiveEmojis(prev => [...prev, newEmoji]);
-          }
-
-          else if (msg.type === "puzzle") {
-            const np = sanitizePuzzle(msg.puzzle);
-
-            setPuzzle(np);
-            setLetters({});
-            setRebusEntries({});
-            // Reset dirty clues when receiving a new puzzle
-            dirtyCluesRef.current = [];
-            dirtyResumeRef.current = null;
-            visitedRef.current = [];
-
-            // Show about box when receiving puzzle from any player
-            setShowAboutPuzzleDialog(true);
-
-            // Update current puzzle metadata - ensure we always have values
-            setCurrentPuzzleSource(np.source || '');
-            setCurrentPuzzleDate(np.publishDate || '');
-
-
-            // Only refresh calendar if we have valid metadata
-            if (np.source && np.publishDate) {
-              // Refresh calendar data for the new puzzle
-              const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
-              if (puzzleMonth !== monthForCalendar) {
-                setMonthForCalendar(puzzleMonth);
-              }
-              // Refresh calendar dots for the current source and month
-              refreshCalendarDots(np.source, puzzleMonth);
-              refreshStartedDatesForMe(np.source, puzzleMonth);
-              refreshMySolvesForMonth(np.source, puzzleMonth);
-            }
-
-            // Reset solve log when new puzzle is received
-            solveLoggedRef.current = null;
-
-            // Trigger cursor movement to first across clue when new puzzle is loaded
-            setShouldMoveToFirstAcross(true);
-
-            // Mark state as loaded when puzzle is received
-            setIsLoading(false);
-            console.log(`[DEBUG] Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-          }
-        } catch { }
-      });
+      ws.addEventListener("message", (ev) => handleWebSocketMessage(ev, ws));
 
       ws.addEventListener("close", (event) => {
-        console.log("[DEBUG] WebSocket disconnected. Code:", event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
+        console.log(`${DEBUG_PREFIX} WebSocket disconnected. Code:`, event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
         setWsConnected(false);
-
-        // Simple reconnection after 2 seconds
         console.log('Reconnecting in 2 seconds...');
         reconnectTimeoutRef.current = setTimeout(() => {
           connect();
@@ -1196,8 +1240,7 @@ export default function App() {
       });
 
       ws.addEventListener("error", (error) => {
-        console.error("[DEBUG] WebSocket error:", error, 'wsConnected:', wsConnected);
-        // Don't immediately try to reconnect on error, let the close event handle it
+        console.error(`${DEBUG_PREFIX} WebSocket error:`, error, 'wsConnected:', wsConnected);
       });
     };
 
@@ -1209,7 +1252,7 @@ export default function App() {
       }
       wsRef.current?.close();
     };
-  }, [WS_URL, room,]);
+  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Manage emoji animations
   useEffect(() => {
@@ -1228,8 +1271,8 @@ export default function App() {
   }, [activeEmojis]);
 
   const keyOf = (r: number, c: number) => `${r},${c}`;
-  const get = (r: number, c: number) => letters[keyOf(r, c)] || "";
-  const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
+  const get = useCallback((r: number, c: number) => letters[keyOf(r, c)] || "", [letters]);
+  // const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
   // Precomputed deterministic "regional sweep" over clue starts
   const buildSmartCycle = (puzzle: Puzzle | null) => {
@@ -1342,7 +1385,7 @@ export default function App() {
 
   // Timer elapsed is managed in memory only (no persistence)
 
-  const send = useCallback((payload: any) => {
+  const send = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
@@ -1363,31 +1406,6 @@ export default function App() {
       action: "pause"
     });
   }, [send]);
-
-  const goBackDirty = (eraseAfterMove = false) => {
-    console.log("gobackdirty, visited was:", visitedRef.current);
-    if (!puzzle) return false;
-    const prevId = trailPopToPrev();
-    console.log("prevId", prevId);
-    if (!prevId) return false;
-
-    const target = getClueStartById(puzzle, prevId);
-    console.log("target", target);
-    if (!target) return false;
-
-    console.log("new visited: ", visitedRef.current);
-
-    // Prefer last editable cell for a "back" semantics
-    const cell = eraseAfterMove ? lastEditableInClue(puzzle, letters, target) : firstBlankInClue(puzzle, letters, target);
-    move(cell.r, cell.c, target.dir);
-
-    if (eraseAfterMove) {
-      // if arriving on a filled cell because of Backspace, clear it
-      const k = `${cell.r},${cell.c}`;
-      if (letters[k]?.trim()) onCellInput(cell.r, cell.c, "");
-    }
-    return true;
-  };
 
   // const resetTimer = useCallback(() => {
   //   // Send timer sync to server - server will handle the state and broadcast back
@@ -1471,29 +1489,6 @@ export default function App() {
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
     const nextClueId = clueIdOf(puzzle, r, c, d);
-    // Remove the newly selected clue from dirtyClues if present
-    // if (puzzle) {
-    // const newClue = clueFor(puzzle, r, c, d);
-    // if (newClue) {
-    // const newClueNum = parseInt(newClue.label.split(" ")[0]);
-    // const newClueId = `${newClueNum}-${d}`;
-    // dirtyCluesRef.current = dirtyCluesRef.current.filter(id => id !== newClueId);
-    // }
-    // }
-    // Dirty-mode bookkeeping: track visited order and back stack of incomplete clues
-    // if (navMode === 'dirty' && puzzle) {
-    //   const prevClue = clueFor(puzzle, sel.r, sel.c, dir);
-    //   const nextClue = clueFor(puzzle, r, c, d);
-    //   if (prevClue && nextClue) {
-    //     const prevId = `${parseInt(prevClue.label.split(" ")[0])}-${dir}` as const;
-    //     const nextId = `${parseInt(nextClue.label.split(" ")[0])}-${d}` as const;
-    //     if (prevId !== nextId) {
-    //       visitedRef.current = visitedRef.current.filter(id => id !== prevId);
-    //         visitedRef.current.push(prevId);
-    //     }
-    //   }
-    // }
-    // --- dirty trail bookkeeping ---
     if (navMode === 'dirty') {
       if (prevClueId && nextClueId && prevClueId !== nextClueId) {
         // wrap detection: if reading-order index decreases, we wrapped; reset trip
@@ -1518,7 +1513,32 @@ export default function App() {
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
-  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, letters, temporaryPencil]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
+
+  const goBackDirty = useCallback((eraseAfterMove = false) => {
+    console.log("gobackdirty, visited was:", visitedRef.current);
+    if (!puzzle) return false;
+    const prevId = trailPopToPrev();
+    console.log("prevId", prevId);
+    if (!prevId) return false;
+
+    const target = getClueStartById(puzzle, prevId);
+    console.log("target", target);
+    if (!target) return false;
+
+    console.log("new visited: ", visitedRef.current);
+
+    // Prefer last editable cell for a "back" semantics
+    const cell = eraseAfterMove ? lastEditableInClue(puzzle, letters, target) : firstBlankInClue(puzzle, letters, target);
+    move(cell.r, cell.c, target.dir);
+
+    if (eraseAfterMove) {
+      // if arriving on a filled cell because of Backspace, clear it
+      const k = `${cell.r},${cell.c}`;
+      if (letters[k]?.trim()) onCellInputRef.current(cell.r, cell.c, "");
+    }
+    return true;
+  }, [puzzle, move, letters]);
 
   const moveToFirstAcrossClue = useCallback(() => {
     if (!puzzle) {
@@ -1612,12 +1632,8 @@ export default function App() {
    * - Updates dirty navigation state (dirtyBackStack, dirtyVisited) in dirty mode
    * - Cancels dirty resume state in non-dirty modes
    */
-  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
-    if (!puzzle) return;
-    const L = lettersSnapshot ?? letters;
-    const { r, c } = sel;
-
-    // Get list of clueIds that other players are currently on
+  // Helper function to get clue IDs that other players are currently on
+  const getPlayerClueIds = useCallback((roster: PresenceUser[], puzzle: Puzzle): Set<string> => {
     const playerClueIds = new Set<string>();
     roster.forEach(user => {
       if (user.cursor) {
@@ -1627,329 +1643,322 @@ export default function App() {
         }
       }
     });
+    return playerClueIds;
+  }, []);
 
-    // Helper function to filter out clues occupied by other players
-    const filterOccupiedClues = <T extends { num: number }>(clues: T[], clueDir: Dir): T[] => {
-      const filtered = clues.filter(clue => {
-        const clueIdStr = clueId(clue.num, clueDir);
-        return !playerClueIds.has(clueIdStr);
-      });
+  // Helper function to filter out clues occupied by other players
+  const filterOccupiedClues = useCallback(<T extends { num: number }>(clues: T[], clueDir: Dir, playerClueIds: Set<string>): T[] => {
+    const filtered = clues.filter(clue => {
+      const clueIdStr = clueId(clue.num, clueDir);
+      return !playerClueIds.has(clueIdStr);
+    });
+    // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+    return filtered.length > 0 ? filtered : clues;
+  }, []);
 
-      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
-      return filtered.length > 0 ? filtered : clues;
-    };
+  // Helper function for clues that already have dir property
+  const filterOccupiedCluesWithDir = useCallback(<T extends { num: number; dir: Dir }>(clues: T[], playerClueIds: Set<string>): T[] => {
+    const filtered = clues.filter(clue => {
+      const clueIdStr = clueId(clue.num, clue.dir);
+      return !playerClueIds.has(clueIdStr);
+    });
+    // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
+    return filtered.length > 0 ? filtered : clues;
+  }, []);
 
-    // Helper function for clues that already have dir property
-    const filterOccupiedCluesWithDir = <T extends { num: number; dir: Dir }>(clues: T[]): T[] => {
-      const filtered = clues.filter(clue => {
-        const clueIdStr = clueId(clue.num, clue.dir);
-        return !playerClueIds.has(clueIdStr);
-      });
+  // Helper to move to the first empty cell of a given clue start (falls back to start)
+  const jumpToClueStart = useCallback((sr: number, sc: number, sdir: Dir, puzzle: Puzzle, letters: Record<string, string>) => {
+    const cells = cellsForWord(puzzle, sr, sc, sdir);
+    const target = cells.find(cell => {
+      const k = `${cell.r},${cell.c}`;
+      return !letters[k] || letters[k].trim() === '';
+    }) || { r: sr, c: sc };
+    move(target.r, target.c, sdir);
+  }, [move]);
 
-      // Use filtered list if it has clues, otherwise use all clues (including occupied ones)
-      return filtered.length > 0 ? filtered : clues;
-    };
+  // Helper function for cluster navigation mode
+  const handleClusterNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    // Build list of incomplete clue IDs (dir+num), in precomputed smart order
+    let incomplete = smartCycle.filter(cs =>
+      hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
+    );
 
-    // Helper to move to the first empty cell of a given clue start (falls back to start)
-    const jumpToClueStart = (sr: number, sc: number, sdir: Dir) => {
-      const cells = cellsForWord(puzzle, sr, sc, sdir);
-      const target = cells.find(cell => {
+    // Filter out clues occupied by other players, unless no other clues exist
+    incomplete = filterOccupiedCluesWithDir(incomplete, playerClueIds);
+    if (incomplete.length === 0) return false;
+
+    // Current clue (dir, num, start)
+    const cur = clueFor(puzzle, r, c, dir);
+    // Current index in the global smart order (use start r/c + dir/num for robustness)
+    const curIdx =
+      cur
+        ? smartCycle.findIndex(cs => cs.dir === (dir) &&
+          puzzle.grid[idx(cur.r, cur.c, puzzle.cols)].num === cs.num &&
+          cs.r === cur.r && cs.c === cur.c)
+        : -1;
+
+    // Starting scan index in smartCycle
+    let scan = curIdx >= 0 ? (curIdx + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length : 0;
+    // Find the next element of smartCycle that is incomplete
+    let picked: typeof smartCycle[number] | null = null;
+    for (let step = 0; step < smartCycle.length; step++) {
+      const cs = smartCycle[scan];
+      if (incomplete.some(ic => ic.dir === cs.dir && ic.num === cs.num)) { picked = cs; break; }
+      scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
+    }
+    if (picked) {
+      jumpToClueStart(picked.r, picked.c, picked.dir, puzzle, L);
+      return true;
+    }
+    return false;
+  }, [puzzle, dir, smartCycle, filterOccupiedCluesWithDir, jumpToClueStart]);
+
+  // Helper function for dirty navigation mode
+  const handleDirtyNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    const base = allClueStartsReadingOrder(puzzle);
+    const isIncomplete = (cl: { r: number; c: number; dir: Dir }) => {
+      const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+      return wc.some(cell => {
         const k = `${cell.r},${cell.c}`;
         return !L[k] || L[k].trim() === '';
-      }) || { r: sr, c: sc };
-      move(target.r, target.c, sdir);
+      });
+    };
+    const firstBlankIn = (cl: { r: number; c: number; dir: Dir }) => {
+      const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
+      const fb = wc.find(cell => {
+        const k = `${cell.r},${cell.c}`;
+        return !L[k] || L[k].trim() === '';
+      });
+      return fb || { r: cl.r, c: cl.c };
     };
 
-    // If board is completely filled, keep existing simple wrap behavior
-    const allCellsFilled = puzzle.grid.every(cell => {
-      if (cell.block) return true;
-      const k = `${cell.r},${cell.c}`;
-      return L[k] && L[k].trim() !== '';
+    const cur = clueFor(puzzle, r, c, dir);
+    const curNum = cur ? parseInt(cur.label.split(" ")[0]) : -1;
+    const curId = cur ? clueId(curNum, dir) : null;
+
+    if (delta === -1) {
+      if (goBackDirty(false)) return true;           // <- walk the trail
+      return false;
+    }
+
+    if (delta === 1) {
+      // 1) prune dirty list: drop current clue and any that are now complete
+      dirtyCluesRef.current = dirtyCluesRef.current.filter(id => {
+        if (id === curId) return false;
+        const [nStr, dStr] = id.split('-');
+        const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir));
+        return !!target && isIncomplete(target);
+      });
+
+      // 2) dirty queue wins: go to the first item, then return
+      if (dirtyCluesRef.current.length > 0) {
+        // Filter out dirty clues occupied by other players
+        const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
+          return !playerClueIds.has(id);
+        });
+
+        // Use filtered list if it has clues, otherwise use all dirty clues
+        const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
+
+        // Sort dirtyCluesRef in place based on the specified criteria
+        const sortDirtyByBlanks = (dirtyList: string[]) => {
+          return dirtyList.sort((idA, idB) => {
+            const [nStrA, dStrA] = idA.split('-');
+            const [nStrB, dStrB] = idB.split('-');
+            const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
+            const clueB = base.find(cl => cl.num === +nStrB && cl.dir === (dStrB as Dir));
+
+            if (!clueA || !clueB) return 0;
+
+            const cellsA = cellsForWord(puzzle, clueA.r, clueA.c, clueA.dir);
+            const cellsB = cellsForWord(puzzle, clueB.r, clueB.c, clueB.dir);
+
+            // Count blank and filled cells for each clue
+            const blanksA = cellsA.filter(cell => {
+              const k = `${cell.r},${cell.c}`;
+              return !L[k] || L[k].trim() === '';
+            }).length;
+            const blanksB = cellsB.filter(cell => {
+              const k = `${cell.r},${cell.c}`;
+              return !L[k] || L[k].trim() === '';
+            }).length;
+
+            const filledA = cellsA.length - blanksA;
+            const filledB = cellsB.length - blanksB;
+
+            // 1. Minimize blank cells
+            if (blanksA !== blanksB) return blanksA - blanksB;
+
+            // 2. Maximize filled cells
+            if (filledA !== filledB) return filledB - filledA;
+
+            // 3. Clue number ascending
+            if (+nStrA !== +nStrB) return +nStrA - +nStrB;
+
+            // 4. Across before down
+            if (dStrA !== dStrB) return dStrA === 'across' ? -1 : 1;
+
+            return 0;
+          });
+        };
+
+        const sortedDirty = sortDirtyByBlanks([...dirtyToUse]);
+        const id = sortedDirty[0];             // queue front
+        const [nStr, dStr] = id.split('-');
+        const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
+        const fb = firstBlankIn(target);
+        move(fb.r, fb.c, target.dir);
+        return true;
+      }
+    }
+
+    // 3) fallback: your existing reading-order scan (skip current)
+    const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+
+    // Prefer visited-but-dirty in reading order
+    for (let step = 1; step < base.length; step++) {
+      const j = (curIdx + step) % base.length;
+      const candidate = base[j];
+      const id = clueId(candidate.num, candidate.dir);
+      if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id) && !playerClueIds.has(id)) {
+        const fb = firstBlankIn(candidate);
+        move(fb.r, fb.c, candidate.dir);
+        return true;
+      }
+    }
+    // Next unvisited incomplete in reading order
+    for (let step = 1; step < base.length; step++) {
+      const j = (curIdx + step) % base.length;
+      const candidate = base[j];
+      const id = clueId(candidate.num, candidate.dir);
+      if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id) && !playerClueIds.has(id)) {
+        const fb = firstBlankIn(candidate);
+        move(fb.r, fb.c, candidate.dir);
+        return true;
+      }
+    }
+    return false;
+  }, [puzzle, dir, goBackDirty, move]);
+
+  // Helper function for classic navigation mode
+  const handleClassicNavigation = useCallback((delta: 1 | -1, L: Record<string, string>, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
+    cancelDirtyResume();
+
+    // Navigate to next/previous clue with empty cells within the current orientation, then wrap/switch
+    const currentClue = clueFor(puzzle, r, c, dir);
+    if (!currentClue) return false;
+
+    const currentNum = parseInt(currentClue.label.split(" ")[0]);
+    const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
+    let cluesWithEmptyCells = starts.filter(start => {
+      const wcells = cellsForWord(puzzle, start.r, start.c, dir);
+      return wcells.some(cell => {
+        const key = `${cell.r},${cell.c}`;
+        return !L[key] || L[key].trim() === '';
+      });
     });
 
-    if (allCellsFilled) {
-      // fall back to "simple" movement below
-    } else if (navMode === 'cluster') {
-      // -------- Regional deterministic cycle --------
-      // Build list of incomplete clue IDs (dir+num), in precomputed smart order
-      let incomplete = smartCycle.filter(cs =>
-        hasEmptyCellInClue(puzzle, L, cs.r, cs.c, cs.dir)
-      );
+    // Filter out clues occupied by other players, unless no other clues exist
+    cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir, playerClueIds);
+    if (cluesWithEmptyCells.length === 0) return false;
 
-      // Filter out clues occupied by other players, unless no other clues exist
-      incomplete = filterOccupiedCluesWithDir(incomplete);
-      if (incomplete.length === 0) return;
+    const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
+    let nextIdx;
+    let shouldSwitchDirection = false;
 
-      // Current clue (dir, num, start)
-      const cur = clueFor(puzzle, r, c, dir);
-      // Current index in the global smart order (use start r/c + dir/num for robustness)
-      const curIdx =
-        cur
-          ? smartCycle.findIndex(cs => cs.dir === (dir) &&
-            puzzle.grid[idx(cur.r, cur.c, puzzle.cols)].num === cs.num &&
-            cs.r === cur.r && cs.c === cur.c)
-          : -1;
-
-      // Starting scan index in smartCycle
-      let scan = curIdx >= 0 ? (curIdx + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length : 0;
-      // Find the next element of smartCycle that is incomplete
-      let picked: typeof smartCycle[number] | null = null;
-      for (let step = 0; step < smartCycle.length; step++) {
-        const cs = smartCycle[scan];
-        if (incomplete.some(ic => ic.dir === cs.dir && ic.num === cs.num)) { picked = cs; break; }
-        scan = (scan + (delta === 1 ? 1 : smartCycle.length - 1)) % smartCycle.length;
-      }
-      if (picked) {
-        jumpToClueStart(picked.r, picked.c, picked.dir);
-        return;
-      }
-    } else if (navMode === 'dirty') {
-      const base = allClueStartsReadingOrder(puzzle);
-      const isIncomplete = (cl: { r: number; c: number; dir: Dir }) => {
-        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
-        return wc.some(cell => {
-          const k = `${cell.r},${cell.c}`;
-          return !L[k] || L[k].trim() === '';
-        });
-      };
-      const firstBlankIn = (cl: { r: number; c: number; dir: Dir }) => {
-        const wc = cellsForWord(puzzle, cl.r, cl.c, cl.dir);
-        const fb = wc.find(cell => {
-          const k = `${cell.r},${cell.c}`;
-          return !L[k] || L[k].trim() === '';
-        });
-        return fb || { r: cl.r, c: cl.c };
-      };
-
-      const cur = clueFor(puzzle, r, c, dir);
-      const curNum = cur ? parseInt(cur.label.split(" ")[0]) : -1;
-      const curId = cur ? clueId(curNum, dir) : null;
-
-      if (delta === -1) {
-        if (goBackDirty(false)) return;           // <- walk the trail
-        // fall back to read-order previous if trail is empty
-        // const curIdx = base.findIndex(cl => clueId(cl.num, cl.dir) === curId);
-        // const prevIdx = ( (curIdx === -1 ? 0 : curIdx) - 1 + base.length ) % base.length;
-        // const prev = base[prevIdx];
-        // const fb = firstBlankIn(prev);
-        // move(fb.r, fb.c, prev.dir);
-        return;
-      }
-
+    if (currentIdx === -1) {
+      // Current clue not in list (likely complete), find next clue with empty cells
       if (delta === 1) {
-        // 1) prune dirty list: drop current clue and any that are now complete
-        dirtyCluesRef.current = dirtyCluesRef.current.filter(id => {
-          if (id === curId) return false;
-          const [nStr, dStr] = id.split('-');
-          const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir));
-          return !!target && isIncomplete(target);
-        });
-
-        // 2) dirty queue wins: go to the first item, then return
-        if (dirtyCluesRef.current.length > 0) {
-          // Filter out dirty clues occupied by other players
-          const dirtyNotOccupied = dirtyCluesRef.current.filter(id => {
-            return !playerClueIds.has(id);
-          });
-
-          // Use filtered list if it has clues, otherwise use all dirty clues
-          const dirtyToUse = dirtyNotOccupied.length > 0 ? dirtyNotOccupied : dirtyCluesRef.current;
-
-          // Sort dirtyCluesRef in place based on the specified criteria
-          const sortDirtyByBlanks = (dirtyList: string[]) => {
-            return dirtyList.sort((idA, idB) => {
-              const [nStrA, dStrA] = idA.split('-');
-              const [nStrB, dStrB] = idB.split('-');
-              const clueA = base.find(cl => cl.num === +nStrA && cl.dir === (dStrA as Dir));
-              const clueB = base.find(cl => cl.num === +nStrB && cl.dir === (dStrB as Dir));
-
-              if (!clueA || !clueB) return 0;
-
-              const cellsA = cellsForWord(puzzle, clueA.r, clueA.c, clueA.dir);
-              const cellsB = cellsForWord(puzzle, clueB.r, clueB.c, clueB.dir);
-
-              // Count blank and filled cells for each clue
-              const blanksA = cellsA.filter(cell => {
-                const k = `${cell.r},${cell.c}`;
-                return !L[k] || L[k].trim() === '';
-              }).length;
-              const blanksB = cellsB.filter(cell => {
-                const k = `${cell.r},${cell.c}`;
-                return !L[k] || L[k].trim() === '';
-              }).length;
-
-              const filledA = cellsA.length - blanksA;
-              const filledB = cellsB.length - blanksB;
-
-              // 1. Minimize blank cells
-              if (blanksA !== blanksB) return blanksA - blanksB;
-
-              // 2. Maximize filled cells
-              if (filledA !== filledB) return filledB - filledA;
-
-              // 3. Clue number ascending
-              if (+nStrA !== +nStrB) return +nStrA - +nStrB;
-
-              // 4. Across before down
-              if (dStrA !== dStrB) return dStrA === 'across' ? -1 : 1;
-
-              return 0;
-            });
-          };
-
-          const sortedDirty = sortDirtyByBlanks([...dirtyToUse]);
-          const id = sortedDirty[0];             // queue front
-          const [nStr, dStr] = id.split('-');
-          const target = base.find(cl => cl.num === +nStr && cl.dir === (dStr as Dir))!;
-          const fb = firstBlankIn(target);
-          move(fb.r, fb.c, target.dir);
-          return;
+        // Find first clue with empty cells that comes after current clue number
+        const nextClueIdx = cluesWithEmptyCells.findIndex(start => start.num > currentNum);
+        nextIdx = nextClueIdx !== -1 ? nextClueIdx : 0; // wrap to beginning if none found
+      } else {
+        // Find last clue with empty cells that comes before current clue number
+        let prevClueIdx = -1;
+        for (let i = cluesWithEmptyCells.length - 1; i >= 0; i--) {
+          if (cluesWithEmptyCells[i].num < currentNum) {
+            prevClueIdx = i;
+            break;
+          }
         }
+        nextIdx = prevClueIdx !== -1 ? prevClueIdx : cluesWithEmptyCells.length - 1; // wrap to end if none found
       }
-
-
-      // 3) fallback: your existing reading-order scan (skip current)
-      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
-      // const curIdx = base.findIndex(cl => cl.num === 1 && cl.dir === 'across');
-
-      // Prefer visited-but-dirty in reading order
-      for (let step = 1; step < base.length; step++) {
-        const j = (curIdx + step) % base.length;
-        const candidate = base[j];
-        const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && dirtyCluesRef.current.includes(id) && !playerClueIds.has(id)) {
-          const fb = firstBlankIn(candidate);
-          move(fb.r, fb.c, candidate.dir);
-          return;
-        }
+    } else {
+      const newIdx = currentIdx + delta;
+      if (newIdx >= cluesWithEmptyCells.length) {
+        // Wrapping forward past the end - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = 0;
+      } else if (newIdx < 0) {
+        // Wrapping backward past the beginning - switch to other direction
+        shouldSwitchDirection = true;
+        nextIdx = cluesWithEmptyCells.length - 1;
+      } else {
+        nextIdx = newIdx;
       }
-      // Next unvisited incomplete in reading order
-      for (let step = 1; step < base.length; step++) {
-        const j = (curIdx + step) % base.length;
-        const candidate = base[j];
-        const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && !dirtyCluesRef.current.includes(id) && !visitedRef.current.includes(id) && !playerClueIds.has(id)) {
-          const fb = firstBlankIn(candidate);
-          move(fb.r, fb.c, candidate.dir);
-          return;
-        }
-      }
-    } else if (navMode === 'classic') {
-      cancelDirtyResume();
+    }
 
-      // -------- Classic behavior (current NYT-like with empty-cell awareness) --------
-      // (existing body preserved, only moved under "classic" branch)
-      // Navigate to next/previous clue with empty cells within the current orientation, then wrap/switch
-      const currentClue = clueFor(puzzle, r, c, dir);
-      if (!currentClue) return;
+    let targetDir = dir;
+    let targetClues = cluesWithEmptyCells;
 
-      const currentNum = parseInt(currentClue.label.split(" ")[0]);
-      const starts = startsForDir(puzzle, dir).sort((a, b) => a.num - b.num);
-      let cluesWithEmptyCells = starts.filter(start => {
-        const wcells = cellsForWord(puzzle, start.r, start.c, dir);
+    if (shouldSwitchDirection) {
+      // Switch to the other direction
+      const otherDir = dir === "across" ? "down" : "across";
+      const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
+      let otherCluesWithEmptyCells = otherStarts.filter(start => {
+        const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
           return !L[key] || L[key].trim() === '';
         });
       });
 
-      // Filter out clues occupied by other players, unless no other clues exist
-      cluesWithEmptyCells = filterOccupiedClues(cluesWithEmptyCells, dir);
-      if (cluesWithEmptyCells.length === 0) return;
+      // Filter out clues occupied by other players in the other direction
+      otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir, playerClueIds);
 
-      const currentIdx = cluesWithEmptyCells.findIndex(start => start.num === currentNum);
-      let nextIdx;
-      let shouldSwitchDirection = false;
-
-      if (currentIdx === -1) {
-        // Current clue not in list (likely complete), find next clue with empty cells
-        if (delta === 1) {
-          // Find first clue with empty cells that comes after current clue number
-          const nextClueIdx = cluesWithEmptyCells.findIndex(start => start.num > currentNum);
-          nextIdx = nextClueIdx !== -1 ? nextClueIdx : 0; // wrap to beginning if none found
-        } else {
-          // Find last clue with empty cells that comes before current clue number
-          let prevClueIdx = -1;
-          for (let i = cluesWithEmptyCells.length - 1; i >= 0; i--) {
-            if (cluesWithEmptyCells[i].num < currentNum) {
-              prevClueIdx = i;
-              break;
-            }
-          }
-          nextIdx = prevClueIdx !== -1 ? prevClueIdx : cluesWithEmptyCells.length - 1; // wrap to end if none found
-        }
+      if (otherCluesWithEmptyCells.length > 0) {
+        targetDir = otherDir;
+        targetClues = otherCluesWithEmptyCells;
+        // When switching direction due to forward wrap, go to first clue
+        // When switching direction due to backward wrap, go to last clue
+        nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
+        toggleDir();
       } else {
-        const newIdx = currentIdx + delta;
-        if (newIdx >= cluesWithEmptyCells.length) {
-          // Wrapping forward past the end - switch to other direction
-          shouldSwitchDirection = true;
-          nextIdx = 0;
-        } else if (newIdx < 0) {
-          // Wrapping backward past the beginning - switch to other direction
-          shouldSwitchDirection = true;
-          nextIdx = cluesWithEmptyCells.length - 1;
-        } else {
-          nextIdx = newIdx;
-        }
+        // No empty cells in other direction, wrap within current direction
+        nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
       }
-
-      let targetDir = dir;
-      let targetClues = cluesWithEmptyCells;
-
-      if (shouldSwitchDirection) {
-        // Switch to the other direction
-        const otherDir = dir === "across" ? "down" : "across";
-        const otherStarts = startsForDir(puzzle, otherDir).sort((a, b) => a.num - b.num);
-        let otherCluesWithEmptyCells = otherStarts.filter(start => {
-          const wcells = cellsForWord(puzzle, start.r, start.c, otherDir);
-          return wcells.some(cell => {
-            const key = `${cell.r},${cell.c}`;
-            return !L[key] || L[key].trim() === '';
-          });
-        });
-
-        // Filter out clues occupied by other players in the other direction
-        otherCluesWithEmptyCells = filterOccupiedClues(otherCluesWithEmptyCells, otherDir);
-
-        if (otherCluesWithEmptyCells.length > 0) {
-          targetDir = otherDir;
-          targetClues = otherCluesWithEmptyCells;
-          // When switching direction due to forward wrap, go to first clue
-          // When switching direction due to backward wrap, go to last clue
-          nextIdx = delta === 1 ? 0 : otherCluesWithEmptyCells.length - 1;
-          toggleDir();
-        } else {
-          // No empty cells in other direction, wrap within current direction
-          nextIdx = (currentIdx + delta + cluesWithEmptyCells.length) % cluesWithEmptyCells.length;
-        }
-      }
-
-      const nextClue = targetClues[nextIdx];
-      const wcells2 = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
-
-      // Find first empty cell in the clue
-      const firstEmptyCell = wcells2.find(cell => {
-        const key = `${cell.r},${cell.c}`;
-        return !L[key] || L[key].trim() === '';
-      });
-
-      if (firstEmptyCell) {
-        move(firstEmptyCell.r, firstEmptyCell.c, targetDir);
-      } else {
-        move(nextClue.r, nextClue.c, targetDir);
-      }
-      return;
     }
 
-    // -------- Simple behavior --------
+    const nextClue = targetClues[nextIdx];
+    const wcells2 = cellsForWord(puzzle, nextClue.r, nextClue.c, targetDir);
+
+    // Find first empty cell in the clue
+    const firstEmptyCell = wcells2.find(cell => {
+      const key = `${cell.r},${cell.c}`;
+      return !L[key] || L[key].trim() === '';
+    });
+
+    if (firstEmptyCell) {
+      move(firstEmptyCell.r, firstEmptyCell.c, targetDir);
+    } else {
+      move(nextClue.r, nextClue.c, targetDir);
+    }
+    return true;
+  }, [puzzle, dir, cancelDirtyResume, filterOccupiedClues, toggleDir, move]);
+
+  // Helper function for simple navigation mode
+  const handleSimpleNavigation = useCallback((delta: 1 | -1, allCellsFilled: boolean, r: number, c: number, playerClueIds: Set<string>) => {
+    if (!puzzle) return false;
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
     // Skip fully-completed clues unless the entire puzzle is complete.
     if (navMode !== 'dirty') cancelDirtyResume();
     const currentClue = clueFor(puzzle, r, c, dir);
-    if (!currentClue) return;
+    if (!currentClue) return false;
 
     const currentNum = parseInt(currentClue.label.split(" ")[0]);
-
 
     // Get all clue starts for both directions, sorted by number
     const acrossStarts = startsForDir(puzzle, "across").sort((a, b) => a.num - b.num);
@@ -1967,10 +1976,7 @@ export default function App() {
       if (!acrossClue) {
         allClues.push({ ...downClue!, dir: "down" });
         downIdx++;
-      } else if (!downClue) {
-        allClues.push({ ...acrossClue, dir: "across" });
-        acrossIdx++;
-      } else if (acrossClue.num < downClue.num) {
+      } else if (!downClue || acrossClue.num < downClue.num) {
         allClues.push({ ...acrossClue, dir: "across" });
         acrossIdx++;
       } else if (downClue.num < acrossClue.num) {
@@ -2001,7 +2007,7 @@ export default function App() {
       });
 
       // Filter out clues occupied by other players, unless no other clues exist
-      allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
 
       // If no incomplete clues found, fall back to all clues
       if (allClues.length === 0) {
@@ -2016,10 +2022,7 @@ export default function App() {
           if (!acrossClue) {
             allClues.push({ ...downClue!, dir: "down" });
             downIdx++;
-          } else if (!downClue) {
-            allClues.push({ ...acrossClue, dir: "across" });
-            acrossIdx++;
-          } else if (acrossClue.num < downClue.num) {
+          } else if (!downClue || acrossClue.num < downClue.num) {
             allClues.push({ ...acrossClue, dir: "across" });
             acrossIdx++;
           } else if (downClue.num < acrossClue.num) {
@@ -2035,11 +2038,11 @@ export default function App() {
         }
 
         // Apply the same filtering for other players' clues
-        allClues = filterOccupiedCluesWithDir(allClues);
+        allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
       }
     } else {
       // For completed puzzles, still filter out clues occupied by other players
-      allClues = filterOccupiedCluesWithDir(allClues);
+      allClues = filterOccupiedCluesWithDir(allClues, playerClueIds);
     }
 
     // Find current clue in the combined list
@@ -2047,7 +2050,7 @@ export default function App() {
       clue.num === currentNum && clue.dir === dir
     );
 
-    if (currentIdx === -1) return;
+    if (currentIdx === -1) return false;
 
     // Calculate next index with wrapping
     const nextIdx = (currentIdx + delta + allClues.length) % allClues.length;
@@ -2070,11 +2073,36 @@ export default function App() {
     } else {
       move(nextClue.r, nextClue.c, nextClue.dir);
     }
+    return true;
+  }, [puzzle, dir, navMode, cancelDirtyResume, letters, filterOccupiedCluesWithDir, setDir, move]);
 
+  const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
+    if (!puzzle) return;
+    const L = lettersSnapshot ?? letters;
+    const { r, c } = sel;
 
+    const playerClueIds = getPlayerClueIds(roster, puzzle);
 
+    // If board is completely filled, keep existing simple wrap behavior
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return L[k] && L[k].trim() !== '';
+    });
 
-  }, [puzzle, dir, wordCells, move, setDir, sel, letters, navMode, smartCycle, dirtyCluesRef.current, currentInkMode, setCurrentInkMode, roster, selfId]);
+    if (allCellsFilled) {
+      // fall back to "simple" movement below
+    } else if (navMode === 'cluster') {
+      if (handleClusterNavigation(delta, L, r, c, playerClueIds)) return;
+    } else if (navMode === 'dirty') {
+      if (handleDirtyNavigation(delta, L, r, c, playerClueIds)) return;
+    } else if (navMode === 'classic') {
+      if (handleClassicNavigation(delta, L, r, c, playerClueIds)) return;
+    }
+
+    // Simple behavior fallback
+    handleSimpleNavigation(delta, allCellsFilled, r, c, playerClueIds);
+  }, [puzzle, sel, letters, roster, navMode, getPlayerClueIds, handleClusterNavigation, handleDirtyNavigation, handleClassicNavigation, handleSimpleNavigation]);
 
 
 
@@ -2152,12 +2180,12 @@ export default function App() {
     } else {
       setPrevMistakeCount(null);
     }
-  }, [solvedPct.filled, solvedPct.correct, solvedPct.total]);
+  }, [solvedPct.filled, solvedPct.correct, solvedPct.total, prevMistakeCount]);
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Don't allow input until we're synced with server epoch
     if (epochRef.current === null) {
-      console.log('[DEBUG] Ignoring input - not synced with server epoch yet');
+      console.log(`${DEBUG_PREFIX} Ignoring input - not synced with server epoch yet`);
       return;
     }
     if (!puzzle) return;
@@ -2274,145 +2302,353 @@ export default function App() {
         }
       }
     }
-  }, [selfId, send, startTimer, solvedPct, hasUserInput, currentInkMode]);
+  }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning]);
+
+  useEffect(() => {
+    onCellInputRef.current = onCellInput;
+  }, [onCellInput]);
+
+  // Helper functions for keyboard handling
+  const handleAdvancedNavigation = useCallback((e: KeyboardEvent, r: number, c: number) => {
+    if (!puzzle) return;
+
+    // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
+    const TTL_MS = 10000;
+    const now = Date.now();
+    const occupied = new Set<string>();
+    // Live roster cursors
+    for (const u of roster) {
+      if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
+    }
+    // Recent ghost cursors
+    for (const [uid, cur] of Object.entries(persistentCursors)) {
+      if (uid === selfId) continue;
+      const inRoster = !!roster.find(u => u.id === uid);
+      if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
+    }
+
+    // Check if current word will be completed after this input
+    const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
+    const currentWordCells = cellsForWord(puzzle, r, c, dir);
+    const isWordCompleted = currentWordCells.every(cell => {
+      return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
+    });
+
+    if (isWordCompleted) {
+      // Word is completed, use navigation mode logic like the 'next' button
+      jumpNextClue(1, updatedLetters);
+    } else {
+      // Word not completed, use comprehensive navigation with peer avoidance
+      const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
+
+      if (nextEmpty) {
+        // Update direction if it changed
+        if (nextEmpty.dir !== dir) {
+          setDir(nextEmpty.dir);
+        }
+        move(nextEmpty.r, nextEmpty.c, nextEmpty.dir);
+      } else {
+        // Fallback to simple next coordinate if no empty cell found
+        const next = nextCoord(puzzle, r, c, dir, +1);
+        move(next.r, next.c, dir);
+      }
+    }
+  }, [roster, selfId, persistentCursors, letters, puzzle, dir, currentInkMode, cellInks, jumpNextClue, setDir, move]);
+
+  const handleLetterInput = useCallback((e: KeyboardEvent, r: number, c: number) => {
+    if (!puzzle) return;
+
+    const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
+
+    triggerHapticFeedback('light');
+    onCellInput(r, c, e.key);
+
+    // Check if puzzle is already completely filled - if so, don't move cursor
+    const allCellsFilled = puzzle.grid.every(cell => {
+      if (cell.block) return true;
+      const k = `${cell.r},${cell.c}`;
+      return letters[k] && letters[k].trim() !== '';
+    });
+
+    if (allCellsFilled) {
+      return;
+    }
+
+    // Check if we're at the last cell of the current word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
+
+    if (isOverwriting && !isLastCellOfWord) {
+      // If overwriting and not at the end of word, just move to next cell
+      const next = nextCoord(puzzle, r, c, dir, +1);
+      move(next.r, next.c, dir);
+    } else {
+      handleAdvancedNavigation(e, r, c);
+    }
+  }, [letters, currentInkMode, cellInks, puzzle, dir, onCellInput, move, handleAdvancedNavigation]);
+
+  const handleBackspaceNavigation = useCallback((r: number, c: number) => {
+    if (!puzzle) return;
+
+    // Check if we're at the beginning of a word
+    const wordCells = cellsForWord(puzzle, r, c, dir);
+    const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
+
+    if (isAtWordStart) {
+      if (navMode === 'dirty') {
+        if (goBackDirty(true)) return;
+      }
+
+      // At word start: jump to final letter of previous clue
+      const currentClue = clueFor(puzzle, r, c, dir);
+      if (currentClue) {
+        const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
+        const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
+        if (prevClueEnd) {
+          move(prevClueEnd.r, prevClueEnd.c, dir);
+          // Delete the letter in the previous cell if any
+          const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
+          if (prevLetter && prevLetter.trim() !== '') {
+            onCellInput(prevClueEnd.r, prevClueEnd.c, "");
+          }
+        }
+      }
+    } else {
+      // Not at word start: move back one cell
+      const prev = nextCoord(puzzle, r, c, dir, -1);
+      move(prev.r, prev.c, dir);
+      // Delete the letter in the previous cell if any
+      const prevLetter = get(prev.r, prev.c);
+      if (prevLetter && prevLetter.trim() !== '') {
+        onCellInput(prev.r, prev.c, "");
+      }
+    }
+  }, [puzzle, dir, navMode, goBackDirty, move, get, onCellInput]);
+
+  const handleBackspaceInput = useCallback((r: number, c: number) => {
+    const currentLetter = get(r, c);
+
+    triggerHapticFeedback('medium');
+    if (currentLetter && currentLetter.trim() !== '') {
+      // If there's a letter in current cell, delete it and don't move cursor
+      onCellInput(r, c, "");
+    } else {
+      handleBackspaceNavigation(r, c);
+    }
+  }, [get, onCellInput, handleBackspaceNavigation]);
+
+  const handleArrowKeys = useCallback((key: string, r: number, c: number) => {
+    if (!puzzle) return;
+
+    let targetDir: Dir;
+    let step: 1 | -1;
+
+    switch (key) {
+      case "ArrowLeft":
+        targetDir = "across";
+        step = -1;
+        break;
+      case "ArrowRight":
+        targetDir = "across";
+        step = 1;
+        break;
+      case "ArrowUp":
+        targetDir = "down";
+        step = -1;
+        break;
+      case "ArrowDown":
+        targetDir = "down";
+        step = 1;
+        break;
+      default:
+        return;
+    }
+
+    const t = nextCoord(puzzle, r, c, targetDir, step);
+    move(t.r, t.c, targetDir);
+  }, [puzzle, move]);
 
   // Keyboard handling
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (!puzzle || !(gridRefDesktop.current?.contains(document.activeElement) || gridRefMobile.current?.contains(document.activeElement))) return;
       const { r, c } = sel;
+
       if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
-        const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
-
-
-
-        triggerHapticFeedback('light');
-        onCellInput(r, c, e.key);
-
-        // Check if puzzle is already completely filled - if so, don't move cursor
-        const allCellsFilled = puzzle.grid.every(cell => {
-          if (cell.block) return true;
-          const k = `${cell.r},${cell.c}`;
-          return letters[k] && letters[k].trim() !== '';
-        });
-
-        if (allCellsFilled) {
-          // Puzzle is already filled out, don't move cursor at all
-          return;
-        }
-
-        // Check if we're at the last cell of the current word
-        const wordCells = cellsForWord(puzzle, r, c, dir);
-        const isLastCellOfWord = wordCells.length > 0 && wordCells[wordCells.length - 1].r === r && wordCells[wordCells.length - 1].c === c;
-
-        if (isOverwriting && !isLastCellOfWord) {
-          // If overwriting and not at the end of word, just move to next cell
-          const next = nextCoord(puzzle, r, c, dir, +1);
-          move(next.r, next.c, dir);
-        } else {
-          // Use comprehensive navigation logic for empty cells or last cell of word.
-          // Build a set of peer-occupied cells (live + recent ghosts) to avoid.
-          const TTL_MS = 10000;
-          const now = Date.now();
-          const occupied = new Set<string>();
-          // Live roster cursors
-          for (const u of roster) {
-            if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
-          }
-          // Recent ghost cursors
-          for (const [uid, cur] of Object.entries(persistentCursors)) {
-            if (uid === selfId) continue;
-            const inRoster = !!roster.find(u => u.id === uid);
-            if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
-          }
-          // Check if current word will be completed after this input
-          const updatedLetters = { ...letters, [`${r},${c}`]: e.key.toUpperCase() };
-          const currentWordCells = cellsForWord(puzzle, r, c, dir);
-          const isWordCompleted = currentWordCells.every(cell => {
-            return isCellFilled(cell.r, cell.c, updatedLetters, true, currentInkMode, cellInks);
-          });
-
-          if (isWordCompleted) {
-            // Word is completed, use navigation mode logic like the 'next' button
-            jumpNextClue(1, updatedLetters);
-          } else {
-            // Word not completed, use comprehensive navigation with peer avoidance
-            const nextEmpty = findNextEmptyCell(puzzle, updatedLetters, r, c, dir, currentInkMode, cellInks);
-
-            if (nextEmpty) {
-              // Update direction if it changed
-              if (nextEmpty.dir !== dir) {
-                setDir(nextEmpty.dir);
-              }
-              move(nextEmpty.r, nextEmpty.c, nextEmpty.dir);
-            } else {
-              // Fallback to simple next coordinate if no empty cell found
-              const next = nextCoord(puzzle, r, c, dir, +1);
-              move(next.r, next.c, dir);
-            }
-          }
-        }
+        handleLetterInput(e, r, c);
         e.preventDefault();
         return;
       }
+
       if (e.key === "Backspace") {
-        const currentLetter = get(r, c);
-
-        triggerHapticFeedback('medium');
-        if (currentLetter && currentLetter.trim() !== '') {
-          // If there's a letter in current cell, delete it and don't move cursor
-          onCellInput(r, c, "");
-        } else {
-          // If no letter in current cell, move to previous cell and delete its letter if any
-          // Check if we're at the beginning of a word
-          const wordCells = cellsForWord(puzzle, r, c, dir);
-          const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
-
-          if (isAtWordStart) {
-            if (navMode === 'dirty') {
-              if (goBackDirty(true)) { e.preventDefault(); return; }  // erase after move
-            }
-
-            // At word start: jump to final letter of previous clue
-            const currentClue = clueFor(puzzle, r, c, dir);
-            if (currentClue) {
-              const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-              const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
-              if (prevClueEnd) {
-                move(prevClueEnd.r, prevClueEnd.c, dir);
-                // Delete the letter in the previous cell if any
-                const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
-                if (prevLetter && prevLetter.trim() !== '') {
-                  onCellInput(prevClueEnd.r, prevClueEnd.c, "");
-                }
-              }
-            }
-          } else {
-            // Not at word start: move back one cell
-            const prev = nextCoord(puzzle, r, c, dir, -1);
-            move(prev.r, prev.c, dir);
-            // Delete the letter in the previous cell if any
-            const prevLetter = get(prev.r, prev.c);
-            if (prevLetter && prevLetter.trim() !== '') {
-              onCellInput(prev.r, prev.c, "");
-            }
-          }
-        }
-
+        handleBackspaceInput(r, c);
         e.preventDefault();
         return;
       }
-      if (e.key === " ") { toggleDir(); e.preventDefault(); return; }
-      if (e.key === "Enter") { toggleDir(); e.preventDefault(); return; }
-      if (e.key === "Tab") { jumpNextClue(e.shiftKey ? -1 : 1); e.preventDefault(); return; }
-      if (e.key === "ArrowLeft") { const t = nextCoord(puzzle, r, c, "across", -1); move(t.r, t.c, "across"); e.preventDefault(); return; }
-      if (e.key === "ArrowRight") { const t = nextCoord(puzzle, r, c, "across", 1); move(t.r, t.c, "across"); e.preventDefault(); return; }
-      if (e.key === "ArrowUp") { const t = nextCoord(puzzle, r, c, "down", -1); move(t.r, t.c, "down"); e.preventDefault(); return; }
-      if (e.key === "ArrowDown") { const t = nextCoord(puzzle, r, c, "down", 1); move(t.r, t.c, "down"); e.preventDefault(); return; }
+
+      if (e.key === " " || e.key === "Enter") {
+        toggleDir();
+        e.preventDefault();
+        return;
+      }
+
+      if (e.key === "Tab") {
+        jumpNextClue(e.shiftKey ? -1 : 1);
+        e.preventDefault();
+        return;
+      }
+
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        handleArrowKeys(e.key, r, c);
+        e.preventDefault();
+        return;
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir]);
+  }, [puzzle, sel, onCellInput, move, get, toggleDir, jumpNextClue, dir, letters, currentInkMode, cellInks, roster, selfId, persistentCursors, navMode, goBackDirty, handleLetterInput, handleBackspaceInput, handleArrowKeys]);
+
+  // Helper functions for puzzle completion handling
+  const calculatePlayerContributions = useCallback(() => {
+    if (!puzzle) return [];
+
+    const contributions = new Map<string, number>();
+    let unattributed = 0;
+
+    for (const cell of puzzle.grid) {
+      if (cell.block) continue;
+      const k = `${cell.r},${cell.c}`;
+      const has = letters[k] && letters[k].trim() !== '';
+      if (!has) continue;
+      const uid = cellOwners[k];
+      if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
+      else unattributed += 1;
+    }
+
+    const { correct } = solvedPct;
+    const denom = Math.max(1, correct);
+    const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
+      const user = roster.find(u => u.id === userId);
+      const userName = user ? user.name : (userId === selfId ? name : userId);
+      const pct = Math.round((count / denom) * 100);
+      return { id: userId, name: userName, count, pct };
+    }).sort((a, b) => b.count - a.count);
+
+    if (unattributed > 0) {
+      contributionsList.push({
+        id: '__unattr__',
+        name: 'Unattributed',
+        count: unattributed,
+        pct: Math.round((unattributed / denom) * 100)
+      });
+    }
+
+    return contributionsList;
+  }, [puzzle, letters, cellOwners, solvedPct, roster, selfId, name]);
+
+  const logPuzzleSolve = useCallback((source: string, date: string) => {
+    try {
+      const epoch = epochRef.current ? String(epochRef.current) : '';
+      if (epoch && solveLoggedRef.current !== epoch) {
+        const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
+        const participants = roster.map(user => ({
+          id: user.id,
+          name: user.name
+        }));
+
+        const currentUserInRoster = participants.find(p => p.id === selfId);
+        if (!currentUserInRoster) {
+          participants.push({ id: selfId, name });
+        }
+
+        wsRef.current?.send(JSON.stringify({
+          type: 'solved',
+          solveId,
+          epoch,
+          source,
+          date,
+          seconds: timerElapsed,
+          name,
+          participants
+        }));
+
+        setSolvedDatesForMe(prev => {
+          const newMap = new Map(prev);
+          const solveType = participants.length > 1 ? 'friends' : 'solo';
+          newMap.set(date, solveType);
+          return newMap;
+        });
+
+        const puzzleMonth = date.slice(0, 7);
+        refreshMySolvesForMonth(source, puzzleMonth);
+        solveLoggedRef.current = epoch;
+      }
+    } catch (err) {
+      console.error('Failed to log solve:', err);
+    }
+  }, [roster, selfId, name, timerElapsed, refreshMySolvesForMonth]);
+
+  const playCompletionFanfare = useCallback((date: string) => {
+    if (!soundEnabled) return;
+
+    try {
+      let fanfareFile = '/fanfare.mp3';
+
+      if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
+        const puzzleDate = new Date(date + 'T00:00:00');
+        if (!isNaN(puzzleDate.getTime())) {
+          const dayOfWeek = puzzleDate.getDay();
+          const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
+          fanfareFile = `/fanfare${fanfareNumber}.mp3`;
+        }
+      }
+
+      const audio = new Audio(fanfareFile);
+      audio.volume = 0.7;
+      audio.play().catch(err => {
+        console.log('Audio playback failed:', err);
+        if (fanfareFile !== '/fanfare.mp3') {
+          try {
+            const fallbackAudio = new Audio('/fanfare.mp3');
+            fallbackAudio.volume = 0.7;
+            fallbackAudio.play().catch(() => { });
+          } catch {
+            // Ignore parsing errors
+          }
+        }
+      });
+    } catch (err) {
+      console.log('Audio creation failed:', err);
+    }
+  }, [soundEnabled]);
+
+  const handleCorrectCompletion = useCallback(() => {
+    if (hasUserInput) {
+      const contributionsList = calculatePlayerContributions();
+      setPlayerContributions(contributionsList);
+      setShowCompletionFeedback('correct');
+    }
+
+    pauseTimer();
+
+    if (hasUserInput) {
+      const source = currentPuzzleSource || puzzle?.source;
+      const date = currentPuzzleDate || puzzle?.publishDate;
+
+      if (!source || !date) {
+        console.error('Cannot log solve: missing authoritative puzzle metadata', {
+          currentPuzzleSource,
+          currentPuzzleDate,
+          puzzleSource: puzzle?.source,
+          puzzlePublishDate: puzzle?.publishDate
+        });
+        console.warn('Skipping solve logging due to missing puzzle metadata');
+      } else {
+        logPuzzleSolve(source, date);
+        playCompletionFanfare(date);
+      }
+    }
+  }, [hasUserInput, calculatePlayerContributions, pauseTimer, currentPuzzleSource, currentPuzzleDate, puzzle, logPuzzleSolve, playCompletionFanfare]);
 
   // Check for grid completion and show feedback
   useEffect(() => {
@@ -2424,138 +2660,9 @@ export default function App() {
     const isCurrentlyComplete = filled === total && total > 0;
 
     if (isCurrentlyComplete) {
-      // Grid is completely filled
       if (correct === total) {
-        // All correct - calculate player contributions and show success animation
-        if (hasUserInput) {
-          // Calculate player contributions
-          const contributions = new Map<string, number>();
-          // count only filled cells; any missing owner becomes "unattributed"
-          let unattributed = 0;
-          for (const cell of puzzle.grid) {
-            if (cell.block) continue;
-            const k = `${cell.r},${cell.c}`;
-            const has = letters[k] && letters[k].trim() !== '';
-            if (!has) continue;
-            const uid = cellOwners[k];
-            if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
-            else unattributed += 1;
-          }
-
-          // Convert to array with names and sort by contribution count
-          const denom = Math.max(1, correct); // avoid div0; correct == total here
-          const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
-            const user = roster.find(u => u.id === userId);
-            const userName = user ? user.name : (userId === selfId ? name : userId);
-            const pct = Math.round((count / denom) * 100);
-            return { id: userId, name: userName, count, pct };
-          }).sort((a, b) => b.count - a.count);
-          if (unattributed > 0) {
-            contributionsList.push({ id: '__unattr__', name: 'Unattributed', count: unattributed, pct: Math.round((unattributed / denom) * 100) });
-          }
-
-          setPlayerContributions(contributionsList);
-          setShowCompletionFeedback('correct');
-        }
-        pauseTimer(); // Pause timer when puzzle is successfully completed
-
-        // Log solve exactly once per epoch and play fanfare only if user has just entered input
-        if (hasUserInput) {
-          // Get puzzle date for both logging and fanfare selection - use authoritative room metadata
-          const source = currentPuzzleSource || puzzle.source;
-          const date = currentPuzzleDate || puzzle.publishDate;
-
-          // Validate that we have authoritative metadata before logging solve
-          if (!source || !date) {
-            console.error('Cannot log solve: missing authoritative puzzle metadata', {
-              currentPuzzleSource,
-              currentPuzzleDate,
-              puzzleSource: puzzle.source,
-              puzzlePublishDate: puzzle.publishDate
-            });
-            // Skip solve logging but continue with completion celebration
-            console.warn('Skipping solve logging due to missing puzzle metadata');
-          } else {
-
-            try {
-              const epoch = epochRef.current ? String(epochRef.current) : '';
-              if (epoch && solveLoggedRef.current !== epoch) {
-                // Generate deterministic solve ID based on epoch, source, and date (same for all participants)
-                const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
-                // Include all participants who were present during the solve
-                const participants = roster.map(user => ({
-                  id: user.id,
-                  name: user.name
-                }));
-                // Ensure the current user is included in participants
-                const currentUserInRoster = participants.find(p => p.id === selfId);
-                if (!currentUserInRoster) {
-                  participants.push({ id: selfId, name });
-                }
-                wsRef.current?.send(JSON.stringify({
-                  type: 'solved',
-                  solveId,
-                  epoch,
-                  source,
-                  date,
-                  seconds: timerElapsed,
-                  name,
-                  participants
-                }));
-                setSolvedDatesForMe(prev => {
-                  const newMap = new Map(prev);
-                  const solveType = participants.length > 1 ? 'friends' : 'solo';
-                  newMap.set(date, solveType);
-                  return newMap;
-                });
-                // Refresh calendar dots to show the newly completed puzzle
-                const puzzleMonth = date.slice(0, 7); // YYYY-MM
-                refreshMySolvesForMonth(source, puzzleMonth);
-                solveLoggedRef.current = epoch;
-              }
-            } catch (err) {
-              console.error('Failed to log solve:', err);
-            }
-
-            // Play fanfare audio based on day of week (if sound is enabled)
-            if (soundEnabled) {
-              try {
-                let fanfareFile = '/fanfare.mp3'; // default fallback
-
-                // Try to determine day of week from puzzle date
-                if (date && date.match(/^\d{4}-\d{2}-\d{2}$/)) {
-                  const puzzleDate = new Date(date + 'T00:00:00');
-                  if (!isNaN(puzzleDate.getTime())) {
-                    const dayOfWeek = puzzleDate.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
-                    // Map to fanfare files: Monday=1, Tuesday=2, ..., Sunday=7
-                    const fanfareNumber = dayOfWeek === 0 ? 7 : dayOfWeek;
-                    fanfareFile = `/fanfare${fanfareNumber}.mp3`;
-                  }
-                }
-
-                const audio = new Audio(fanfareFile);
-                audio.volume = 0.7; // Set volume to 70%
-                audio.play().catch(err => {
-                  console.log('Audio playback failed:', err);
-                  // Fallback to default fanfare if specific one fails
-                  if (fanfareFile !== '/fanfare.mp3') {
-                    try {
-                      const fallbackAudio = new Audio('/fanfare.mp3');
-                      fallbackAudio.volume = 0.7;
-                      fallbackAudio.play().catch(() => { });
-                    } catch { }
-                  }
-                });
-              } catch (err) {
-                console.log('Audio creation failed:', err);
-              }
-            }
-          }
-
-          // Win message will stay open until user taps it (no auto-close timer)
-        }
+        handleCorrectCompletion();
       } else {
-        // Some incorrect - only show error popup if transitioning from incomplete to complete
         if (!previouslyComplete) {
           setShowCompletionFeedback('incorrect');
           setTimeout(() => setShowCompletionFeedback(null), 2000);
@@ -2568,7 +2675,7 @@ export default function App() {
     }
 
     setLastCompletionCheck(currentLettersStr);
-  }, [solvedPct, letters, lastCompletionCheck, pauseTimer, timerElapsed, room, name, hasUserInput, puzzle, previouslyComplete]);
+  }, [solvedPct, letters, lastCompletionCheck, puzzle, previouslyComplete, handleCorrectCompletion]);
 
   const curClue = useMemo(() => puzzle && clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
@@ -2620,7 +2727,9 @@ export default function App() {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name: finalName, color, ts: Date.now() } }));
       }
-    } catch { }
+    } catch {
+      // Ignore fetch errors
+    }
   };
 
   const onLoadPuz = async (file: File) => {
@@ -2734,7 +2843,7 @@ export default function App() {
       setShowFetchPuzzleDialog(false);
       setSelectedSource("");
       setSelectedDate("");
-    } catch (error) {
+    } catch {
       alert("Failed to download puzzle. Please check your selection and try again.");
     } finally {
       setIsDownloading(false);
@@ -2758,7 +2867,13 @@ export default function App() {
     );
   } else {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0">
+      <div
+        className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        onTouchCancel={(e) => e.stopPropagation()}
+      >
         <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
           <header className="flex items-center justify-between gap-4 pb-4">
             <div className="flex items-center gap-3">
@@ -3189,7 +3304,7 @@ export default function App() {
                                 <div className="mt-4 p-3 bg-green-100/50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-700">
                                   <div className="text-sm font-medium text-green-950 dark:text-green-200 mb-2">Team Effort!</div>
                                   <div className="space-y-1">
-                                    {playerContributions.map((player, _index) => (
+                                    {playerContributions.map((player) => (
                                       <div key={player.id} className="flex justify-between items-center text-sm">
                                         <span className="text-green-950 dark:text-green-300">{player.name}</span>
                                         <span className="font-medium text-green-950 dark:text-green-200">{player.count} cells ({player.pct}%)</span>
@@ -3472,7 +3587,6 @@ export default function App() {
 
                           // Clear unread messages when opening chat
                           if (newChatOpen) {
-                            setHasUnreadMessages(false);
                             // Scroll to bottom after opening
                             setTimeout(() => {
                               window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
@@ -3484,13 +3598,10 @@ export default function App() {
                             }, 100);
                           }
                         }}
-                        className={`ml-0 h-8 px-2 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'ring-2 ring-blue-500 bg-blue-50 border-blue-300' : ''}`}
+                        className={`ml-0 h-8 px-2`}
                       >
-                        <MessageSquare className={`h-4 w-4 ${hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator ? 'text-blue-600' : ''}`} />
+                        <MessageSquare className={`h-4 w-4`} />
                         {isMobileChatOpen ? " Hide" : ""}
-                        {hasUnreadMessages && !isMobileChatOpen && showUnreadIndicator && (
-                          <span className="ml-1 h-2 w-2 bg-blue-500 rounded-full animate-pulse" />
-                        )}
                       </Button>
 
                       {/* Player names */}
@@ -4154,15 +4265,48 @@ function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onTy
                 // Apply thin grid lines using the centralized styling to all cells
                 ...gridLineStyles
               }}
-              onClick={() => !cell.block && handleCellClick(cell.r, cell.c)}
-              onTouchStart={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
-              onTouchMove={handleLongPressMove}
-              onTouchEnd={handleLongPressEnd}
-              onTouchCancel={handleLongPressEnd}
-              onMouseDown={(e) => !cell.block && handleLongPressStart(cell.r, cell.c, e)}
-              onMouseMove={handleLongPressMove}
-              onMouseUp={handleLongPressEnd}
-              onMouseLeave={handleLongPressEnd}>
+              onClick={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleCellClick(cell.r, cell.c);
+                }
+              }}
+              onTouchStart={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleLongPressStart(cell.r, cell.c, e);
+                }
+              }}
+              onTouchMove={(e) => {
+                e.stopPropagation();
+                handleLongPressMove(e);
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onTouchCancel={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onMouseDown={(e) => {
+                if (!cell.block) {
+                  e.stopPropagation();
+                  handleLongPressStart(cell.r, cell.c, e);
+                }
+              }}
+              onMouseMove={(e) => {
+                e.stopPropagation();
+                handleLongPressMove(e);
+              }}
+              onMouseUp={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}
+              onMouseLeave={(e) => {
+                e.stopPropagation();
+                handleLongPressEnd();
+              }}>
               {!cell.block && (
                 <>
                   {/* Use invisible input on mobile, regular input on desktop */}
@@ -4389,17 +4533,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('...');
+                    triggerHapticFeedback('light');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('light');
                     onRebus?.();
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('...');
+                    triggerHapticFeedback('light');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4408,8 +4556,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === '...' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === '...' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   <span className="text-2xl select-none">...</span>
@@ -4422,17 +4570,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="flex-1 h-14 text-xl font-medium min-w-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(key);
+                    triggerHapticFeedback('light');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('light');
                     onKeyInput(key);
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(key);
+                    triggerHapticFeedback('light');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4441,8 +4593,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === key ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === key ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   {key}
@@ -4454,17 +4606,21 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                   className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none p-0 m-0"
                   onTouchStart={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('⌫');
+                    triggerHapticFeedback('medium');
                   }}
                   onTouchEnd={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey(null);
-                    triggerHapticFeedback('medium');
                     onBackspace();
                   }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPressedKey('⌫');
+                    triggerHapticFeedback('medium');
                   }}
                   onMouseUp={() => {
                     setPressedKey(null);
@@ -4473,8 +4629,8 @@ function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, on
                     setPressedKey(null);
                   }}
                   style={{
-                    transform: pressedKey === '⌫' ? 'translateY(-8px) scale(1.1)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.1s ease-out'
+                    transform: pressedKey === '⌫' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+                    transition: 'transform 0.05s ease-out'
                   }}
                 >
                   ⌫
@@ -4500,7 +4656,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }: { puzzle: Puzzle; dir: 
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText((puzzle.clues as any)[dir][s.num])}</span>
+              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText(puzzle.clues[dir][s.num])}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
@@ -4578,7 +4734,7 @@ function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
   const { cols, grid, clues } = p; if (grid[idx(r, c, cols)].block) return null;
   let rr = r, cc = c; if (dir === "across") { while (cc - 1 >= 0 && !grid[idx(r, cc - 1, cols)].block) cc--; } else { while (rr - 1 >= 0 && !grid[idx(rr - 1, c, cols)].block) rr--; }
   const n = grid[idx(rr, cc, cols)].num; if (!n) return null;
-  return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: (clues as any)[dir][n], r: rr, c: cc, dir: dir, num: n };
+  return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: clues[dir][n], r: rr, c: cc, dir: dir, num: n };
 }
 
 function isSameCell(a: { r: number; c: number }, b: { r: number; c: number }) { return a.r === b.r && a.c === b.c; }
@@ -4901,22 +5057,79 @@ function CalendarMini({
     const dt = new Date(y, m - 2, 1);
     onMonthChange(dt.toISOString().slice(0, 7));
   };
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const tomorrowMonth = tomorrow.toISOString().slice(0, 7);
+
   const nextMonth = () => {
     const dt = new Date(y, m, 1);
+    const targetMonth = dt.toISOString().slice(0, 7);
+    if (targetMonth <= tomorrowMonth) {
+      onMonthChange(targetMonth);
+    }
+  };
+  const prevYear = () => {
+    const dt = new Date(y - 1, m - 1, 1);
     onMonthChange(dt.toISOString().slice(0, 7));
+  };
+  const nextYear = () => {
+    const dt = new Date(y + 1, m - 1, 1);
+    const targetMonth = dt.toISOString().slice(0, 7);
+    if (targetMonth <= tomorrowMonth) {
+      onMonthChange(targetMonth);
+    } else {
+      // If advancing by year would overshoot, go to current month
+      onMonthChange(tomorrowMonth);
+    }
+  };
+
+  // Check if navigation buttons should be enabled
+  const canGoNextMonth = new Date(y, m, 1).toISOString().slice(0, 7) <= tomorrowMonth;
+  const goToCurrentMonth = () => {
+    const today = new Date();
+    const currentMonth = today.toISOString().slice(0, 7);
+    onMonthChange(currentMonth);
   };
   return (
     <div className="mt-3 rounded-md border">
       <div className="flex items-center justify-between px-3 py-2 text-sm">
-        <button className="px-2 py-1 border rounded" onClick={prevMonth}>‹</button>
-        <div className="font-medium">{first.toLocaleString(undefined, { month: 'long', year: 'numeric' })}</div>
-        <button className="px-2 py-1 border rounded" onClick={nextMonth}>›</button>
+        <div className="flex items-center gap-1">
+          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevMonth}>‹</button>
+          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevYear}>‹‹</button>
+        </div>
+        <button
+          className="font-medium hover:bg-accent hover:text-accent-foreground px-2 py-1 rounded transition-colors cursor-pointer flex flex-col items-center"
+          onClick={goToCurrentMonth}
+          title="Go to current month"
+        >
+          <div className="text-base font-semibold">{first.toLocaleString(undefined, { month: 'long' })}</div>
+          <div className="text-xs text-muted-foreground">{first.getFullYear()}</div>
+        </button>
+        <div className="flex items-center gap-1">
+          <button
+            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
+              }`}
+            onClick={canGoNextMonth ? nextYear : undefined}
+            disabled={!canGoNextMonth}
+          >
+            ››
+          </button>
+          <button
+            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
+              }`}
+            onClick={canGoNextMonth ? nextMonth : undefined}
+            disabled={!canGoNextMonth}
+          >
+            ›
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-7 gap-1 px-3 pb-2 text-xs text-muted-foreground">
         {header.map(h => <div key={h} className="text-center">{h}</div>)}
       </div>
-      <div className="grid grid-cols-7 gap-1 px-3 pb-3">
-        {weeks.flat().map((d, i) => {
+      <div className="grid grid-cols-7 gap-1 px-3 pb-3 min-h-[192px]">
+        {Array.from({ length: 42 }, (_, i) => {
+          const d = weeks.flat()[i];
           const dateStr = d ? `${month}-${String(d).padStart(2, '0')}` : '';
           const fetched = d ? fetchedDates.has(dateStr) : false;
           const started = d ? startedDatesForMe.has(dateStr) : false;
@@ -4981,7 +5194,7 @@ function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
     (async () => {
       try {
         const j = await fetchJSON('/api/solves');
-        setRows((j.solves || []).map((r: any) => ({ source: r.source, date: r.date, seconds: r.seconds, name: r.name || '' })));
+        setRows((j.solves || []).map((r: { source: string; date: string; seconds: number; name?: string }) => ({ source: r.source, date: r.date, seconds: r.seconds, name: r.name || '' })));
       } catch {
         setRows([]);
       }
@@ -5335,25 +5548,9 @@ function QuickAction({ position, onEmojiSelect, onClose }: {
 // Clue list order is Across (reading order) then Down (reading order).
 // ─────────────────────────────────────────────────────────────────────────────
 
-function parsePuz(buf: ArrayBuffer): Puzzle {
-  const bytes = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  const dec = new TextDecoder("latin1");
-
-  // helper: does an extra section start at `off`?
-  const looksLikeExtraAt = (off: number) => {
-    if (off + 8 > bytes.length) return false;
-    for (let i = 0; i < 4; i++) {
-      const b = bytes[off + i];
-      if (b < 0x41 || b > 0x5A) return false; // A–Z only
-    }
-    const len = dv.getUint16(off + 4, true);
-    const end = off + 8 + len;
-    return end <= bytes.length; // payload fits
-  };
-
-  // Basic header sanity
-  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/\x00.*/s, "");
+// Helper functions for parsePuz to reduce cognitive complexity
+function validatePuzHeader(bytes: Uint8Array, dv: DataView, dec: TextDecoder) {
+  const magic = dec.decode(bytes.subarray(0x02, 0x0E)).replace(/[\0].*/s, "");
   if (magic !== "ACROSS&DOWN") {
     throw new Error("Not a .puz file (missing ACROSS&DOWN)");
   }
@@ -5364,17 +5561,12 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
 
   if (!rows || !cols) throw new Error("Invalid .puz dimensions");
 
-  // Read solution + state boards
-  let off = 0x34;
-  const boardLen = rows * cols;
+  return { cols, rows, nClues };
+}
 
-  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
-  off += boardLen;
+function readPuzStrings(bytes: Uint8Array, dec: TextDecoder, startOffset: number, nClues: number) {
+  let off = startOffset;
 
-  // Player state exists but is irrelevant for parsing shape/meta; skip it.
-  off += boardLen;
-
-  // Read the NUL-terminated strings: title, author, copyright, clues..., notes
   const readCString = (): string => {
     let end = off;
     while (end < bytes.length && bytes[end] !== 0x00) end++;
@@ -5390,59 +5582,36 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   const clueStrings: string[] = [];
   for (let i = 0; i < nClues; i++) clueStrings.push(readCString());
 
-  let notes = "";
-  if (bytes[off] === 0x00) {
-    // explicit empty notepad present
-    off += 1;
-  } else if (!looksLikeExtraAt(off)) {
-    // real notepad string present
-    notes = readCString();
-  } // else: notepad omitted entirely; leave notes = ""
+  return { title, author, copyright, clueStrings, offset: off, readCString };
+}
 
-  // Build initial grid from solution string ('.' = block)
-  const grid: Cell[] = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ch = solStr[r * cols + c];
-      const block = ch === ".";
-      grid.push({ r, c, block, sol: block ? undefined : ch });
-    }
-  }
-
-  // Assign numbers now; we'll map clues after extras are parsed (for robustness)
-  const numbered = numberGrid(grid, rows, cols);
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Extra sections (GRBS/RTBL/GEXT/LTIM/RUSR …)
-  // Each section = 4-char tag, uint16 length, uint16 checksum, `length` bytes, NUL
-  // ───────────────────────────────────────────────────────────────────────────
+function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, startOffset: number, boardLen: number) {
+  let off = startOffset;
   type RebusTable = Record<number, string>;
-  let rebusIndexBoard: Uint8Array | null = null; // GRBS
-  const rebusTable: RebusTable = {};               // RTBL
-  let gext: Uint8Array | null = null;            // GEXT
+  let rebusIndexBoard: Uint8Array | null = null;
+  const rebusTable: RebusTable = {};
+  let gext: Uint8Array | null = null;
 
   const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
 
   while (off + 8 <= bytes.length) {
     const tag = dec.decode(bytes.subarray(off, off + 4));
-    if (!likelyTag(tag)) break; // no more sections
+    if (!likelyTag(tag)) break;
     off += 4;
 
     const len = dv.getUint16(off, true); off += 2;
-    /* const cksum = */ dv.getUint16(off, true); off += 2; // checksum not enforced here
+    dv.getUint16(off, true); off += 2; // checksum not enforced
 
-    if (off + len > bytes.length) break; // corrupt/EOF guard
+    if (off + len > bytes.length) break;
     const data = bytes.subarray(off, off + len);
     off += len;
 
     // Consume trailing NUL if present (spec says data is NUL-terminated)
     if (off < bytes.length && bytes[off] === 0x00) off += 1;
 
-    if (tag === "GRBS") {
-      // One byte per cell: 0 = not rebus; 1+n => use RTBL key n
-      if (data.length === boardLen) rebusIndexBoard = new Uint8Array(data);
+    if (tag === "GRBS" && data.length === boardLen) {
+      rebusIndexBoard = new Uint8Array(data);
     } else if (tag === "RTBL") {
-      // ASCII like " 0:HEART; 1:DIAMOND;17:CLUB;23:SPADE;"
       const s = dec.decode(data);
       const parts = s.split(";").map((p) => p.trim()).filter(Boolean);
       for (const part of parts) {
@@ -5451,37 +5620,32 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
         const key = parseInt(kRaw.trim(), 10);
         if (!Number.isNaN(key)) rebusTable[key] = val;
       }
-    } else if (tag === "GEXT") {
-      // One byte per cell: 0x80 = circled (0x40 given, 0x20/0x10 incorrect markers)
-      if (data.length === boardLen) gext = new Uint8Array(data);
-    } else {
-      // LTIM/RUSR/… ignored by this app
+    } else if (tag === "GEXT" && data.length === boardLen) {
+      gext = new Uint8Array(data);
     }
   }
 
-  // Apply circles from GEXT (treat 0x80 and 0x40 as "circle")
+  return { rebusIndexBoard, rebusTable, gext };
+}
+
+function applyCirclesAndRebus(numbered: Cell[], rebusIndexBoard: Uint8Array | null, rebusTable: Record<number, string>, gext: Uint8Array | null, cols: number, boardLen: number) {
   const circleMap: Record<string, true> = {};
-  console.log('GEXT data available:', !!gext, 'length:', gext?.length);
+
+  // Apply circles from GEXT
   if (gext) {
     const CIRCLE_MASK = 0x80 | 0x40;
-    console.log('Checking GEXT data for circles, boardLen:', boardLen);
     for (let i = 0; i < boardLen; i++) {
       const gextValue = gext[i];
       if ((gextValue & CIRCLE_MASK) !== 0) {
         const r = Math.floor(i / cols);
         const c = i % cols;
-        const cell = numbered[i] as any;
-        cell.circled = true;   // your original name
-        // cell.circle = true;   // compatibility alias some UIs expect
+        numbered[i].circled = true;
         circleMap[`${r},${c}`] = true;
-        console.log('Found circled cell at', r, c, 'GEXT value:', gextValue.toString(16));
       }
     }
-    console.log('Total circled cells found:', Object.keys(circleMap).length);
   }
 
-  // Apply rebus mapping from GRBS+RTBL to cells and expose the table on puzzle
-  // GRBS byte value v: 0 => no rebus; v >= 1 => use RTBL key (v - 1)
+  // Apply rebus mapping
   if (rebusIndexBoard) {
     for (let i = 0; i < boardLen; i++) {
       const v = rebusIndexBoard[i];
@@ -5489,15 +5653,16 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
         const key = v - 1;
         const text = rebusTable[key];
         if (text) {
-          numbered[i].rebus = text; // full multi-char solution for that cell
-          // Keep `sol` as the first letter; AcrossLite does this too.
+          numbered[i].rebus = text;
         }
       }
     }
   }
 
-  // Build Across/Down clue maps from the clueStrings list.
-  // Order: Numerical order with Across before Down when numbers are the same.
+  return circleMap;
+}
+
+function buildClueMap(numbered: Cell[], rows: number, cols: number, clueStrings: string[]) {
   const across: Record<number, string> = {};
   const down: Record<number, string> = {};
   const startsAcross: Array<{ num: number; r: number; c: number }> = [];
@@ -5507,6 +5672,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     ? true
     : numbered[r * cols + c].block;
 
+  // Find clue starts
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
@@ -5521,7 +5687,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     }
   }
 
-  // Sort both arrays by number
+  // Sort and assign clues
   startsAcross.sort((a, b) => a.num - b.num);
   startsDown.sort((a, b) => a.num - b.num);
 
@@ -5544,8 +5710,69 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     }
   }
 
-  // Final puzzle object
-  const puzzle: Puzzle = {
+  return { across, down };
+}
+
+function parsePuz(buf: ArrayBuffer): Puzzle {
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const dec = new TextDecoder("latin1");
+
+  // Helper for checking extra sections
+  const looksLikeExtraAt = (off: number) => {
+    if (off + 8 > bytes.length) return false;
+    for (let i = 0; i < 4; i++) {
+      const b = bytes[off + i];
+      if (b < 0x41 || b > 0x5A) return false;
+    }
+    const len = dv.getUint16(off + 4, true);
+    const end = off + 8 + len;
+    return end <= bytes.length;
+  };
+
+  // Validate header and get dimensions
+  const { cols, rows, nClues } = validatePuzHeader(bytes, dv, dec);
+  const boardLen = rows * cols;
+
+  // Read solution board
+  let off = 0x34;
+  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+  off += boardLen * 2; // skip solution and state boards
+
+  // Read strings
+  const { title, author, copyright, clueStrings, offset: newOffset, readCString } = readPuzStrings(bytes, dec, off, nClues);
+  off = newOffset;
+
+  // Handle notes
+  let notes = "";
+  if (bytes[off] === 0x00) {
+    off += 1;
+  } else if (!looksLikeExtraAt(off)) {
+    notes = readCString();
+  }
+
+  // Build initial grid
+  const grid: Cell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = solStr[r * cols + c];
+      const block = ch === ".";
+      grid.push({ r, c, block, sol: block ? undefined : ch });
+    }
+  }
+
+  const numbered = numberGrid(grid, rows, cols);
+
+  // Parse extra sections
+  const { rebusIndexBoard, rebusTable, gext } = parseExtraSections(bytes, dv, dec, off, boardLen);
+
+  // Apply circles and rebus
+  const circleMap = applyCirclesAndRebus(numbered, rebusIndexBoard, rebusTable, gext, cols, boardLen);
+
+  // Build clue maps
+  const { across, down } = buildClueMap(numbered, rows, cols, clueStrings);
+
+  return {
     title,
     author,
     copyright,
@@ -5555,16 +5782,14 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
     clues: { across, down },
     notes: notes || undefined,
     rebuses: Object.keys(rebusTable).length ? rebusTable : undefined,
-    circles: Object.keys(circleMap).length ? circleMap : undefined, // JSON-safe
+    circles: Object.keys(circleMap).length ? circleMap : undefined,
   };
-
-  return puzzle;
 }
 
 // ──────────────────────────────────────────────────────────────────────────
 // Self-tests (run in dev only). These are quick sanity checks and do not affect runtime.
 try {
-  const mode = (import.meta as any)?.env?.MODE || "development";
+  const mode = import.meta.env?.MODE || "development";
   if (typeof window !== "undefined" && mode !== "production") {
     console.groupCollapsed("[crossword] self-tests");
     console.assert(isSameCell({ r: 1, c: 2 }, { r: 1, c: 2 }) === true, "isSameCell equal");

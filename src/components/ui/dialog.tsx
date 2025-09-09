@@ -33,8 +33,8 @@ function Dialog({ open, onOpenChange, children }: DialogProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Backdrop */}
-      <div 
-        className="fixed inset-0 bg-black/50" 
+      <div
+        className="fixed inset-0 bg-black/50"
         onClick={() => onOpenChange(false)}
       />
       {/* Dialog content */}
@@ -48,7 +48,7 @@ function Dialog({ open, onOpenChange, children }: DialogProps) {
 function DialogContent({ className, children }: DialogContentProps) {
   return (
     <div className={cn(
-      "bg-background border rounded-lg shadow-lg p-6 w-full max-w-md mx-4",
+      "bg-background border rounded-lg shadow-lg p-4 w-full max-w-sm mx-2",
       className
     )}>
       {children}

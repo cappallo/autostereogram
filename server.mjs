@@ -241,14 +241,14 @@ const wss = new WebSocketServer({ server });
 // invisible to app-level 'message' handlers and won't affect client idle detection.
 const WS_PING_INTERVAL_MS = Number(process.env.WS_PING_INTERVAL_MS || 25000);
 const __wsHeartbeat = setInterval(() => {
-  for (const ws of wss.clients) {
-    if (ws.isAlive === false) {
-      try { ws.terminate(); } catch {}
-      continue;
+    for (const ws of wss.clients) {
+        if (ws.isAlive === false) {
+            try { ws.terminate(); } catch { }
+            continue;
+        }
+        ws.isAlive = false;
+        try { ws.ping(); } catch { try { ws.terminate(); } catch { } }
     }
-    ws.isAlive = false;
-    try { ws.ping(); } catch { try { ws.terminate(); } catch {} }
-  }
 }, WS_PING_INTERVAL_MS);
 wss.on('close', () => clearInterval(__wsHeartbeat));
 
@@ -1093,307 +1093,245 @@ function commitOp(roomId, type, payload, userId, opId) {
     return tx();
 }
 
-// HTTP request handler
-server.on('request', async (req, res) => {
-    const parsedUrl = url.parse(req.url, true);
+// server.mjs — HTTP router refactor (drop-in)
 
-    // Enable CORS
+// ---------- tiny helpers ----------
+const toURL = (req) => new URL(req.url, 'http://local'); // base ignored
+const send = (res, status, headers, body) => {
+    res.writeHead(status, headers);
+    res.end(body);
+};
+const sendJSON = (res, status, obj) =>
+    send(res, status, { 'Content-Type': 'application/json' }, JSON.stringify(obj));
+const sendText = (res, status, text) =>
+    send(res, status, { 'Content-Type': 'text/plain' }, text);
+const sendBytes = (res, bufLike) => {
+    const buf = bufLike instanceof ArrayBuffer ? Buffer.from(bufLike) : bufLike;
+    send(res, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length }, buf);
+};
+const readBody = (req) =>
+    new Promise((resolve, reject) => {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        req.on('end', () => resolve(b));
+        req.on('error', reject);
+    });
+const readJSON = async (req) => {
+    const raw = await readBody(req);
+    try { return JSON.parse(raw); } catch { return null; }
+};
+
+const applyCORS = (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(200); res.end(); return true; }
+    return false;
+};
 
-    if (req.method === 'OPTIONS') {
-        res.writeHead(200);
-        res.end();
-        return;
+const getClientIP = (req) => {
+    let ip = req.connection?.remoteAddress ||
+        req.socket?.remoteAddress ||
+        req.connection?.socket?.remoteAddress || null;
+    if (ip && ip.startsWith('::ffff:')) ip = ip.slice(7);
+    if (!ip || ip === '127.0.0.1' || ip === '::1') ip = '127.0.0.1';
+    return ip;
+};
+
+// ---------- route handlers ----------
+// POST /api/download-puzzle
+async function postDownloadPuzzle(req, res, query) {
+    const body = await readJSON(req);
+    if (!body) return sendJSON(res, 400, { error: 'Invalid request body' });
+    const { source, date } = body;
+
+    const cached = getCachedPuzzle(source, date);
+    if (cached) {
+        logger.info('cache', `Serving cached puzzle: ${source} ${date}`);
+        return sendBytes(res, cached);
     }
 
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/download-puzzle') {
-        let body = '';
-        req.on('data', chunk => {
-            body += chunk.toString();
-        });
+    try {
+        const data = await downloadPuzzleWithXwordDl(source, date);
+        return sendBytes(res, data);
+    } catch (downloadError) {
+        // best-effort marker for calendar dots
+        try {
+            db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`)
+                .run(randomUUID(), String(source), String(date), Date.now());
+        } catch { }
+        return sendJSON(res, 500, { error: downloadError.message });
+    }
+}
 
-        req.on('end', async () => {
-            try {
-                const { source, date } = JSON.parse(body);
+// GET /api/room-for-ip
+async function getRoomForIP(req, res) {
+    try {
+        const ip = getClientIP(req);
+        const room = roomNameForIP(ip);
+        return sendJSON(res, 200, { room, ip });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
+    }
+}
 
-                // Check cache first
-                const cachedPuzzle = getCachedPuzzle(source, date);
-                if (cachedPuzzle) {
-                    logger.info('cache', `Serving cached puzzle: ${source} ${date}`);
-                    const contentLength = cachedPuzzle.byteLength || cachedPuzzle.length;
+// GET /api/solves
+async function getSolves(req, res, query) {
+    try {
+        const { user_id, source, month } = Object.fromEntries(query);
+        const where = [];
+        const params = [];
+        if (user_id) { where.push(`json_extract(participants_ids, '$') LIKE '%' || ? || '%'`); params.push(String(user_id)); }
+        if (source) { where.push(`source = ?`); params.push(String(source)); }
+        if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
 
-                    res.writeHead(200, {
-                        'Content-Type': 'application/octet-stream',
-                        'Content-Length': contentLength
-                    });
+        const sql = `
+      SELECT solve_id as id, room_id, epoch, source, date, seconds, at, participants_ids
+      FROM solves
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY at DESC
+      LIMIT 1000`;
+        const rows = db.prepare(sql).all(...params);
 
-                    // Convert ArrayBuffer to Buffer for res.end()
-                    const responseBuffer = cachedPuzzle instanceof ArrayBuffer ?
-                        Buffer.from(cachedPuzzle) : cachedPuzzle;
-                    res.end(responseBuffer);
-
-                    return;
-                }
-
-                // Use shared download function
+        const processed = await Promise.all(rows.map(async (row) => {
+            let participants = null;
+            if (row.participants_ids) {
                 try {
-                    const puzzleData = await downloadPuzzleWithXwordDl(source, date);
-
-                    res.writeHead(200, {
-                        'Content-Type': 'application/octet-stream',
-                        'Content-Length': puzzleData.length
-                    });
-                    res.end(puzzleData);
-                } catch (downloadError) {
-                    // Best-effort: mark this date/source as "fetched" for calendar dots
-                    try {
-                        db.prepare(`INSERT INTO fetches(id, source, date, at)
-                                  VALUES(?,?,?,?)`)
-                            .run(randomUUID(), String(source), String(date), Date.now());
-                    } catch { }
-
-                    res.writeHead(500, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({
-                        error: downloadError.message
-                    }));
+                    const ids = JSON.parse(row.participants_ids);
+                    participants = await Promise.all(ids.map(async (id) => ({
+                        id,
+                        name: (await loadUserDisplayName(id)) || 'Unknown User'
+                    })));
+                } catch (e) {
+                    console.warn(`Failed to parse participants_ids for solve ${row.id}:`, e);
                 }
-
-            } catch (error) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: 'Invalid request body' }));
             }
-        });
+            const first = participants?.[0];
+            return { ...row, user_id: first?.id || null, name: first?.name || 'Unknown User', participants };
+        }));
 
-        return;
+        return sendJSON(res, 200, { solves: processed });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Get room name based on IP address ----
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/room-for-ip') {
-        try {
-            // Get client IP address, handling proxies
-            let clientIP = req.connection.remoteAddress ||
-                req.socket.remoteAddress ||
-                (req.connection.socket ? req.connection.socket.remoteAddress : null);
-
-            // Handle IPv6-mapped IPv4 addresses
-            if (clientIP && clientIP.startsWith('::ffff:')) {
-                clientIP = clientIP.substring(7);
-            }
-
-            // Fallback for localhost/development
-            if (!clientIP || clientIP === '127.0.0.1' || clientIP === '::1') {
-                clientIP = '127.0.0.1';
-            }
-
-            const roomName = roomNameForIP(clientIP);
-
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ room: roomName, ip: clientIP }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+// GET /api/fetches
+async function getFetches(req, res, query) {
+    try {
+        const { source, month } = Object.fromEntries(query);
+        const where = [];
+        const params = [];
+        if (source) { where.push(`source = ?`); params.push(String(source)); }
+        if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
+        const sql = `
+      SELECT source, date, at
+      FROM fetches
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY date DESC
+      LIMIT 1000`;
+        const rows = db.prepare(sql).all(...params);
+        return sendJSON(res, 200, { fetches: rows });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Stats: list solves (optionally filtered) ----
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/solves') {
-        try {
-            const { user_id, source, month } = parsedUrl.query || {};
-            const where = [];
-            const params = [];
-
-            // For user_id filtering, we need to check if the user is in participants_ids
-            if (user_id) {
-                where.push(`json_extract(participants_ids, '$') LIKE '%' || ? || '%'`);
-                params.push(String(user_id));
-            }
-            if (source) { where.push(`source = ?`); params.push(String(source)); }
-            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
-
-            const sql = `
-              SELECT solve_id as id, room_id, epoch, source, date, seconds, at, participants_ids
-              FROM solves
-              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-              ORDER BY at DESC
-              LIMIT 1000`;
-            const rows = db.prepare(sql).all(...params);
-
-            // Reconstruct participants with names from users table
-            const processedRows = await Promise.all(rows.map(async row => {
-                let participants = null;
-                if (row.participants_ids) {
-                    try {
-                        const participantIds = JSON.parse(row.participants_ids);
-                        participants = await Promise.all(participantIds.map(async id => {
-                            const displayName = await loadUserDisplayName(id);
-                            return {
-                                id,
-                                name: displayName || 'Unknown User'
-                            };
-                        }));
-                    } catch (e) {
-                        console.warn(`Failed to parse participants_ids for solve ${row.id}:`, e);
-                        participants = null;
-                    }
-                }
-
-                // For backward compatibility, include user_id and name from first participant
-                const firstParticipant = participants && participants[0];
-                return {
-                    ...row,
-                    user_id: firstParticipant?.id || null,
-                    name: firstParticipant?.name || 'Unknown User',
-                    participants
-                };
-            }));
-
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ solves: processedRows }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+// GET /api/started
+async function getStarted(req, res, query) {
+    try {
+        const { user_id, source, month } = Object.fromEntries(query);
+        const where = [];
+        const params = [];
+        if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
+        if (source) { where.push(`source = ?`); params.push(String(source)); }
+        if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
+        const sql = `
+      SELECT user_id, source, date, at
+      FROM started
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY date DESC
+      LIMIT 1000`;
+        const rows = db.prepare(sql).all(...params);
+        return sendJSON(res, 200, { started: rows });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Fetched markers for calendar dots ----
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/fetches') {
-        try {
-            const { source, month } = parsedUrl.query || {};
-            const where = [];
-            const params = [];
-            if (source) { where.push(`source = ?`); params.push(String(source)); }
-            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
-            const sql = `
-              SELECT source, date, at
-              FROM fetches
-              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-              ORDER BY date DESC
-              LIMIT 1000`;
-            const rows = db.prepare(sql).all(...params);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ fetches: rows }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+// POST /api/started
+async function postStarted(req, res) {
+    try {
+        const body = await readJSON(req);
+        if (!body) return sendJSON(res, 400, { error: 'Invalid JSON' });
+        const { user_id, source, date } = body;
+        if (!user_id || !source || !date) return sendJSON(res, 400, { error: 'Missing required fields' });
+
+        db.prepare(`INSERT OR IGNORE INTO started(id, user_id, source, date, at) VALUES(?,?,?,?,?)`)
+            .run(randomUUID(), String(user_id), String(source), String(date), Date.now());
+
+        return sendJSON(res, 200, { success: true });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Started markers for calendar dots ----
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/started') {
-        try {
-            const { user_id, source, month } = parsedUrl.query || {};
-            const where = [];
-            const params = [];
-            if (user_id) { where.push(`user_id = ?`); params.push(String(user_id)); }
-            if (source) { where.push(`source = ?`); params.push(String(source)); }
-            if (month) { where.push(`substr(date,1,7) = ?`); params.push(String(month)); }
-            const sql = `
-              SELECT user_id, source, date, at
-              FROM started
-              ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-              ORDER BY date DESC
-              LIMIT 1000`;
-            const rows = db.prepare(sql).all(...params);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ started: rows }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+// GET /api/user
+async function getUser(req, res, query) {
+    try {
+        const { user_id } = Object.fromEntries(query);
+        if (!user_id) return sendJSON(res, 400, { error: 'Missing user_id parameter' });
+        const displayName = await loadUserDisplayName(String(user_id));
+        return sendJSON(res, 200, { user_id: String(user_id), display_name: displayName });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Record when user starts a puzzle ----
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/started') {
-        try {
-            let body = '';
-            req.on('data', chunk => { body += chunk; });
-            req.on('end', () => {
-                try {
-                    const { user_id, source, date } = JSON.parse(body);
-                    if (!user_id || !source || !date) {
-                        res.writeHead(400, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ error: 'Missing required fields' }));
-                        return;
-                    }
+// POST /api/user
+async function postUser(req, res) {
+    try {
+        const body = await readJSON(req);
+        if (!body) return sendJSON(res, 400, { error: 'Invalid JSON' });
+        const { user_id, display_name } = body;
+        if (!user_id || !display_name) return sendJSON(res, 400, { error: 'Missing required fields' });
 
-                    // Insert or ignore if already exists
-                    const id = randomUUID();
-                    db.prepare(`INSERT OR IGNORE INTO started(id, user_id, source, date, at)
-                               VALUES(?,?,?,?,?)`)
-                        .run(id, String(user_id), String(source), String(date), Date.now());
-
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: true }));
-                } catch (parseError) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ error: 'Invalid JSON' }));
-                }
-            });
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+        await saveUserDisplayName(String(user_id), String(display_name));
+        return sendJSON(res, 200, { success: true });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
+}
 
-    // ---- Get user display name ----
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/user') {
-        try {
-            const { user_id } = parsedUrl.query || {};
-            if (!user_id) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: 'Missing user_id parameter' }));
-                return;
-            }
+// ---------- tiny router ----------
+const ROUTES = new Map([
+    ['POST /api/download-puzzle', postDownloadPuzzle],
+    ['GET  /api/room-for-ip', getRoomForIP],
+    ['GET  /api/solves', getSolves],
+    ['GET  /api/fetches', getFetches],
+    ['GET  /api/started', getStarted],
+    ['POST /api/started', postStarted],
+    ['GET  /api/user', getUser],
+    ['POST /api/user', postUser],
+]);
 
-            const displayName = await loadUserDisplayName(String(user_id));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ user_id: String(user_id), display_name: displayName }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
+server.on('request', async (req, res) => {
+    if (applyCORS(req, res)) return;
+
+    const { pathname, searchParams } = toURL(req);
+    // Normalize to the exact keys we registered: pad method to 4 chars ("GET ", "POST")
+    const key = `${req.method.padEnd(4, ' ')} ${pathname}`;
+    const handler = ROUTES.get(key);
+
+    if (!handler) return sendText(res, 404, 'Not Found');
+
+    try {
+        await handler(req, res, searchParams);
+    } catch (e) {
+        sendJSON(res, 500, { error: String(e?.message || e) });
     }
-
-    // ---- Save user display name ----
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/user') {
-        try {
-            let body = '';
-            req.on('data', chunk => { body += chunk; });
-            req.on('end', async () => {
-                try {
-                    const { user_id, display_name } = JSON.parse(body);
-                    if (!user_id || !display_name) {
-                        res.writeHead(400, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ error: 'Missing required fields' }));
-                        return;
-                    }
-
-                    await saveUserDisplayName(String(user_id), String(display_name));
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: true }));
-                } catch (parseError) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ error: 'Invalid JSON' }));
-                }
-            });
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: String(e?.message || e) }));
-        }
-        return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not Found');
 });
+
 
 wss.on('connection', (ws, req) => {
     // Mark each new connection alive and refresh on pong
@@ -1401,391 +1339,311 @@ wss.on('connection', (ws, req) => {
     ws.on('pong', () => { ws.isAlive = true; });
     const client = { id: randomUUID(), ws, room: null, user: null };
 
+    // --- tiny helpers (top of file or a nearby util) ---
+    const safeParseJSON = (d) => { try { return JSON.parse(d); } catch { return null; } };
+    const send = (ws, o) => ws.send(JSON.stringify(o));
+    const sendSnapshot = async (ws, room, uid) => send(ws, await snapshot(room, uid));
+
+    const REQUIRES_ROOM = new Set([
+        'op:set_cell', 'op:load_puzzle', 'op:reset_puzzle', 'state', 'cursor', 'chat', 'clear_chat',
+        'solved', 'timer_update', 'timer_sync', 'emoji', 'user_update'
+    ]);
+
+    // Shared timer side-effects
+    const broadcastTimer = (room, action) => {
+        const t = getRoomTimer(room);
+        broadcast(room, {
+            type: 'timer_sync',
+            action,
+            seconds: t.elapsedSeconds,
+            isRunning: t.isRunning,
+            from: 'server'
+        });
+    };
+
+    // room membership change
+    function leaveRoom(oldRoomId, client) {
+        roomSet(oldRoomId).delete(client);
+        if (roomSet(oldRoomId).size === 0) {
+            pauseRoomTimer(oldRoomId);
+            rooms.delete(oldRoomId);
+        } else {
+            pushPresence(oldRoomId);
+        }
+    }
+
+    function joinRoom(newRoomId, client) {
+        client.room = newRoomId;
+        roomSet(newRoomId).add(client);
+    }
+
+    // --- message handlers ---
+    // Each handler signature: async ({ ws, client, logger }, msg)
+
+    async function handleHello(ctx, msg) {
+        const { ws, client, logger } = ctx;
+        const { room, user } = msg;
+
+        const userId = user?.id || client.id;
+        logger.debug('[hello]', `Processing hello for userId: ${userId}`);
+
+        let userName = (await loadUserDisplayName(userId))?.trim();
+        if (!userName) {
+            userName = randomName();
+            await saveUserDisplayName(userId, userName);
+            logger.debug('[hello]', `Generated+saved new name: ${userName}`);
+        }
+
+        client.user = {
+            id: userId,
+            name: userName.toString().slice(0, 50),
+            color: user?.color,
+            ts: Date.now(),
+        };
+
+        // move rooms if needed
+        if (client.room && client.room !== room) leaveRoom(client.room, client);
+        joinRoom(room, client);
+
+        // sync timer then snapshot+presence
+        try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { logger.error('timer', 'join sync failed:', e); }
+        send(ws, await snapshot(room, client.user?.id));
+        pushPresence(room);
+    }
+
+    async function handleSetCell(ctx, msg) {
+        const { ws, client, logger } = ctx;
+        const { opId, epoch, r, c, val, ink } = msg;
+
+        const roomRow = getRoomRow(client.room);
+        if (!roomRow || roomRow.epoch !== epoch) {
+            sendSnapshot(ws, client.room, client.user?.id);
+            return;
+        }
+
+        const res = commitOp(client.room, 'set_cell', { r, c, val, ink: ink || 'normal' }, client.user?.id, opId);
+        if (res.skipped) return;
+
+        // start timer if needed
+        const started = startRoomTimer(client.room);
+        if (started) broadcastTimer(client.room, 'start');
+
+        // persist timer for all present
+        try {
+            const t = getRoomTimer(client.room);
+            persistTimerForAllPresentUsers(client.room, t.elapsedSeconds);
+        } catch (e) { logger.error('timer', 'persist after set_cell failed:', e); }
+
+        // ordered reconciliation: include sender
+        const commitMsg = {
+            type: 'commit',
+            room: client.room,
+            seq: res.seq,
+            op: { type: 'set_cell', r, c, val, ink: ink || 'normal', userId: client.user?.id }
+        };
+        broadcast(client.room, commitMsg, ws);
+        send(ws, commitMsg);
+    }
+
+    async function handleLoadPuzzle(ctx, msg) {
+        const { ws, client, logger } = ctx;
+        const { opId, puzzle, source, publishDate } = msg;
+
+        const wasRunning = getRoomTimer(client.room).isRunning;
+        resetRoomTimer(client.room);
+
+        commitOp(client.room, 'load_puzzle', { puzzle, source, publishDate }, client.user?.id, opId);
+
+        const hasAnyLetter = Object.values(lettersForRoom(client.room) || {}).some(v => v && String(v).trim() !== '');
+        if (!hasAnyLetter) {
+            updateRoomTimer(client.room, 0, false, null);
+            persistTimerForAllPresentUsers(client.room, 0);
+        } else {
+            try { syncTimerToMaxAmongPresent(client.room, { keepRunning: wasRunning, broadcast: false }); }
+            catch (e) { logger.error('timer', 'load sync failed:', e); }
+        }
+
+        const snap = await snapshot(client.room, client.user?.id);
+        const epochMsg = { type: 'epoch', ...snap };
+        broadcast(client.room, epochMsg, ws);
+        send(ws, epochMsg);
+    }
+
+    async function handleResetPuzzle(ctx, msg) {
+        const { ws, client } = ctx;
+        const { opId } = msg;
+        resetRoomTimer(client.room);
+        commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
+        const snap = await snapshot(client.room, client.user?.id);
+        broadcast(client.room, { type: 'epoch', ...snap });
+    }
+
+    async function handleState(ctx) {
+        const { ws, client } = ctx;
+        send(ws, await snapshot(client.room, client.user?.id));
+    }
+
+    async function handleCursor(ctx, msg) {
+        const { client } = ctx;
+        msg.room = client.room;
+        broadcast(client.room, msg);
+    }
+
+    async function handleChat(ctx, msg) {
+        const { client } = ctx;
+        const chatId = msg.opId || randomUUID();
+        const seen = db.prepare(`SELECT 1 FROM chats WHERE chat_id = ?`).get(chatId);
+        if (!seen) {
+            if (client.user?.id && client.user?.name) await saveUserDisplayName(client.user.id, client.user.name);
+            db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, text, at) VALUES(?,?,?,?,?)`)
+                .run(chatId, client.room, client.user?.id || null, String(msg.text || ''), Number(msg.at) || Date.now());
+        }
+        broadcast(client.room, {
+            type: 'chat',
+            room: client.room,
+            opId: chatId,
+            from: client.user?.id || client.id,
+            name: client.user?.name || 'Player',
+            text: String(msg.text || ''),
+            at: Number(msg.at) || Date.now()
+        });
+    }
+
+    async function handleClearChat(ctx) {
+        const { client } = ctx;
+        db.prepare(`DELETE FROM chats WHERE room_id = ?`).run(client.room);
+        broadcast(client.room, { type: 'clear_chat', room: client.room, from: client.user?.id || client.id, at: Date.now() });
+    }
+
+    async function handleSolved(ctx, msg) {
+        const { client, logger } = ctx;
+        const solveId = msg.solveId || randomUUID();
+        const seen = db.prepare(`SELECT 1 FROM solves WHERE solve_id = ?`).get(solveId);
+        if (seen) return;
+
+        if (!msg.source || !msg.date) {
+            logger.error('solve', 'Cannot log solve: missing puzzle metadata', { solveId, source: msg.source, date: msg.date, roomId: client.room });
+            return;
+        }
+        const source = String(msg.source);
+        const date = String(msg.date);
+        const roomRow = getRoomRow(client.room);
+        const epoch = String(msg.epoch || roomRow?.epoch || '');
+        const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
+
+        // participants
+        let participantIds = Array.isArray(msg.participants) ? msg.participants.map(p => p.id).filter(Boolean) : [];
+        const currentUserId = client.user?.id || client.id;
+        if (!participantIds.includes(currentUserId)) participantIds.push(currentUserId);
+        if (Array.isArray(msg.participants)) {
+            for (const p of msg.participants) if (p.id && p.name) await saveUserDisplayName(p.id, p.name);
+        }
+
+        db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids)
+              VALUES (?,?,?,?,?,?,?,?)`)
+            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds));
+
+        pauseRoomTimer(client.room);
+        const t = getRoomTimer(client.room);
+        persistTimerForAllPresentUsers(client.room, t.elapsedSeconds);
+        broadcastTimer(client.room, 'pause');
+    }
+
+    async function handleTimerUpdate(ctx, msg) {
+        const { client } = ctx;
+        if (client.room == null || msg.seconds == null) return;
+
+        const timerSeconds = Math.max(0, Number(msg.seconds || 0));
+        const isRunning = Boolean(msg.isRunning);
+        const current = getRoomTimer(client.room);
+
+        if (timerSeconds > current.elapsedSeconds || (!current.isRunning && isRunning)) {
+            if (isRunning) {
+                const startTime = Date.now() - timerSeconds * 1000;
+                updateRoomTimer(client.room, timerSeconds, true, startTime);
+            } else {
+                updateRoomTimer(client.room, timerSeconds, false, null);
+            }
+            const t = getRoomTimer(client.room);
+            broadcast(client.room, { type: 'timer_update', seconds: t.elapsedSeconds, isRunning: t.isRunning, from: 'server' });
+        }
+    }
+
+    async function handleTimerSync(ctx, msg) {
+        const { client } = ctx;
+        const actions = { start: startRoomTimer, pause: pauseRoomTimer, reset: resetRoomTimer };
+        const fn = actions[msg.action];
+        if (fn) fn(client.room);
+        const t = getRoomTimer(client.room);
+        broadcast(client.room, {
+            type: 'timer_sync',
+            action: msg.action,
+            seconds: t.elapsedSeconds,
+            isRunning: t.isRunning,
+            from: client.user?.id || client.id
+        });
+        try { persistTimerForAllPresentUsers(client.room, t.elapsedSeconds); } catch { }
+    }
+
+    async function handleEmoji(ctx, msg) {
+        const { client } = ctx;
+        broadcast(client.room, {
+            type: 'emoji',
+            emoji: msg.emoji, r: msg.r, c: msg.c,
+            from: client.user?.id || client.id,
+            name: client.user?.name || 'Anonymous',
+            timestamp: Date.now()
+        });
+    }
+
+    async function handlePing(ctx) {
+        send(ctx.ws, { type: 'pong' });
+    }
+
+    async function handleUserUpdate(ctx, msg) {
+        const { client, logger } = ctx;
+        client.user = msg.user || client.user;
+        if (client.user?.id && client.user?.name && client.user.name.trim() !== client.user.id) {
+            await saveUserDisplayName(client.user.id, client.user.name);
+            logger.debug('[user_update]', `Saved display name: ${client.user.name} for userId: ${client.user.id}`);
+        }
+        pushPresence(client.room);
+        broadcast(client.room, { type: 'user_update', room: client.room, user: client.user });
+    }
+
+    // --- registry ---
+    const HANDLERS = {
+        hello: handleHello,
+        'op:set_cell': handleSetCell,
+        'op:load_puzzle': handleLoadPuzzle,
+        'op:reset_puzzle': handleResetPuzzle,
+        state: handleState,
+        cursor: handleCursor,
+        chat: handleChat,
+        clear_chat: handleClearChat,
+        solved: handleSolved,
+        timer_update: handleTimerUpdate,
+        timer_sync: handleTimerSync,
+        emoji: handleEmoji,
+        ping: handlePing,
+        user_update: handleUserUpdate,
+    };
+
+    // --- the tiny dispatcher (this replaces your long on('message') body) ---
     ws.on('message', async (data) => {
-        let msg; try { msg = JSON.parse(data) } catch { return; }
+        const msg = safeParseJSON(data);
+        if (!msg || !msg.type) return;
 
-        if (msg.type === 'hello') {
-            const { room, user } = msg;
-            client.room = room;
+        if (REQUIRES_ROOM.has(msg.type) && !client.room) return;
 
-            // Determine user name: check database first, then generate if needed
-            let userName = 'Player';
-            const userId = user?.id || client.id;
+        const handler = HANDLERS[msg.type];
+        if (!handler) { logger.warn('ws', 'unknown message type', msg.type); return; }
 
-            logger.debug('[hello]', `Processing hello for userId: ${userId}`);
-
-            const savedName = await loadUserDisplayName(userId);
-            if (savedName && savedName.trim()) {
-                userName = savedName.trim();
-                logger.debug('[hello]', `Found saved name: ${userName}`);
-            } else {
-                // Generate a new random name and save it
-                userName = randomName();
-                logger.debug('[hello]', `Generated new name: ${userName}`);
-                await saveUserDisplayName(userId, userName);
-                logger.debug('[hello]', `Saved new name for userId: ${userId}`);
-            }
-
-            client.user = {
-                id: userId,
-                name: userName.toString().slice(0, 50),
-                color: user?.color,
-                ts: Date.now()
-            };
-
-            logger.debug('[hello]', `Final client.user: ${JSON.stringify(client.user)}`);
-
-            // Remove client from previous room if they were in one
-            if (client.room && client.room !== room) {
-                const oldRoomId = client.room;
-                roomSet(oldRoomId).delete(client);
-                // Update presence for the old room
-                if (roomSet(oldRoomId).size === 0) {
-                    // Stop timer when last player leaves room
-                    pauseRoomTimer(oldRoomId);
-                    rooms.delete(oldRoomId);
-                } else {
-                    pushPresence(oldRoomId);
-                }
-            }
-
-            // Set the new room and add client to it
-            client.room = room;
-            roomSet(room).add(client);
-            // Synchronize timer to the maximum among all present users (including the joiner)
-            try { syncTimerToMaxAmongPresent(room, { broadcast: true }); } catch (e) { logger.error('timer', 'join sync failed:', e); }
-            // authoritative snapshot (after timer sync)
-            ws.send(JSON.stringify(await snapshot(room, client.user?.id)));
-            // broadcast presence (incl. sender)
-            pushPresence(room);
-            return;
-        }
-
-        if (!client.room) return;
-
-        if (msg.type === 'op:set_cell') {
-            const { opId, epoch, r, c, val, ink } = msg;
-            logger.debug('websocket', `Received set_cell message: opId=${opId}, epoch=${epoch}, r=${r}, c=${c}, val='${val}', ink='${ink}', room=${client.room}`);
-            const roomRow = getRoomRow(client.room);
-            logger.debug('websocket', `Room row for ${client.room}:`, roomRow);
-            if (!roomRow || roomRow.epoch !== epoch) {
-                logger.debug('websocket', `Epoch mismatch or no room row. Expected epoch: ${roomRow?.epoch}, received: ${epoch}`);
-                ws.send(JSON.stringify(await snapshot(client.room, client.user?.id)));
-                return;
-            }
-            const res = commitOp(client.room, 'set_cell', { r, c, val, ink: ink || 'normal' }, client.user?.id, opId);
-            logger.debug('websocket', `commitOp result:`, res);
-            if (res.skipped) return;
-
-            // Auto-start timer when cell is changed (if not already running)
-            logger.debug('timer', `Attempting to start timer for room ${client.room}`);
-            const timerStarted = startRoomTimer(client.room);
-            logger.debug('timer', `Timer start result: ${timerStarted}`);
-            if (timerStarted) {
-                // Broadcast timer start to all players
-                const timer = getRoomTimer(client.room);
-                logger.debug('timer', `Broadcasting timer start: seconds=${timer.elapsedSeconds}, isRunning=${timer.isRunning}`);
-                broadcast(client.room, {
-                    type: 'timer_sync',
-                    action: 'start',
-                    seconds: timer.elapsedSeconds,
-                    isRunning: timer.isRunning,
-                    from: 'server'
-                });
-            }
-
-            // Persist timer state for all present users after cell change
-            try {
-                const currentTimer = getRoomTimer(client.room);
-                persistTimerForAllPresentUsers(client.room, currentTimer.elapsedSeconds);
-            } catch (e) {
-                logger.error('timer', 'Failed to persist timer after cell change:', e);
-            }
-
-            const commit = { type: 'commit', room: client.room, seq: res.seq, op: { type: 'set_cell', r, c, val, ink: ink || 'normal', userId: client.user?.id } };
-            logger.debug('websocket', `Broadcasting commit message:`, commit);
-            // broadcast to everyone (including sender, for ordered reconciliation)
-            broadcast(client.room, commit, ws);
-            ws.send(JSON.stringify(commit));
-            return;
-        }
-
-        if (msg.type === 'op:load_puzzle') {
-            const { opId, puzzle, source, publishDate } = msg;
-
-            // Capture whether the timer was running before this load; we may preserve it
-            const wasRunning = getRoomTimer(client.room).isRunning;
-            // Reset timer when loading a new puzzle (we'll immediately re-sync below)
-            resetRoomTimer(client.room);
-
-            const res = commitOp(
-                client.room,
-                'load_puzzle',
-                { puzzle, source, publishDate },
-                client.user?.id,
-                opId
-            );
-
-            // Determine if puzzle has any letters now (after restore in commitOp)
-            const hasAnyLetter = Object.values(lettersForRoom(client.room) || {}).some(
-                v => v && String(v).trim() !== ''
-            );
-
-            if (!hasAnyLetter) {
-                // Blank new puzzle: force 0s and paused (per product rules)
-                updateRoomTimer(client.room, 0, false, null);
-                persistTimerForAllPresentUsers(client.room, 0);
-            } else {
-                // Partially filled puzzle: sync to max seconds across present users,
-                // and preserve the prior running state (wasRunning) without double-broadcast
-                try { syncTimerToMaxAmongPresent(client.room, { keepRunning: wasRunning, broadcast: false }); }
-                catch (e) { logger.error('timer', 'load sync failed:', e); }
-            }
-
-            // Now build the snapshot AFTER the timer has been aligned, so it contains the correct time/state
-            const snap = await snapshot(client.room, client.user?.id);
-
-            // Broadcast authoritative epoch (includes correct timerSeconds / timerIsRunning)
-            broadcast(client.room, { type: 'epoch', ...snap }, ws);
-            ws.send(JSON.stringify({ type: 'epoch', ...snap }));
-            return;
-        }
-        if (msg.type === 'op:reset_puzzle') {
-            const { opId } = msg;
-
-            // Reset timer when resetting puzzle
-            resetRoomTimer(client.room);
-
-            const res = commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
-            const snap = await snapshot(client.room, client.user?.id); // new epoch + cleared letters
-            broadcast(client.room, { type: 'epoch', ...snap });
-            return;
-        }
-
-        if (msg.type === 'state') {
-            // client asked for a fresh snapshot (manual resync)
-            ws.send(JSON.stringify(await snapshot(client.room, client.user?.id)));
-            return;
-        }
-
-        if (msg.type === 'cursor') {
-            msg.room = client.room;
-            broadcast(client.room, msg, ws);
-
-            // Start timer on move if not already running and puzzle not solved
-            // const roomTimer = getRoomTimer(client.room);
-            // if (!roomTimer.isRunning) {
-            //     startRoomTimer(client.room);
-            // }
-
-            return;
-        }
-
-        if (msg.type === 'chat') {
-            const chatId = msg.opId || randomUUID();
-            // dedup
-            const seen = db.prepare(`SELECT 1 FROM chats WHERE chat_id = ?`).get(chatId);
-            if (!seen) {
-                // Save user display name to users table
-                if (client.user?.id && client.user?.name) {
-                    await saveUserDisplayName(client.user.id, client.user.name);
-                }
-
-                db.prepare(`INSERT INTO chats(chat_id, room_id, user_id, text, at)
-                VALUES(?,?,?,?,?)`)
-                    .run(chatId, client.room, client.user?.id || null,
-                        String(msg.text || ''), Number(msg.at) || Date.now());
-            }
-            // broadcast to EVERYONE (incl. sender) with authoritative name
-            const payload = {
-                type: 'chat',
-                room: client.room,
-                opId: chatId,
-                from: client.user?.id || client.id,
-                name: client.user?.name || 'Player',
-                text: String(msg.text || ''),
-                at: Number(msg.at) || Date.now()
-            };
-            broadcast(client.room, payload); // no exceptWs → includes sender
-            return;
-        }
-
-        if (msg.type === 'clear_chat') {
-            // Delete all chat messages for this room
-            db.prepare(`DELETE FROM chats WHERE room_id = ?`).run(client.room);
-            // Broadcast clear_chat to all users in the room
-            const payload = {
-                type: 'clear_chat',
-                room: client.room,
-                from: client.user?.id || client.id,
-                at: Date.now()
-            };
-            broadcast(client.room, payload); // includes sender
-            return;
-        }
-
-        // Client reports a successful solve; store once (idempotent)
-        if (msg.type === 'solved') {
-            const solveId = msg.solveId || randomUUID();
-            const seen = db.prepare(`SELECT 1 FROM solves WHERE solve_id = ?`).get(solveId);
-            if (!seen) {
-                const roomId = client.room;
-                // Validate that we have proper puzzle metadata before logging solve
-                if (!msg.source || !msg.date) {
-                    logger.error('solve', 'Cannot log solve: missing puzzle metadata', {
-                        solveId,
-                        source: msg.source,
-                        date: msg.date,
-                        roomId
-                    });
-                    return; // Skip logging this solve
-                }
-                const source = String(msg.source);
-                const date = String(msg.date);
-                const roomRow = getRoomRow(roomId);
-                const epoch = String(msg.epoch || roomRow?.epoch || '');
-                const seconds = Math.max(0, Number(msg.seconds || 0) | 0);
-
-                // Extract participant IDs from participants array
-                let participantIds = [];
-                if (msg.participants && Array.isArray(msg.participants)) {
-                    participantIds = msg.participants.map(p => p.id).filter(id => id);
-                }
-                // Ensure current user is included if not already
-                const currentUserId = client.user?.id || client.id;
-                if (!participantIds.includes(currentUserId)) {
-                    participantIds.push(currentUserId);
-                }
-
-                // Save user display names to users table
-                if (msg.participants && Array.isArray(msg.participants)) {
-                    for (const participant of msg.participants) {
-                        if (participant.id && participant.name) {
-                            await saveUserDisplayName(participant.id, participant.name);
-                        }
-                    }
-                }
-
-                db.prepare(`INSERT INTO solves(
-                              solve_id, room_id, epoch, source, date, seconds, at, participants_ids
-                            ) VALUES (?,?,?,?,?,?,?,?)`)
-                    .run(
-                        solveId, roomId, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds)
-                    );
-
-                // Pause the room timer and persist the solved time for all present users
-                pauseRoomTimer(client.room);
-                const timer = getRoomTimer(client.room);
-                persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds);
-
-                // Broadcast timer stop to all players
-                broadcast(client.room, {
-                    type: 'timer_sync',
-                    action: 'pause',
-                    seconds: timer.elapsedSeconds,
-                    isRunning: timer.isRunning,
-                    from: 'server'
-                });
-            }
-            // No broadcast necessary
-            return;
-        }
-
-        if (msg.type === 'timer_update') {
-            // Update room timer with client's timer state
-            if (client.room && msg.seconds !== undefined) {
-                const timerSeconds = Math.max(0, Number(msg.seconds || 0));
-                const isRunning = Boolean(msg.isRunning);
-
-                // Get current room timer
-                const currentTimer = getRoomTimer(client.room);
-
-                // Only update if client's timer is ahead or if room timer is not running
-                if (timerSeconds > currentTimer.elapsedSeconds || (!currentTimer.isRunning && isRunning)) {
-                    if (isRunning) {
-                        const now = Date.now();
-                        const startTime = now - (timerSeconds * 1000);
-                        updateRoomTimer(client.room, timerSeconds, true, startTime);
-                    } else {
-                        updateRoomTimer(client.room, timerSeconds, false, null);
-                    }
-
-                    // Broadcast updated timer to all clients
-                    const timer = getRoomTimer(client.room);
-                    broadcast(client.room, {
-                        type: 'timer_update',
-                        seconds: timer.elapsedSeconds,
-                        isRunning: timer.isRunning,
-                        from: 'server'
-                    });
-                }
-            }
-            return;
-        }
-
-        if (msg.type === 'timer_sync') {
-            // Handle timer synchronization actions
-            if (msg.action === 'start') {
-                startRoomTimer(client.room);
-            } else if (msg.action === 'pause') {
-                pauseRoomTimer(client.room);
-            } else if (msg.action === 'reset') {
-                resetRoomTimer(client.room);
-            }
-
-            // Broadcast timer synchronization to all players in the room
-            const timer = getRoomTimer(client.room);
-            const payload = {
-                type: 'timer_sync',
-                action: msg.action,
-                seconds: timer.elapsedSeconds,
-                isRunning: timer.isRunning,
-                from: client.user?.id || client.id
-            };
-            broadcast(client.room, payload); // Include sender for consistency
-            // Persist the current timer for all present users whenever control changes
-            try { persistTimerForAllPresentUsers(client.room, timer.elapsedSeconds); } catch { }
-            return;
-        }
-
-        if (msg.type === 'emoji') {
-            // Handle emoji messages
-            const emojiMessage = {
-                type: 'emoji',
-                emoji: msg.emoji,
-                r: msg.r,
-                c: msg.c,
-                from: client.user?.id || client.id,
-                name: client.user?.name || 'Anonymous',
-                timestamp: Date.now()
-            };
-
-            // Broadcast emoji to all clients in the room
-            broadcast(client.room, emojiMessage);
-            return;
-        }
-
-        if (msg.type === 'ping') {
-            // Respond to ping with pong to keep connection alive
-            ws.send(JSON.stringify({ type: 'pong' }));
-            return;
-        }
-
-        if (msg.type === 'user_update') {
-            client.user = msg.user || client.user;
-
-            // Save display name to database if user has an ID and name, but only if name is not the user ID
-            if (client.user?.id && client.user?.name && client.user.name.trim() !== client.user.id) {
-                await saveUserDisplayName(client.user.id, client.user.name);
-                logger.debug('[user_update]', `Saved display name: ${client.user.name} for userId: ${client.user.id}`);
-            } else if (client.user?.id && client.user?.name && client.user.name.trim() === client.user.id) {
-                logger.debug('[user_update]', `Skipped saving display name (same as user ID): ${client.user.name} for userId: ${client.user.id}`);
-            }
-
-            pushPresence(client.room);
-            // also tell others immediately
-            broadcast(client.room, { type: 'user_update', room: client.room, user: client.user }, ws);
-            return;
+        const ctx = { ws, client, logger };
+        try {
+            await handler(ctx, msg);
+        } catch (e) {
+            logger.error('ws', `handler failed for ${msg.type}:`, e);
         }
     });
 
