@@ -1305,22 +1305,51 @@ async function getPuzzleProgress(req, res, query) {
 
                         // Check user_puzzle_states for current user's progress
                         const userState = loadUserPuzzleState(current_user_id, puzzleId);
+                        let cells = {};
+                        let owners = {};
+                        
                         if (userState && userState.cells) {
-                            const cells = JSON.parse(userState.cells);
-                            const totalCells = puzzle.grid.filter(cell => !cell.block).length;
-                            const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
-                            
-                            if (filledCells > 0) {
-                                const percentage = Math.floor((filledCells / totalCells) * 100);
-                                progressData[date].currentUserProgress = percentage;
-                                
-                                // Check if others have contributed
-                                if (userState.owners) {
-                                    const owners = JSON.parse(userState.owners);
-                                    const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
-                                    progressData[date].currentUserCollaborated = hasOtherOwners;
-                                }
+                            cells = JSON.parse(userState.cells);
+                            if (userState.owners) {
+                                owners = JSON.parse(userState.owners);
                             }
+                        }
+                        
+                        // Also check current room state for this puzzle
+                        const currentRooms = db.prepare(`
+                            SELECT id, puzzle_json 
+                            FROM rooms 
+                            WHERE source = ? AND publish_date = ?
+                        `).all(source, date);
+                        
+                        for (const room of currentRooms) {
+                            try {
+                                const roomPuzzle = JSON.parse(room.puzzle_json);
+                                const roomPuzzleId = getPuzzleId(roomPuzzle);
+                                if (roomPuzzleId === puzzleId) {
+                                    // Get current room letters and owners
+                                    const roomLetters = lettersForRoom(room.id);
+                                    const roomOwners = ownersForRoom(room.id);
+                                    
+                                    // Merge room data with saved state
+                                    Object.assign(cells, roomLetters);
+                                    Object.assign(owners, roomOwners);
+                                }
+                            } catch (e) {
+                                // Ignore parsing errors
+                            }
+                        }
+                        
+                        const totalCells = puzzle.grid.filter(cell => !cell.block).length;
+                        const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
+                        
+                        if (filledCells > 0) {
+                            const percentage = Math.floor((filledCells / totalCells) * 100);
+                            progressData[date].currentUserProgress = percentage;
+                            
+                            // Check if others have contributed
+                            const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
+                            progressData[date].currentUserCollaborated = hasOtherOwners;
                         }
 
                         // Check if other users have partial progress

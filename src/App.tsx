@@ -419,15 +419,16 @@ async function getPuzzleProgressData(userId: string, source: string, month: stri
 
 function formatSolveTime(seconds: number): string {
   if (seconds < 60) {
-    return `${seconds}s`;
+    return `0:${seconds.toString().padStart(2, '0')}`;
   } else if (seconds < 3600) {
     const minutes = Math.floor(seconds / 60);
     const remainingSeconds = seconds % 60;
-    return remainingSeconds > 0 ? `${minutes}:${remainingSeconds.toString().padStart(2, '0')}` : `${minutes}m`;
+    return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
   } else {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
-    return minutes > 0 ? `${hours}:${minutes.toString().padStart(2, '0')}h` : `${hours}h`;
+    const remainingSeconds = seconds % 60;
+    return `${hours}:${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
   }
 }
 
@@ -4097,7 +4098,12 @@ export default function App() {
                 <Input
                   type="date"
                   value={selectedDate}
-                  onChange={(e) => { setSelectedDate(e.target.value); setMonthForCalendar(e.target.value.slice(0, 7)); }}
+                  onChange={(e) => { 
+                    setSelectedDate(e.target.value); 
+                    const newMonth = e.target.value.slice(0, 7);
+                    setMonthForCalendar(newMonth); 
+                    void refreshPuzzleProgress(selectedSource || 'lat', newMonth);
+                  }}
                 />
                 <CalendarMini
                 month={monthForCalendar}
@@ -5351,7 +5357,13 @@ function CalendarMini({
               title={d ? dateStr : ''}
             >
               <div className="flex flex-col items-center justify-center w-full h-full">
-                <span className="leading-none">{cellContent}</span>
+                <span className={cn(
+                  "leading-none",
+                  // Make day numbers bold and larger when no progress data
+                  !progressData || (!progressData.currentUserSolved && progressData.currentUserProgress === null && !progressData.otherUsersSolved && !progressData.otherUsersPartial) 
+                    ? "font-bold text-xs" 
+                    : "text-[10px]"
+                )}>{cellContent}</span>
                 {showCooperationIcon && (
                   <CooperationIcon className="w-2 h-2 mt-0.5" />
                 )}
