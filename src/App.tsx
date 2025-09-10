@@ -5353,7 +5353,7 @@ function CalendarMini({
           const progressData = d ? puzzleProgressData[dateStr] : null;
 
           // Determine what to display based on the new requirements
-          let cellContent = d ?? '';
+          let cellContent = '';
           let showCooperationIcon = false;
           let dotColor = "bg-transparent";
 
@@ -5422,7 +5422,7 @@ function CalendarMini({
                 </div>
               </div>
               {d && dotColor !== "bg-transparent" && (
-                <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center">
+                <span className="absolute inset-0 flex items-center justify-center">
                   <span className={cn("w-1.5 h-1.5 rounded-full", dotColor)} />
                 </span>
               )}
