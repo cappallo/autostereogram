@@ -1936,7 +1936,7 @@ export default function App() {
     const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
 
     // Prefer visited-but-dirty in reading order
-    for (let step = 1; step < base.length; step++) {
+    for (let step = 1; step <= base.length; step++) {
       const j = (curIdx + step) % base.length;
       const candidate = base[j];
       const id = clueId(candidate.num, candidate.dir);
@@ -1947,7 +1947,7 @@ export default function App() {
       }
     }
     // Next unvisited incomplete in reading order
-    for (let step = 1; step < base.length; step++) {
+    for (let step = 1; step <= base.length; step++) {
       const j = (curIdx + step) % base.length;
       const candidate = base[j];
       const id = clueId(candidate.num, candidate.dir);
