@@ -409,6 +409,7 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
 
 async function getPuzzleProgressData(userId: string, source: string, month: string): Promise<Record<string, any>> {
   try {
+    console.log(`Fetching puzzle progress for user ${userId}, source ${source}, month ${month}`);
     const j = await fetchJSON(`/api/puzzle-progress?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}&current_user_id=${encodeURIComponent(userId)}`);
     return j.progress || {};
   } catch (error) {
@@ -868,6 +869,7 @@ export default function App() {
     const source = src && src.trim() ? src : (selectedSource && selectedSource.trim() ? selectedSource : 'lat');
     const month = mon ?? monthForCalendar;
     const data = await getPuzzleProgressData(selfId, source, month);
+    console.log("progress data", data);
     setPuzzleProgressData(data);
   }, [selfId, selectedSource, monthForCalendar]);
 

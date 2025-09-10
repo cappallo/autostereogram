@@ -1222,8 +1222,10 @@ async function getPuzzleProgress(req, res, query) {
         const { source, month, current_user_id } = Object.fromEntries(query);
 
         if (!source || !month) {
+            logger.error('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${current_user_id}`);
             return sendJSON(res, 400, { error: 'source and month are required' });
         }
+        logger.info('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${current_user_id}`);
 
         // Get all puzzle dates for the month
         const puzzleDates = [];
