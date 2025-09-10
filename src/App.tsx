@@ -1618,6 +1618,8 @@ export default function App() {
       } else if (nextClueId && visitedRef.current.length === 0) {
         // first clue in trip
         visitedRef.current = [nextClueId];
+      } else {
+        visitedRef.current = [];
       }
     }
 
