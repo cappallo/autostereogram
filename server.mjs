@@ -1311,9 +1311,9 @@ async function getPuzzleProgress(req, res, query) {
                         let owners = {};
 
                         if (userState && userState.cells) {
-                            cells = JSON.parse(userState.cells);
+                            cells = userState.cells;
                             if (userState.owners) {
-                                owners = JSON.parse(userState.owners);
+                                owners = userState.owners;
                             }
                         }
 
