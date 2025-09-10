@@ -1220,7 +1220,7 @@ async function getSolves(req, res, query) {
 async function getPuzzleProgress(req, res, query) {
     try {
         const { source, month, current_user_id } = Object.fromEntries(query);
-        
+
         if (!source || !month) {
             return sendJSON(res, 400, { error: 'source and month are required' });
         }
@@ -1230,7 +1230,7 @@ async function getPuzzleProgress(req, res, query) {
         const year = parseInt(month.substring(0, 4));
         const monthNum = parseInt(month.substring(5, 7));
         const daysInMonth = new Date(year, monthNum, 0).getDate();
-        
+
         for (let day = 1; day <= daysInMonth; day++) {
             const date = `${month}-${String(day).padStart(2, '0')}`;
             puzzleDates.push(date);
@@ -1307,21 +1307,21 @@ async function getPuzzleProgress(req, res, query) {
                         const userState = loadUserPuzzleState(current_user_id, puzzleId);
                         let cells = {};
                         let owners = {};
-                        
+
                         if (userState && userState.cells) {
                             cells = JSON.parse(userState.cells);
                             if (userState.owners) {
                                 owners = JSON.parse(userState.owners);
                             }
                         }
-                        
+
                         // Also check current room state for this puzzle
                         const currentRooms = db.prepare(`
                             SELECT id, puzzle_json 
                             FROM rooms 
                             WHERE source = ? AND publish_date = ?
                         `).all(source, date);
-                        
+
                         for (const room of currentRooms) {
                             try {
                                 const roomPuzzle = JSON.parse(room.puzzle_json);
@@ -1330,7 +1330,7 @@ async function getPuzzleProgress(req, res, query) {
                                     // Get current room letters and owners
                                     const roomLetters = lettersForRoom(room.id);
                                     const roomOwners = ownersForRoom(room.id);
-                                    
+
                                     // Merge room data with saved state
                                     Object.assign(cells, roomLetters);
                                     Object.assign(owners, roomOwners);
@@ -1339,14 +1339,14 @@ async function getPuzzleProgress(req, res, query) {
                                 // Ignore parsing errors
                             }
                         }
-                        
+
                         const totalCells = puzzle.grid.filter(cell => !cell.block).length;
                         const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
-                        
+
                         if (filledCells > 0) {
                             const percentage = Math.floor((filledCells / totalCells) * 100);
                             progressData[date].currentUserProgress = percentage;
-                            
+
                             // Check if others have contributed
                             const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
                             progressData[date].currentUserCollaborated = hasOtherOwners;

@@ -435,9 +435,9 @@ function formatSolveTime(seconds: number): string {
 function CooperationIcon({ className = "" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" fill="currentColor">
-      <path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1H7Zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/>
-      <path d="M5.216 14A2.238 2.238 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.325 6.325 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1h4.216Z"/>
-      <path d="M4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/>
+      <path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1H7Zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
+      <path d="M5.216 14A2.238 2.238 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.325 6.325 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1h4.216Z" />
+      <path d="M4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" />
     </svg>
   );
 }
@@ -447,7 +447,7 @@ function ProgressWheel({ percentage, className = "" }: { percentage: number; cla
   const circumference = 2 * Math.PI * radius;
   const strokeDasharray = circumference;
   const strokeDashoffset = circumference - (percentage / 100) * circumference;
-  
+
   return (
     <svg className={className} width="20" height="20" viewBox="0 0 20 20">
       {/* Background circle */}
@@ -808,7 +808,7 @@ export default function App() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
   const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, any>>({});
-  
+
   // Current puzzle metadata for calendar and dialog defaults
   const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string>('');
   const [currentPuzzleDate, setCurrentPuzzleDate] = useState<string>('');
@@ -855,8 +855,6 @@ export default function App() {
   useEffect(() => { nameRef.current = name; }, [name]);
   const colorRef = useRef(color);
   useEffect(() => { colorRef.current = color; }, [color]);
-  const selfIdRef = useRef(selfId);
-  useEffect(() => { selfIdRef.current = selfId; }, [selfId]);
 
   const onCellInputRef = useRef<(r: number, c: number, raw: string) => void>(() => { });
 
@@ -867,7 +865,7 @@ export default function App() {
   const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
 
   const refreshPuzzleProgress = useCallback(async (src?: string, mon?: string) => {
-    const source = src ?? (selectedSource || 'lat');
+    const source = src && src.trim() ? src : (selectedSource && selectedSource.trim() ? selectedSource : 'lat');
     const month = mon ?? monthForCalendar;
     const data = await getPuzzleProgressData(selfId, source, month);
     setPuzzleProgressData(data);
@@ -1045,7 +1043,7 @@ export default function App() {
     // Record puzzle as started if this user hasn't started it yet and there are existing letters
     const hasExistingLetters = Object.values(msg.letters || {}).some((letter: string) => letter && letter.trim() !== '');
     if (hasExistingLetters && puzzleRef.current?.source && puzzleRef.current?.publishDate) {
-      void recordPuzzleStarted(selfIdRef.current, puzzleRef.current.source, puzzleRef.current.publishDate);
+      void recordPuzzleStarted(selfId, puzzleRef.current.source, puzzleRef.current.publishDate);
     }
 
     // Handle chat messages
@@ -1064,7 +1062,7 @@ export default function App() {
     setIsLoading(false);
     console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
     setShouldMoveToFirstAcross(true);
-  }, [letters]);
+  }, [letters, selfId]);
 
   const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
     // Ordered reconciliation
@@ -1340,7 +1338,7 @@ export default function App() {
         ws.send(JSON.stringify({
           type: 'hello',
           room: roomRef.current,
-          user: { id: selfIdRef.current, name: nameRef.current, color: colorRef.current }
+          user: { id: selfId, name: nameRef.current, color: colorRef.current }
         }));
         console.log('[DEBUG] WebSocket connected, sent hello message');
       });
@@ -1369,7 +1367,7 @@ export default function App() {
       }
       wsRef.current?.close();
     };
-  }, [room]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [room, selfId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Manage emoji animations
   useEffect(() => {
@@ -4133,21 +4131,21 @@ export default function App() {
                 <Input
                   type="date"
                   value={selectedDate}
-                  onChange={(e) => { 
-                    setSelectedDate(e.target.value); 
+                  onChange={(e) => {
+                    setSelectedDate(e.target.value);
                     const newMonth = e.target.value.slice(0, 7);
-                    setMonthForCalendar(newMonth); 
+                    setMonthForCalendar(newMonth);
                     void refreshPuzzleProgress(selectedSource || 'lat', newMonth);
                   }}
                 />
                 <CalendarMini
-                month={monthForCalendar}
-                onMonthChange={(m) => { setMonthForCalendar(m); void refreshPuzzleProgress(selectedSource || 'lat', m); }}
-                onPickDate={(d) => { setSelectedDate(d); }}
-                puzzleProgressData={puzzleProgressData}
-                currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
-                selectedDate={selectedDate}
-              />
+                  month={monthForCalendar}
+                  onMonthChange={(m) => { setMonthForCalendar(m); void refreshPuzzleProgress(selectedSource || 'lat', m); }}
+                  onPickDate={(d) => { setSelectedDate(d); }}
+                  puzzleProgressData={puzzleProgressData}
+                  currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
+                  selectedDate={selectedDate}
+                />
               </div>
             </div>
             <DialogFooter>
@@ -5360,7 +5358,7 @@ function CalendarMini({
           let showProgressWheel = false;
           let progressPercentage = 0;
           let showDayNumber = true;
-          
+
           if (d && progressData) {
             if (progressData.currentUserSolved) {
               // 4. Current user has solved the puzzle - show completion time
@@ -5405,7 +5403,7 @@ function CalendarMini({
                     {d}
                   </span>
                 )}
-                
+
                 {/* Main content area */}
                 <div className="flex flex-col items-center justify-center w-full h-full">
                   {showProgressWheel ? (
@@ -5415,7 +5413,7 @@ function CalendarMini({
                       <span className="text-[10px] leading-none text-center">{cellContent}</span>
                     )
                   )}
-                  
+
                   {showCooperationIcon && (
                     <CooperationIcon className="w-2 h-2 mt-0.5" />
                   )}
