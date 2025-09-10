@@ -211,9 +211,9 @@ function PlayerProgressBar({
               </div>
             );
           })}
-          
+
           {/* Midpoint bisecting line */}
-          <div 
+          <div
             className="absolute top-0 bottom-0 w-0.5 bg-foreground/30 z-10 shadow-sm"
             style={{ left: '50%', transform: 'translateX(-50%)' }}
           >
@@ -367,24 +367,6 @@ async function fetchJSON(url: string) {
   return r.json();
 }
 
-async function getFetchDots(source: string, month: string): Promise<Set<string>> {
-  try {
-    const j = await fetchJSON(`${API_BASE_URL}/api/fetches?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
-    return new Set((j.fetches || []).map((f: { date: string }) => f.date));
-  } catch {
-    return new Set<string>();
-  }
-}
-
-async function getStartedDates(userId: string, source: string, month: string): Promise<Set<string>> {
-  try {
-    const j = await fetchJSON(`${API_BASE_URL}/api/started?user_id=${encodeURIComponent(userId)}&source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
-    return new Set((j.started || []).map((s: { date: string }) => s.date));
-  } catch {
-    return new Set<string>();
-  }
-}
-
 async function recordPuzzleStarted(userId: string, source: string, date: string): Promise<void> {
   try {
     await fetch(`${API_BASE_URL}/api/started`, {
@@ -394,29 +376,6 @@ async function recordPuzzleStarted(userId: string, source: string, date: string)
     });
   } catch (error) {
     console.error('Failed to record puzzle started:', error);
-  }
-}
-
-async function getSolvedDatesForMe(userId: string, source: string, month: string): Promise<Map<string, 'solo' | 'friends'>> {
-  try {
-    // Fetch all solve records (not filtered by user_id) to check participants lists
-    const j = await fetchJSON(`/api/solves?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}`);
-    const map = new Map<string, 'solo' | 'friends'>();
-    for (const s of (j.solves || [])) {
-      if (s.date && s.date.startsWith(month) && s.source === source) {
-        // Check if current user is in the participants list
-        const participants = s.participants || [];
-        const userInSolve = participants.some((p: { id: string }) => p.id === userId);
-        if (userInSolve) {
-          // Determine if solved solo or with friends based on participants
-          const solveType = participants.length > 1 ? 'friends' : 'solo';
-          map.set(s.date, solveType);
-        }
-      }
-    }
-    return map;
-  } catch {
-    return new Map<string, 'solo' | 'friends'>();
   }
 }
 
@@ -446,6 +405,40 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
     console.error('Failed to load user display name:', e);
     return null;
   }
+}
+
+async function getPuzzleProgressData(userId: string, source: string, month: string): Promise<Record<string, any>> {
+  try {
+    const j = await fetchJSON(`/api/puzzle-progress?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}&current_user_id=${encodeURIComponent(userId)}`);
+    return j.progress || {};
+  } catch (error) {
+    console.error('Failed to fetch puzzle progress:', error);
+    return {};
+  }
+}
+
+function formatSolveTime(seconds: number): string {
+  if (seconds < 60) {
+    return `${seconds}s`;
+  } else if (seconds < 3600) {
+    const minutes = Math.floor(seconds / 60);
+    const remainingSeconds = seconds % 60;
+    return remainingSeconds > 0 ? `${minutes}:${remainingSeconds.toString().padStart(2, '0')}` : `${minutes}m`;
+  } else {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return minutes > 0 ? `${hours}:${minutes.toString().padStart(2, '0')}h` : `${hours}h`;
+  }
+}
+
+function CooperationIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="currentColor">
+      <path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1H7Zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/>
+      <path d="M5.216 14A2.238 2.238 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.325 6.325 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1h4.216Z"/>
+      <path d="M4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/>
+    </svg>
+  );
 }
 
 const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
@@ -778,10 +771,8 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
-  const [fetchedDatesForMonth, setFetchedDatesForMonth] = useState<Set<string>>(new Set());
-  const [startedDatesForMe, setStartedDatesForMe] = useState<Set<string>>(new Set());
-  const [solvedDatesForMe, setSolvedDatesForMe] = useState<Map<string, 'solo' | 'friends'>>(new Map());
-
+  const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, any>>({});
+  
   // Current puzzle metadata for calendar and dialog defaults
   const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string>('');
   const [currentPuzzleDate, setCurrentPuzzleDate] = useState<string>('');
@@ -839,33 +830,15 @@ export default function App() {
   // Modification history for backspace functionality
   const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
 
-  const refreshCalendarDots = useCallback(async (src?: string, mon?: string) => {
+  const refreshPuzzleProgress = useCallback(async (src?: string, mon?: string) => {
     const source = src ?? (selectedSource || 'lat');
     const month = mon ?? monthForCalendar;
-    const set = await getFetchDots(source, month);
-    setFetchedDatesForMonth(set);
-  }, [selectedSource, monthForCalendar]);
-  const refreshStartedDatesForMe = useCallback(async (src?: string, mon?: string) => {
-    const source = src ?? (selectedSource || 'lat');
-    const month = mon ?? monthForCalendar;
-    const set = await getStartedDates(selfId, source, month);
-    setStartedDatesForMe(set);
-  }, [selfId, selectedSource, monthForCalendar]);
-  const refreshMySolvesForMonth = useCallback(async (src?: string, mon?: string) => {
-    const source = src ?? (selectedSource || 'lat');
-    const month = mon ?? monthForCalendar;
-    const map = await getSolvedDatesForMe(selfId, source, month);
-    setSolvedDatesForMe(map);
+    const data = await getPuzzleProgressData(selfId, source, month);
+    setPuzzleProgressData(data);
   }, [selfId, selectedSource, monthForCalendar]);
 
-  const refreshCalendarDotsRef = useRef(refreshCalendarDots);
-  useEffect(() => { refreshCalendarDotsRef.current = refreshCalendarDots; }, [refreshCalendarDots]);
-
-  const refreshStartedDatesForMeRef = useRef(refreshStartedDatesForMe);
-  useEffect(() => { refreshStartedDatesForMeRef.current = refreshStartedDatesForMe; }, [refreshStartedDatesForMe]);
-
-  const refreshMySolvesForMonthRef = useRef(refreshMySolvesForMonth);
-  useEffect(() => { refreshMySolvesForMonthRef.current = refreshMySolvesForMonth; }, [refreshMySolvesForMonth]);
+  const refreshPuzzleProgressRef = useRef(refreshPuzzleProgress);
+  useEffect(() => { refreshPuzzleProgressRef.current = refreshPuzzleProgress; }, [refreshPuzzleProgress]);
 
   // canonicalName function removed - server is now the single source of truth for names
 
@@ -950,10 +923,8 @@ export default function App() {
 
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
-    refreshCalendarDots(selectedSource, monthForCalendar);
-    refreshStartedDatesForMe(selectedSource, monthForCalendar);
-    refreshMySolvesForMonth(selectedSource, monthForCalendar);
-  }, [refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth, selectedSource, monthForCalendar]);
+    refreshPuzzleProgress(selectedSource, monthForCalendar);
+  }, [refreshPuzzleProgress, selectedSource, monthForCalendar]);
 
   // Message handlers extracted for reduced complexity
   const handleSnapshotOrEpoch = useCallback((msg: WSIncoming & { type: 'snapshot' | 'epoch' }, _ws: WebSocket) => {
@@ -1007,9 +978,7 @@ export default function App() {
       if (puzzleMonth !== monthForCalendarRef.current) {
         setMonthForCalendar(puzzleMonth);
       }
-      refreshCalendarDotsRef.current(msg.source, puzzleMonth);
-      refreshStartedDatesForMeRef.current(msg.source, puzzleMonth);
-      refreshMySolvesForMonthRef.current(msg.source, puzzleMonth);
+      refreshPuzzleProgressRef.current(msg.source, puzzleMonth);
     }
 
     epochRef.current = msg.epoch;
@@ -1235,16 +1204,14 @@ export default function App() {
       if (puzzleMonth !== monthForCalendar) {
         setMonthForCalendar(puzzleMonth);
       }
-      refreshCalendarDots(np.source, puzzleMonth);
-      refreshStartedDatesForMe(np.source, puzzleMonth);
-      refreshMySolvesForMonth(np.source, puzzleMonth);
+      refreshPuzzleProgress(np.source, puzzleMonth);
     }
 
     solveLoggedRef.current = null;
     setShouldMoveToFirstAcross(true);
     setIsLoading(false);
     console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-  }, [monthForCalendar, refreshCalendarDots, refreshStartedDatesForMe, refreshMySolvesForMonth]);
+  }, [monthForCalendar, refreshPuzzleProgress]);
 
   const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
     try {
@@ -2763,21 +2730,15 @@ export default function App() {
           participants
         }));
 
-        setSolvedDatesForMe(prev => {
-          const newMap = new Map(prev);
-          const solveType = participants.length > 1 ? 'friends' : 'solo';
-          newMap.set(date, solveType);
-          return newMap;
-        });
-
+        // Refresh puzzle progress data to reflect the solve
         const puzzleMonth = date.slice(0, 7);
-        refreshMySolvesForMonth(source, puzzleMonth);
+        refreshPuzzleProgress(source, puzzleMonth);
         solveLoggedRef.current = epoch;
       }
     } catch (err) {
       console.error('Failed to log solve:', err);
     }
-  }, [roster, selfId, name, timerElapsed, refreshMySolvesForMonth]);
+  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress]);
 
   const playCompletionFanfare = useCallback((date: string) => {
     if (!soundEnabled) return;
@@ -3010,12 +2971,9 @@ export default function App() {
       setHasUserInput(false); // Reset user input flag for new puzzle
       // Open About puzzle dialog instead of showing alert
       setShowAboutPuzzleDialog(true);
-      // Puzzle metadata is now managed by server state - no localStorage needed
-      setFetchedDatesForMonth(prev => {
-        const next = new Set(prev);
-        if (date.startsWith(monthForCalendar)) next.add(date);
-        return next;
-      });
+      // Refresh puzzle progress data to reflect the new puzzle
+      const puzzleMonth = date.slice(0, 7);
+      refreshPuzzleProgress(selectedSource, puzzleMonth);
     } catch (error) {
       console.error("Error downloading puzzle:", error);
       throw error;
@@ -4109,9 +4067,7 @@ export default function App() {
           setShowFetchPuzzleDialog(o);
           if (o) {
             const currentSource = selectedSource || 'lat';
-            void refreshCalendarDots(currentSource, monthForCalendar);
-            void refreshStartedDatesForMe(currentSource, monthForCalendar);
-            void refreshMySolvesForMonth(currentSource, monthForCalendar);
+            void refreshPuzzleProgress(currentSource, monthForCalendar);
           }
         }}>
           <DialogContent>
@@ -4121,7 +4077,7 @@ export default function App() {
             <div className="space-y-4">
               <div>
                 <label className="text-sm font-medium">Source</label>
-                <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); void refreshCalendarDots(v, monthForCalendar); void refreshStartedDatesForMe(v, monthForCalendar); void refreshMySolvesForMonth(v, monthForCalendar); }}>
+                <Select value={selectedSource} onValueChange={(v) => { setSelectedSource(v); void refreshPuzzleProgress(v, monthForCalendar); }}>
                   <SelectTrigger>
                     <span className="text-left">
                       {selectedSource ? PUZZLE_SOURCES.find(s => s.value === selectedSource)?.label : "Select a puzzle source"}
@@ -4144,15 +4100,13 @@ export default function App() {
                   onChange={(e) => { setSelectedDate(e.target.value); setMonthForCalendar(e.target.value.slice(0, 7)); }}
                 />
                 <CalendarMini
-                  month={monthForCalendar}
-                  onMonthChange={(m) => { setMonthForCalendar(m); void refreshCalendarDots(selectedSource || 'lat', m); void refreshStartedDatesForMe(selectedSource || 'lat', m); void refreshMySolvesForMonth(selectedSource || 'lat', m); }}
-                  onPickDate={(d) => { setSelectedDate(d); }}
-                  fetchedDates={fetchedDatesForMonth}
-                  startedDatesForMe={startedDatesForMe}
-                  solvedDatesForMe={solvedDatesForMe}
-                  currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
-                  selectedDate={selectedDate}
-                />
+                month={monthForCalendar}
+                onMonthChange={(m) => { setMonthForCalendar(m); void refreshPuzzleProgress(selectedSource || 'lat', m); }}
+                onPickDate={(d) => { setSelectedDate(d); }}
+                puzzleProgressData={puzzleProgressData}
+                currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
+                selectedDate={selectedDate}
+              />
               </div>
             </div>
             <DialogFooter>
@@ -5247,14 +5201,12 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
 }
 
 function CalendarMini({
-  month, onMonthChange, onPickDate, fetchedDates, startedDatesForMe, solvedDatesForMe, currentPuzzleDate, selectedDate
+  month, onMonthChange, onPickDate, puzzleProgressData, currentPuzzleDate, selectedDate
 }: {
   month: string;
   onMonthChange: (m: string) => void;
   onPickDate: (d: string) => void;
-  fetchedDates: Set<string>;
-  startedDatesForMe: Set<string>;
-  solvedDatesForMe: Map<string, 'solo' | 'friends'>;
+  puzzleProgressData: Record<string, any>;
   currentPuzzleDate?: string;
   selectedDate?: string;
 }) {
@@ -5351,24 +5303,36 @@ function CalendarMini({
         {Array.from({ length: 42 }, (_, i) => {
           const d = weeks.flat()[i];
           const dateStr = d ? `${month}-${String(d).padStart(2, '0')}` : '';
-          const fetched = d ? fetchedDates.has(dateStr) : false;
-          const started = d ? startedDatesForMe.has(dateStr) : false;
-          const solveType = d ? solvedDatesForMe.get(dateStr) : null;
           const today = new Date().toISOString().slice(0, 10);
           const isFuture = d && dateStr > today;
           const isCurrentPuzzle = d && currentPuzzleDate && dateStr === currentPuzzleDate;
           const isSelected = d && selectedDate && dateStr === selectedDate;
 
-          // Determine dot color based on status (priority: solved > started > fetched)
-          let dotColor = "bg-transparent"; // default (no status)
-          if (solveType === 'solo') {
-            dotColor = "bg-blue-500"; // solved
-          } else if (solveType === 'friends') {
-            dotColor = "bg-green-500"; // solved w/ friends
-          } else if (started) {
-            dotColor = "bg-red-500"; // started (user input)
-          } else if (fetched) {
-            dotColor = "bg-orange-500"; // fetched only
+          // Get puzzle progress data for this date
+          const progressData = d ? puzzleProgressData[dateStr] : null;
+
+          // Determine what to display based on the new requirements
+          let cellContent = d ?? '';
+          let showCooperationIcon = false;
+          let dotColor = "bg-transparent";
+
+          if (d && progressData) {
+            if (progressData.currentUserSolved) {
+              // 4. Current user has solved the puzzle - show completion time
+              cellContent = formatSolveTime(progressData.currentUserTime || 0);
+              showCooperationIcon = progressData.currentUserCollaborated;
+            } else if (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) {
+              // 5. Current user has worked on puzzle but not solved - show percentage
+              cellContent = `${progressData.currentUserProgress}%`;
+              showCooperationIcon = progressData.currentUserCollaborated;
+            } else if (progressData.otherUsersSolved) {
+              // 2. Other users have solved it - show blue dot
+              dotColor = "bg-blue-500";
+            } else if (progressData.otherUsersPartial) {
+              // 3. Other users have partially completed - show red dot
+              dotColor = "bg-red-500";
+            }
+            // 1. No data for any user - show nothing (default)
           }
 
           return (
@@ -5377,7 +5341,7 @@ function CalendarMini({
               disabled={!d || !!isFuture}
               onClick={() => d && !isFuture && onPickDate(dateStr)}
               className={cn(
-                "h-8 rounded border text-sm flex items-center justify-center relative",
+                "h-8 rounded border text-[10px] flex items-center justify-center relative p-0.5",
                 !d ? "bg-muted/40 opacity-50 cursor-default" :
                   isFuture ? "bg-muted/60 opacity-40 cursor-not-allowed text-muted-foreground" :
                     isCurrentPuzzle ? "bg-primary text-primary-foreground border-primary border-2 shadow-lg" :
@@ -5386,8 +5350,13 @@ function CalendarMini({
               )}
               title={d ? dateStr : ''}
             >
-              {d ?? ''}
-              {d && (
+              <div className="flex flex-col items-center justify-center w-full h-full">
+                <span className="leading-none">{cellContent}</span>
+                {showCooperationIcon && (
+                  <CooperationIcon className="w-2 h-2 mt-0.5" />
+                )}
+              </div>
+              {d && dotColor !== "bg-transparent" && (
                 <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center">
                   <span className={cn("w-1.5 h-1.5 rounded-full", dotColor)} />
                 </span>
@@ -5397,9 +5366,9 @@ function CalendarMini({
         })}
       </div>
       <div className="flex items-center gap-3 px-3 pb-3 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500 inline-block" /> started</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> solved</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500 inline-block" /> solved w/ friends</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500 inline-block" /> others partial</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> others solved</span>
+        <span className="inline-flex items-center gap-1"><CooperationIcon className="w-3 h-3" /> collaboration</span>
       </div>
     </div>
   );

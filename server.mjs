@@ -1216,6 +1216,146 @@ async function getSolves(req, res, query) {
     }
 }
 
+// GET /api/puzzle-progress
+async function getPuzzleProgress(req, res, query) {
+    try {
+        const { source, month, current_user_id } = Object.fromEntries(query);
+        
+        if (!source || !month) {
+            return sendJSON(res, 400, { error: 'source and month are required' });
+        }
+
+        // Get all puzzle dates for the month
+        const puzzleDates = [];
+        const year = parseInt(month.substring(0, 4));
+        const monthNum = parseInt(month.substring(5, 7));
+        const daysInMonth = new Date(year, monthNum, 0).getDate();
+        
+        for (let day = 1; day <= daysInMonth; day++) {
+            const date = `${month}-${String(day).padStart(2, '0')}`;
+            puzzleDates.push(date);
+        }
+
+        const progressData = {};
+
+        for (const date of puzzleDates) {
+            progressData[date] = {
+                currentUserSolved: false,
+                currentUserProgress: null,
+                currentUserTime: null,
+                currentUserCollaborated: false,
+                otherUsersSolved: false,
+                otherUsersPartial: false
+            };
+
+            // Check solves table for this puzzle
+            const solveRows = db.prepare(`
+                SELECT seconds, participants_ids 
+                FROM solves 
+                WHERE source = ? AND date = ?
+            `).all(source, date);
+
+            let currentUserInSolve = false;
+            let otherUsersInSolve = false;
+            let solveTime = null;
+            let collaborators = 0;
+
+            for (const solve of solveRows) {
+                try {
+                    const participants = JSON.parse(solve.participants_ids || '[]');
+                    const hasCurrentUser = current_user_id && participants.includes(current_user_id);
+                    const hasOtherUsers = participants.some(p => p !== current_user_id);
+
+                    if (hasCurrentUser) {
+                        currentUserInSolve = true;
+                        solveTime = solve.seconds;
+                        collaborators = participants.length;
+                    }
+                    if (hasOtherUsers) {
+                        otherUsersInSolve = true;
+                    }
+                } catch (e) {
+                    console.warn(`Failed to parse participants for solve ${solve.solve_id}:`, e);
+                }
+            }
+
+            if (currentUserInSolve) {
+                progressData[date].currentUserSolved = true;
+                progressData[date].currentUserTime = solveTime;
+                progressData[date].currentUserCollaborated = collaborators > 1;
+            } else if (otherUsersInSolve) {
+                progressData[date].otherUsersSolved = true;
+            }
+
+            // If current user hasn't solved, check for partial progress
+            if (!currentUserInSolve && current_user_id) {
+                // Get puzzle ID for this date/source combination
+                // We need to find a room that has this puzzle loaded to get the puzzle ID
+                const roomRows = db.prepare(`
+                    SELECT puzzle_json 
+                    FROM rooms 
+                    WHERE source = ? AND publish_date = ?
+                    LIMIT 1
+                `).all(source, date);
+
+                if (roomRows.length > 0) {
+                    try {
+                        const puzzle = JSON.parse(roomRows[0].puzzle_json);
+                        const puzzleId = getPuzzleId(puzzle);
+
+                        // Check user_puzzle_states for current user's progress
+                        const userState = loadUserPuzzleState(current_user_id, puzzleId);
+                        if (userState && userState.cells) {
+                            const cells = JSON.parse(userState.cells);
+                            const totalCells = puzzle.grid.filter(cell => !cell.block).length;
+                            const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
+                            
+                            if (filledCells > 0) {
+                                const percentage = Math.floor((filledCells / totalCells) * 100);
+                                progressData[date].currentUserProgress = percentage;
+                                
+                                // Check if others have contributed
+                                if (userState.owners) {
+                                    const owners = JSON.parse(userState.owners);
+                                    const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
+                                    progressData[date].currentUserCollaborated = hasOtherOwners;
+                                }
+                            }
+                        }
+
+                        // Check if other users have partial progress
+                        const otherUserStates = db.prepare(`
+                            SELECT cells_json, owners_json 
+                            FROM user_puzzle_states 
+                            WHERE puzzle_id = ? AND user_id != ?
+                        `).all(puzzleId, current_user_id || '');
+
+                        for (const state of otherUserStates) {
+                            try {
+                                const cells = JSON.parse(state.cells_json);
+                                const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
+                                if (filledCells > 0) {
+                                    progressData[date].otherUsersPartial = true;
+                                    break;
+                                }
+                            } catch (e) {
+                                console.warn('Failed to parse user state cells:', e);
+                            }
+                        }
+                    } catch (e) {
+                        console.warn(`Failed to process puzzle data for ${date}:`, e);
+                    }
+                }
+            }
+        }
+
+        return sendJSON(res, 200, { progress: progressData });
+    } catch (e) {
+        console.error('Error in getPuzzleProgress:', e);
+        return sendJSON(res, 500, { error: String(e?.message || e) });
+    }
+}
+
 // GET /api/fetches
 async function getFetches(req, res, query) {
     try {
@@ -1308,6 +1448,7 @@ const ROUTES = new Map([
     ['POST /api/download-puzzle', postDownloadPuzzle],
     ['GET  /api/room-for-ip', getRoomForIP],
     ['GET  /api/solves', getSolves],
+    ['GET  /api/puzzle-progress', getPuzzleProgress],
     ['GET  /api/fetches', getFetches],
     ['GET  /api/started', getStarted],
     ['POST /api/started', postStarted],
