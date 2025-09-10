@@ -1860,6 +1860,21 @@ export default function App() {
 
     if (delta === -1) {
       if (goBackDirty(false)) return true;           // <- walk the trail
+      
+      // Fallback: if trail is empty, find previous incomplete clue in reading order
+      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+      
+      // Look backwards for an incomplete clue
+      for (let step = 1; step <= base.length; step++) {
+        const j = (curIdx - step + base.length) % base.length;
+        const candidate = base[j];
+        const id = clueId(candidate.num, candidate.dir);
+        if (isIncomplete(candidate) && !playerClueIds.has(id)) {
+          const fb = firstBlankIn(candidate);
+          move(fb.r, fb.c, candidate.dir);
+          return true;
+        }
+      }
       return false;
     }
 
