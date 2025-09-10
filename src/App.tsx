@@ -445,9 +445,13 @@ function CooperationIcon({ className = "" }: { className?: string }) {
 
 function ProgressWheel({ percentage, className = "" }: { percentage: number; className?: string }) {
   const radius = 8;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDasharray = circumference;
-  const strokeDashoffset = circumference - (percentage / 100) * circumference;
+  const angle = (percentage / 100) * 360;
+
+  // Calculate the end point of the arc for the filled portion
+  const endAngle = (angle - 90) * (Math.PI / 180); // -90 to start from top
+  const largeArcFlag = angle > 180 ? 1 : 0;
+  const endX = 10 + radius * Math.cos(endAngle);
+  const endY = 10 + radius * Math.sin(endAngle);
 
   return (
     <svg className={className} width="20" height="20" viewBox="0 0 20 20">
@@ -456,24 +460,16 @@ function ProgressWheel({ percentage, className = "" }: { percentage: number; cla
         cx="10"
         cy="10"
         r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        opacity="0.2"
+        fill="#6b7280"
+        opacity="0.3"
       />
-      {/* Progress circle */}
-      <circle
-        cx="10"
-        cy="10"
-        r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeDasharray={strokeDasharray}
-        strokeDashoffset={strokeDashoffset}
-        strokeLinecap="round"
-        transform="rotate(-90 10 10)"
-      />
+      {/* Progress filled disc */}
+      {percentage > 0 && (
+        <path
+          d={`M 10 10 L 10 ${10 - radius} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${endX} ${endY} Z`}
+          fill="#6b7280"
+        />
+      )}
     </svg>
   );
 }
@@ -5372,6 +5368,7 @@ function CalendarMini({
               showProgressWheel = true;
               progressPercentage = progressData.currentUserProgress;
               showCooperationIcon = progressData.currentUserCollaborated;
+              showDayNumber = false;
               cellContent = '';
             } else if (progressData.otherUsersSolved) {
               // 2. Other users have solved it - show blue dot
