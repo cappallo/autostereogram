@@ -336,12 +336,13 @@ CREATE TABLE IF NOT EXISTS started (
 CREATE TABLE IF NOT EXISTS user_puzzle_states (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  puzzle_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,        -- YYYY-MM-DD
   cells_json TEXT NOT NULL,  -- JSON array of cell states
   timer_seconds INTEGER DEFAULT 0,
   owners_json TEXT,          -- JSON map "r,c" -> user_id
   last_updated INTEGER NOT NULL,
-  UNIQUE(user_id, puzzle_id)
+  UNIQUE(user_id, source, date)
 );
 CREATE TABLE IF NOT EXISTS puzzle_cache (
   id TEXT PRIMARY KEY,
@@ -379,6 +380,8 @@ function ensureColumn(table, column) {
 ensureColumn('cells', 'owner_user_id');
 ensureColumn('cells', 'ink_type');
 ensureColumn('user_puzzle_states', 'owners_json');
+ensureColumn('user_puzzle_states', 'source');
+ensureColumn('user_puzzle_states', 'date');
 
 // in-memory presence only
 const rooms = new Map(); // roomId -> Set<Client>
@@ -577,11 +580,11 @@ function getPuzzleIdForRoom(roomId) {
 
 function persistTimerForUser(roomId, userId, seconds) {
     if (!userId) return;
-    const puzzleId = getPuzzleIdForRoom(roomId);
-    if (!puzzleId) return;
+    const roomRow = getRoomRow(roomId);
+    if (!roomRow || !roomRow.source || !roomRow.publish_date) return;
     const cells = lettersForRoom(roomId); // snapshot current letters
     const owners = ownersForRoom(roomId);
-    saveUserPuzzleState(userId, puzzleId, cells, owners, Math.max(0, Number(seconds) | 0));
+    saveUserPuzzleState(userId, roomRow.source, roomRow.publish_date, cells, owners, Math.max(0, Number(seconds) | 0));
 }
 
 function persistTimerForAllPresentUsers(roomId, seconds) {
@@ -1052,8 +1055,8 @@ function commitOp(roomId, type, payload, userId, opId) {
                 .run(epoch, nextSeq, JSON.stringify(processedPuzzle), Date.now(), source || null, publishDate || null, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '', roomId);
 
             // Try to restore user's saved state for this puzzle
-            if (userId) {
-                const savedState = loadUserPuzzleState(userId, processedPuzzleId);
+            if (userId && source && publishDate) {
+                const savedState = loadUserPuzzleState(userId, source, publishDate);
 
                 if (savedState && savedState.cells && typeof savedState.cells === 'object') {
                     // Support object map {"r,c":"A"}; ignore anything else

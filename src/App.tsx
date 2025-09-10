@@ -2962,7 +2962,7 @@ export default function App() {
       // Show manual selection dialog (room name parsing no longer used)
       const today = new Date().toISOString().slice(0, 10);
       // Use current puzzle's source and date if available, otherwise fall back to puzzle object, then defaults
-      const defaultSource = currentPuzzleSource || puzzle?.source || 'lat';
+      const defaultSource = currentPuzzleSource || puzzle?.source || 'latm';
       const defaultDate = currentPuzzleDate || puzzle?.publishDate || today;
       setSelectedSource(defaultSource);
       setSelectedDate(defaultDate);
