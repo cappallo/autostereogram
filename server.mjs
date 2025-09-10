@@ -526,13 +526,13 @@ function chatsForRoom(roomId, limit = 200) {
 }
 
 // Generate unique puzzle identifier from puzzle metadata
-function getPuzzleId(puzzle) {
-    const title = puzzle.title || 'untitled';
-    const author = puzzle.author || 'unknown';
-    const copyright = puzzle.copyright || '';
-    // Create a stable hash-like identifier
-    return `${title}|${author}|${copyright}`.toLowerCase().replace(/[^a-z0-9|]/g, '_');
-}
+// function getPuzzleId(puzzle) {
+//     const title = puzzle.title || 'untitled';
+//     const author = puzzle.author || 'unknown';
+//     const copyright = puzzle.copyright || '';
+//     // Create a stable hash-like identifier
+//     return `${title}|${author}|${copyright}`.toLowerCase().replace(/[^a-z0-9|]/g, '_');
+// }
 
 // Save current user's puzzle state
 function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = null) {
@@ -567,16 +567,16 @@ function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds =
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
-function getPuzzleIdForRoom(roomId) {
-    const row = getRoomRow(roomId);
-    if (!row) return null;
-    try {
-        const puzzle = JSON.parse(row.puzzle_json);
-        return getPuzzleId(puzzle);
-    } catch {
-        return null;
-    }
-}
+// function getPuzzleIdForRoom(roomId) {
+//     const row = getRoomRow(roomId);
+//     if (!row) return null;
+//     try {
+//         const puzzle = JSON.parse(row.puzzle_json);
+//         return getPuzzleId(puzzle);
+//     } catch {
+//         return null;
+//     }
+// }
 
 function persistTimerForUser(roomId, userId, seconds) {
     if (!userId) return;
@@ -598,14 +598,14 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     // opts: { keepRunning?: boolean, broadcast?: boolean }
     const { keepRunning = false, broadcast: shouldBroadcast = true } = opts;
     const roomTimer = getRoomTimer(roomId);
-    const puzzleId = getPuzzleIdForRoom(roomId);
+    // const puzzleId = getPuzzleIdForRoom(roomId);
 
-    logger.debug('timer', `syncTimerToMaxAmongPresent: roomId=${roomId}, puzzleId=${puzzleId}`);
+    // logger.debug('timer', `syncTimerToMaxAmongPresent: roomId=${roomId}, puzzleId=${puzzleId}`);
 
-    if (!puzzleId) {
-        logger.debug('timer', `No puzzleId found for room ${roomId}, returning current timer`);
-        return roomTimer;
-    }
+    // if (!puzzleId) {
+    //     logger.debug('timer', `No puzzleId found for room ${roomId}, returning current timer`);
+    //     return roomTimer;
+    // }
 
     let maxSeconds = roomTimer.elapsedSeconds || 0;
     // Preserve current running state unless explicitly overridden
@@ -651,7 +651,7 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
 
     // Then check timer data for present users in user_puzzle_states
     for (const uid of presentUserIds) {
-        const st = loadUserPuzzleState(uid, puzzleId);
+        const st = loadUserPuzzleState(uid, source, publishDate);
         logger.debug('timer', `User ${uid}: loaded state timerSeconds=${st?.timerSeconds}`);
         if (st && typeof st.timerSeconds === 'number' && st.timerSeconds > maxSeconds) {
             logger.debug('timer', `Updating maxSeconds from ${maxSeconds} to ${st.timerSeconds} for user ${uid}`);
@@ -1024,17 +1024,20 @@ function commitOp(roomId, type, payload, userId, opId) {
                 const currentRoom = getRoomRow(roomId);
                 if (currentRoom && currentRoom.puzzle_json) {
                     try {
-                        const currentPuzzle = JSON.parse(currentRoom.puzzle_json);
-                        // The stored puzzle is already processed, so use it directly for ID generation
-                        const currentPuzzleId = getPuzzleId(currentPuzzle);
                         const currentCells = lettersForRoom(roomId);
                         const currentOwners = ownersForRoom(roomId);
 
                         // Persist the *actual* current timer on the puzzle we are leaving
                         const roomTimerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
 
+                        // Use current room's source and publish_date for saving state
+                        const currentSource = currentRoom.source;
+                        const currentPublishDate = currentRoom.publish_date;
+
                         // Only save timer if it's meaningful (> 0), otherwise don't overwrite existing timer
-                        saveUserPuzzleState(userId, currentPuzzleId, currentCells, currentOwners, roomTimerSeconds > 0 ? roomTimerSeconds : undefined);
+                        if (currentSource && currentPublishDate) {
+                            saveUserPuzzleState(userId, currentSource, currentPublishDate, currentCells, currentOwners, roomTimerSeconds > 0 ? roomTimerSeconds : undefined);
+                        }
                     } catch (e) {
                         logger.error('commitOp', 'Error saving current puzzle state:', e);
                     }
@@ -1046,7 +1049,7 @@ function commitOp(roomId, type, payload, userId, opId) {
 
             // Generate puzzle ID from processed puzzle (with emojis converted)
             // This ensures consistent puzzle IDs for saved state matching
-            const processedPuzzleId = getPuzzleId(processedPuzzle);
+            // const processedPuzzleId = getPuzzleId(processedPuzzle);
 
             // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
