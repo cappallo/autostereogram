@@ -442,6 +442,41 @@ function CooperationIcon({ className = "" }: { className?: string }) {
   );
 }
 
+function ProgressWheel({ percentage, className = "" }: { percentage: number; className?: string }) {
+  const radius = 8;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDasharray = circumference;
+  const strokeDashoffset = circumference - (percentage / 100) * circumference;
+  
+  return (
+    <svg className={className} width="20" height="20" viewBox="0 0 20 20">
+      {/* Background circle */}
+      <circle
+        cx="10"
+        cy="10"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        opacity="0.2"
+      />
+      {/* Progress circle */}
+      <circle
+        cx="10"
+        cy="10"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeDasharray={strokeDasharray}
+        strokeDashoffset={strokeDashoffset}
+        strokeLinecap="round"
+        transform="rotate(-90 10 10)"
+      />
+    </svg>
+  );
+}
+
 const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
 
 function randomRoomName() {
@@ -5322,15 +5357,22 @@ function CalendarMini({
           let showCooperationIcon = false;
           let dotColor = "bg-transparent";
 
+          let showProgressWheel = false;
+          let progressPercentage = 0;
+          let showDayNumber = true;
+          
           if (d && progressData) {
             if (progressData.currentUserSolved) {
               // 4. Current user has solved the puzzle - show completion time
               cellContent = formatSolveTime(progressData.currentUserTime || 0);
               showCooperationIcon = progressData.currentUserCollaborated;
+              showDayNumber = false;
             } else if (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) {
-              // 5. Current user has worked on puzzle but not solved - show percentage
-              cellContent = `${progressData.currentUserProgress}%`;
+              // 5. Current user has worked on puzzle but not solved - show progress wheel
+              showProgressWheel = true;
+              progressPercentage = progressData.currentUserProgress;
               showCooperationIcon = progressData.currentUserCollaborated;
+              cellContent = '';
             } else if (progressData.otherUsersSolved) {
               // 2. Other users have solved it - show blue dot
               dotColor = "bg-blue-500";
@@ -5356,17 +5398,28 @@ function CalendarMini({
               )}
               title={d ? dateStr : ''}
             >
-              <div className="flex flex-col items-center justify-center w-full h-full">
-                <span className={cn(
-                  "leading-none",
-                  // Make day numbers bold and larger when no progress data
-                  !progressData || (!progressData.currentUserSolved && progressData.currentUserProgress === null && !progressData.otherUsersSolved && !progressData.otherUsersPartial) 
-                    ? "font-bold text-xs" 
-                    : "text-[10px]"
-                )}>{cellContent}</span>
-                {showCooperationIcon && (
-                  <CooperationIcon className="w-2 h-2 mt-0.5" />
+              <div className="relative w-full h-full">
+                {/* Day number in top left corner */}
+                {showDayNumber && (
+                  <span className="absolute top-0.5 left-0.5 text-[8px] text-muted-foreground font-light leading-none">
+                    {d}
+                  </span>
                 )}
+                
+                {/* Main content area */}
+                <div className="flex flex-col items-center justify-center w-full h-full">
+                  {showProgressWheel ? (
+                    <ProgressWheel percentage={progressPercentage} className="text-primary" />
+                  ) : (
+                    cellContent && (
+                      <span className="text-[10px] leading-none text-center">{cellContent}</span>
+                    )
+                  )}
+                  
+                  {showCooperationIcon && (
+                    <CooperationIcon className="w-2 h-2 mt-0.5" />
+                  )}
+                </div>
               </div>
               {d && dotColor !== "bg-transparent" && (
                 <span className="absolute bottom-0.5 inset-x-0 flex items-center justify-center">
