@@ -5406,7 +5406,10 @@ function CalendarMini({
                 {/* Main content area */}
                 <div className="flex flex-col items-center justify-center w-full h-full">
                   {showProgressWheel ? (
-                    <ProgressWheel percentage={progressPercentage} className="text-primary" />
+                    <ProgressWheel 
+                      percentage={progressPercentage} 
+                      className={isCurrentPuzzle ? "text-primary-foreground" : "text-primary"} 
+                    />
                   ) : (
                     cellContent && (
                       <span className="text-[10px] leading-none text-center">{cellContent}</span>
