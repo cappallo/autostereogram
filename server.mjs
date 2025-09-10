@@ -532,8 +532,8 @@ function getPuzzleId(puzzle) {
 }
 
 // Save current user's puzzle state
-function saveUserPuzzleState(userId, puzzleId, cells, owners, timerSeconds = null) {
-    if (!userId || !puzzleId) return;
+function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = null) {
+    if (!userId || !source || !date) return;
 
     const cellsJson = JSON.stringify(cells || []);
     const ownersJson = JSON.stringify(owners || {});
@@ -542,24 +542,24 @@ function saveUserPuzzleState(userId, puzzleId, cells, owners, timerSeconds = nul
     if (timerSeconds !== null) {
         // Update with timer
         db.prepare(`
-            INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
-            VALUES(?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, source, date) DO UPDATE SET
                 cells_json = excluded.cells_json,
                 owners_json = excluded.owners_json,
                 timer_seconds = excluded.timer_seconds,
                 last_updated = excluded.last_updated
-        `).run(stateId, userId, puzzleId, cellsJson, ownersJson, timerSeconds, Date.now());
+        `).run(stateId, userId, source, date, cellsJson, ownersJson, timerSeconds, Date.now());
     } else {
         // Update without touching timer
         db.prepare(`
-            INSERT INTO user_puzzle_states(id, user_id, puzzle_id, cells_json, owners_json, timer_seconds, last_updated)
-            VALUES(?, ?, ?, ?, ?, 0, ?)
-            ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
+            VALUES(?, ?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(user_id, source, date) DO UPDATE SET
                 cells_json = excluded.cells_json,
                 owners_json = excluded.owners_json,
                 last_updated = excluded.last_updated
-        `).run(stateId, userId, puzzleId, cellsJson, ownersJson, Date.now());
+        `).run(stateId, userId, source, date, cellsJson, ownersJson, Date.now());
     }
 }
 
@@ -684,13 +684,13 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
 }
 
 // Load user's saved puzzle state
-function loadUserPuzzleState(userId, puzzleId) {
-    if (!userId || !puzzleId) return null;
+function loadUserPuzzleState(userId, source, date) {
+    if (!userId || !source || !date) return null;
 
     const state = db.prepare(`
         SELECT cells_json, timer_seconds, owners_json FROM user_puzzle_states
-        WHERE user_id = ? AND puzzle_id = ?
-    `).get(userId, puzzleId);
+        WHERE user_id = ? AND source = ? AND date = ?
+    `).get(userId, source, date);
 
     if (!state) return null;
 
@@ -1289,10 +1289,43 @@ async function getPuzzleProgress(req, res, query) {
                 progressData[date].otherUsersSolved = true;
             }
 
-            // If current user hasn't solved, check for partial progress
-            if (!currentUserInSolve && current_user_id) {
-                // Get puzzle ID for this date/source combination
-                // We need to find a room that has this puzzle loaded to get the puzzle ID
+            // Check for partial progress using simple source/date lookup
+            if (current_user_id) {
+                // Check user_puzzle_states for current user's progress using source/date
+                const userState = loadUserPuzzleState(current_user_id, source, date);
+                let cells = {};
+                let owners = {};
+
+                if (userState && userState.cells) {
+                    cells = userState.cells;
+                    if (userState.owners) {
+                        owners = userState.owners;
+                    }
+                }
+
+                // Also check current room state for this puzzle
+                const currentRooms = db.prepare(`
+                    SELECT id, puzzle_json 
+                    FROM rooms 
+                    WHERE source = ? AND publish_date = ?
+                `).all(source, date);
+
+                for (const room of currentRooms) {
+                    try {
+                        // Get current room letters and owners
+                        const roomLetters = lettersForRoom(room.id);
+                        const roomOwners = ownersForRoom(room.id);
+
+                        // Merge room data with saved state
+                        Object.assign(cells, roomLetters);
+                        Object.assign(owners, roomOwners);
+                    } catch (e) {
+                        // Ignore parsing errors
+                    }
+                }
+
+                // Get puzzle metadata to calculate progress
+                let totalCells = 225; // Default 15x15 grid
                 const roomRows = db.prepare(`
                     SELECT puzzle_json 
                     FROM rooms 
@@ -1303,78 +1336,45 @@ async function getPuzzleProgress(req, res, query) {
                 if (roomRows.length > 0) {
                     try {
                         const puzzle = JSON.parse(roomRows[0].puzzle_json);
-                        const puzzleId = getPuzzleId(puzzle);
+                        totalCells = puzzle.grid.filter(cell => !cell.block).length;
+                    } catch (e) {
+                        // Use default if parsing fails
+                    }
+                }
 
-                        // Check user_puzzle_states for current user's progress
-                        const userState = loadUserPuzzleState(current_user_id, puzzleId);
-                        let cells = {};
-                        let owners = {};
+                const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
 
-                        if (userState && userState.cells) {
-                            cells = userState.cells;
-                            if (userState.owners) {
-                                owners = userState.owners;
-                            }
-                        }
+                if (filledCells > 0) {
+                    const percentage = Math.floor((filledCells / totalCells) * 100);
+                    // Only set progress if user hasn't solved, otherwise keep solve data
+                    if (!currentUserInSolve) {
+                        progressData[date].currentUserProgress = percentage;
+                    }
 
-                        // Also check current room state for this puzzle
-                        const currentRooms = db.prepare(`
-                            SELECT id, puzzle_json 
-                            FROM rooms 
-                            WHERE source = ? AND publish_date = ?
-                        `).all(source, date);
+                    // Check if others have contributed
+                    const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
+                    if (!currentUserInSolve) {
+                        progressData[date].currentUserCollaborated = hasOtherOwners;
+                    }
+                }
 
-                        for (const room of currentRooms) {
-                            try {
-                                const roomPuzzle = JSON.parse(room.puzzle_json);
-                                const roomPuzzleId = getPuzzleId(roomPuzzle);
-                                if (roomPuzzleId === puzzleId) {
-                                    // Get current room letters and owners
-                                    const roomLetters = lettersForRoom(room.id);
-                                    const roomOwners = ownersForRoom(room.id);
+                // Check if other users have partial progress using source/date
+                const otherUserStates = db.prepare(`
+                    SELECT cells_json, owners_json 
+                    FROM user_puzzle_states 
+                    WHERE source = ? AND date = ? AND user_id != ?
+                `).all(source, date, current_user_id || '');
 
-                                    // Merge room data with saved state
-                                    Object.assign(cells, roomLetters);
-                                    Object.assign(owners, roomOwners);
-                                }
-                            } catch (e) {
-                                // Ignore parsing errors
-                            }
-                        }
-
-                        const totalCells = puzzle.grid.filter(cell => !cell.block).length;
+                for (const state of otherUserStates) {
+                    try {
+                        const cells = JSON.parse(state.cells_json);
                         const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
-
                         if (filledCells > 0) {
-                            const percentage = Math.floor((filledCells / totalCells) * 100);
-                            progressData[date].currentUserProgress = percentage;
-
-                            // Check if others have contributed
-                            const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
-                            progressData[date].currentUserCollaborated = hasOtherOwners;
-                        }
-
-                        // Check if other users have partial progress
-                        const otherUserStates = db.prepare(`
-                            SELECT cells_json, owners_json 
-                            FROM user_puzzle_states 
-                            WHERE puzzle_id = ? AND user_id != ?
-                        `).all(puzzleId, current_user_id || '');
-
-                        for (const state of otherUserStates) {
-                            try {
-                                const cells = JSON.parse(state.cells_json);
-                                const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
-                                if (filledCells > 0) {
-                                    progressData[date].otherUsersPartial = true;
-                                    break;
-                                }
-                            } catch (e) {
-                                console.warn('Failed to parse user state cells:', e);
-                            }
+                            progressData[date].otherUsersPartial = true;
+                            break;
                         }
                     } catch (e) {
-                        console.warn(`Failed to process puzzle data for ${date}:`, e);
+                        console.warn('Failed to parse user state cells:', e);
                     }
                 }
             }

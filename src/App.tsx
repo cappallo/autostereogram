@@ -4138,7 +4138,7 @@ export default function App() {
                 />
                 <CalendarMini
                   month={monthForCalendar}
-                  onMonthChange={(m) => { setMonthForCalendar(m); void refreshPuzzleProgress(selectedSource || 'lat', m); }}
+                  onMonthChange={(m) => { setMonthForCalendar(m); void refreshPuzzleProgress(selectedSource, m); }}
                   onPickDate={(d) => { setSelectedDate(d); }}
                   puzzleProgressData={puzzleProgressData}
                   currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
@@ -5406,9 +5406,9 @@ function CalendarMini({
                 {/* Main content area */}
                 <div className="flex flex-col items-center justify-center w-full h-full">
                   {showProgressWheel ? (
-                    <ProgressWheel 
-                      percentage={progressPercentage} 
-                      className={isCurrentPuzzle ? "text-primary-foreground" : "text-primary"} 
+                    <ProgressWheel
+                      percentage={progressPercentage}
+                      className={isCurrentPuzzle ? "text-primary-foreground" : "text-primary"}
                     />
                   ) : (
                     cellContent && (
