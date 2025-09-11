@@ -152,7 +152,7 @@ import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCc
 import { ThemeToggle } from "./components/theme-toggle";
 import { StatsDialog } from "./components/StatsDialog";
 import { useTheme } from './lib/use-theme';
-import { DEBUG_PREFIX, PUZZLE_SOURCES, ROOM_NAMES, ROOM_STORAGE_KEY } from "./lib/constants";
+import { DEBUG_PREFIX, PUZZLE_SOURCES, CUSTOMIZE_LONG_PRESS_DELAY, ROOM_NAMES, ROOM_STORAGE_KEY } from "./lib/constants";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "./components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "./components/ui/select";
 import { CalendarMini, type PuzzleProgressData } from "./components/CalendarMini";
@@ -439,6 +439,34 @@ export default function App() {
       }
     }
   }, []);
+
+  // Disable native long-press selection/callout everywhere except real text inputs.
+  // Prevents the ~500ms long-press haptic from iOS/Android text-selection.
+  // useEffect(() => {
+  //   const isEditable = (el: EventTarget | null): boolean => {
+  //     let node = el as HTMLElement | null;
+  //     while (node && node !== document.body) {
+  //       if (node.matches?.('input, textarea, select, [contenteditable="true"], .allow-selection')) {
+  //         return true;
+  //       }
+  //       node = node.parentElement;
+  //     }
+  //     return false;
+  //   };
+  //   const onContextMenuOrSelectStart = (e: Event) => {
+  //     if (!isEditable(e.target)) {
+  //       e.preventDefault();
+  //       e.stopPropagation();
+  //       return false;
+  //     }
+  //   };
+  //   document.addEventListener('contextmenu', onContextMenuOrSelectStart);
+  //   document.addEventListener('selectstart', onContextMenuOrSelectStart);
+  //   return () => {
+  //     document.removeEventListener('contextmenu', onContextMenuOrSelectStart);
+  //     document.removeEventListener('selectstart', onContextMenuOrSelectStart);
+  //   };
+  // }, []);
 
   // Reset timer when room changes (no persistence)
   const prevRoomRef = useRef(room);
@@ -2746,7 +2774,7 @@ export default function App() {
                       style={{
                         fontSize: 'clamp(1.125rem, 2.5vw, 1.5rem)', // Responsive sizing: 18px to 24px
                         lineHeight: '1.4',
-                        userSelect: 'none'
+                        // userSelect: 'none'
                       }}
                       onClick={toggleDir}
                     >
@@ -3114,7 +3142,7 @@ export default function App() {
 
                         </AvatarFallback>
                       </Avatar>
-                      <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
+                      <span className="select-none">{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
                     </span>
                   ))}
                   {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -3868,7 +3896,7 @@ function ClueList({ puzzle, dir, sel, onJump, letters }: { puzzle: Puzzle; dir: 
           <div key={`${dir}-${s.num}`} className={clsx("rounded-md p-2 cursor-pointer hover:bg-muted/50", isSameCell(sel, s) && "bg-muted")} onClick={() => onJump(s.r, s.c, dir)}>
             <div className="flex items-center gap-2 text-sm">
               <Badge variant={filled ? "default" : "secondary"}>{s.num}</Badge>
-              <span className="clue-text flex-1 select-none" style={{ userSelect: 'none' }}>{renderClueText(puzzle.clues[dir][s.num])}</span>
+              <span className="clue-text flex-1 select-none">{renderClueText(puzzle.clues[dir][s.num])}</span>
               <span className="text-xs text-muted-foreground">{w.length} letters</span>
             </div>
           </div>
@@ -4313,7 +4341,7 @@ function QuickAction({ position, onEmojiSelect, onClose }: {
       setIsLongPress(true);
       setSelectedSlot(index);
       setShowEmojiDialog(true);
-    }, 500); // 500ms for long press
+    }, CUSTOMIZE_LONG_PRESS_DELAY);
     setLongPressTimer(timer);
   };
 

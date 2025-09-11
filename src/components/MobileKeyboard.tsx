@@ -72,17 +72,17 @@ function ChatInput({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
-export function MobileKeyboard({ 
-  onKeyInput, 
-  onBackspace, 
-  onSwipeLeft, 
-  onSwipeRight, 
-  onSwipeUp, 
-  onSwipeDown, 
-  clue, 
-  onPrevClue, 
-  onNextClue, 
-  onRebus, 
+export function MobileKeyboard({
+  onKeyInput,
+  onBackspace,
+  onSwipeLeft,
+  onSwipeRight,
+  onSwipeUp,
+  onSwipeDown,
+  clue,
+  onPrevClue,
+  onNextClue,
+  onRebus,
   toggleDir,
   chat,
   roster,
@@ -195,7 +195,7 @@ export function MobileKeyboard({
               <div ref={chatEndMobileRef} />
             </div>
           </ScrollArea>
-          
+
           {/* Chat input */}
           <ChatInput onSend={onSendChat} />
         </div>
@@ -253,7 +253,7 @@ export function MobileKeyboard({
                       {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
                     </AvatarFallback>
                   </Avatar>
-                  <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
+                  <span className="select-none">{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
                 </span>
               ))}
               {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -302,7 +302,7 @@ export function MobileKeyboard({
                 style={{
                   fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
                   lineHeight: '1.3',
-                  userSelect: 'none'
+                  // userSelect: 'none'
                 }}
                 onClick={toggleDir}
               >

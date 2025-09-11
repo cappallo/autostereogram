@@ -1,5 +1,33 @@
-
 @import "tailwindcss";
+
+  
+  /* ── Anti long-press selection / haptic defaults ─────────────────────────── */
+/* Disable native text selection & iOS callout everywhere by default.        */
+/* Re-enable on inputs, textareas, contenteditable, or anything you mark     */
+/* with .allow-selection. This prevents the ~500ms long-press haptic outside */
+/* of edit controls on iOS/Android.                                          */
+html, body, #root, * {
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;          /* iOS: no Look Up / context menu */
+  -webkit-tap-highlight-color: transparent !important; /* Android ripple highlight off */
+}
+
+/* Allow selection + callout for real editable surfaces */
+/*input, textarea, select,*/ [contenteditable="true"], .allow-selection {
+  -webkit-user-select: text !important;
+  -moz-user-select: text !important;
+  -ms-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
+}
+
+/* Optional: faster-feeling taps on mobile buttons/links */
+button, [role="button"], a, .btn {
+  touch-action: manipulation;
+}
 
 @theme {
   --radius: 0.625rem;
@@ -101,7 +129,8 @@
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
   }
-  
+
+
   /* Circled cells are now rendered using emoji overlays instead of CSS borders */
   
   /* .circled-cell::after {

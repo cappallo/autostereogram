@@ -19,4 +19,9 @@ export const PUZZLE_SOURCES = [
 export const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
 export const DEBUG_PREFIX = '[DEBUG]';
 export const ROOM_STORAGE_KEY = 'bossword-room';
+export const CUSTOMIZE_LONG_PRESS_DELAY = 400;
+
+  // Long press detection - configurable parameters
+export const CROSSWORD_LONG_PRESS_DELAY = 400; // Duration in milliseconds for long press
+export const CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD = 20; // Movement threshold in pixels to cancel long press
 

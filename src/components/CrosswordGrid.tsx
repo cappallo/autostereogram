@@ -4,6 +4,7 @@ import { cn } from "../lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "../lib/styles";
 import type { Dir, Puzzle, PresenceUser, ActiveEmoji, InkType } from "../lib/types";
 import { cellsForWord, randomColor, initials, getStarredCells, triggerHapticFeedback } from "../lib/utils";
+import { CROSSWORD_LONG_PRESS_DELAY, CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD } from "@/lib/constants";
 
 // Component props interface
 interface CrosswordGridProps {
@@ -61,10 +62,6 @@ export function CrosswordGrid({
     : 400;
   const cellSize = Math.floor(maxGridWidth / cols);
 
-  // Long press detection - configurable parameters
-  const LONG_PRESS_DURATION_MS = 400; // Duration in milliseconds for long press
-  const LONG_PRESS_MOVEMENT_THRESHOLD = 20; // Movement threshold in pixels to cancel long press
-
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const longPressStarted = useRef(false);
   const longPressStartPos = useRef<{ x: number; y: number } | null>(null);
@@ -90,7 +87,7 @@ export function CrosswordGrid({
         onLongPress(r, c, x, y);
         triggerHapticFeedback('medium');
       }
-    }, LONG_PRESS_DURATION_MS); // Duration for long press
+    }, CROSSWORD_LONG_PRESS_DELAY); // Duration for long press
   };
 
   const handleLongPressMove = (event: React.TouchEvent | React.MouseEvent) => {
@@ -103,7 +100,7 @@ export function CrosswordGrid({
     const deltaY = Math.abs(clientY - longPressStartPos.current.y);
 
     // Cancel long press if user moves more than the threshold in any direction
-    if (deltaX > LONG_PRESS_MOVEMENT_THRESHOLD || deltaY > LONG_PRESS_MOVEMENT_THRESHOLD) {
+    if (deltaX > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD || deltaY > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD) {
       clearTimeout(longPressTimer.current);
       longPressTimer.current = null;
       longPressStartPos.current = null;
@@ -253,13 +250,13 @@ export function CrosswordGrid({
                     "absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1",
                     "md:hidden select-none",
                     wrong && "text-red-600"
-                  )} 
+                  )}
                     style={{
                       ...getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal'),
-                      userSelect: 'none',
-                      WebkitUserSelect: 'none',
-                      WebkitTouchCallout: 'none',
-                      WebkitTapHighlightColor: 'transparent'
+                      // userSelect: 'none',
+                      // WebkitUserSelect: 'none',
+                      // WebkitTouchCallout: 'none',
+                      // WebkitTapHighlightColor: 'transparent'
                     }}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
