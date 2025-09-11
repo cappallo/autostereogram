@@ -2917,7 +2917,7 @@ export default function App() {
               </div>
 
               {/* Mobile-only grid without Card wrapper */}
-              <div className="lg:hidden flex justify-center relative">
+              <div className="lg:hidden flex justify-center relative mb-[20vh]">
                 <div ref={gridRefMobile} tabIndex={0} className="outline-none">
                   <CrosswordGrid
                     puzzle={puzzle}
