@@ -148,7 +148,7 @@ function PlayerProgressBar({
     </div>
   );
 }
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings } from "lucide-react";
 import { ThemeToggle } from "./components/theme-toggle";
 import { StatsDialog } from "./components/StatsDialog";
 import { useTheme } from './lib/use-theme';
@@ -538,7 +538,7 @@ export default function App() {
   const gridRefDesktop = useRef<HTMLDivElement>(null);
   const gridRefMobile = useRef<HTMLDivElement>(null);
   const chatScrollRefDesktop = useRef<HTMLDivElement>(null);
-  const chatScrollRefMobile = useRef<HTMLDivElement>(null);
+
   // Sentinels that reliably autoscroll inside shadcn ScrollArea viewports
   const chatEndDesktopRef = useRef<HTMLDivElement>(null);
   const chatEndMobileRef = useRef<HTMLDivElement>(null);
@@ -3144,107 +3144,7 @@ export default function App() {
               </Card>
             </div>
 
-            {/* Mobile sidebar - show below on small screens */}
-            <div className="lg:hidden flex flex-col gap-4">
-              {/* Combined Chat and Players panel for mobile */}
-              <Card className="flex-1 flex flex-col py-2">
-                <CardContent className="flex flex-col flex-1 min-h-0 px-3 py-1">
-                  {/* Players row with chat toggle button */}
-                  <div className="flex items-center justify-between my-0">
-                    <div className="flex items-center gap-2">
-                      {/* Chat toggle button - moved to left */}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          const newChatOpen = !isMobileChatOpen;
-                          setIsMobileChatOpen(newChatOpen);
 
-                          // Clear unread messages when opening chat
-                          if (newChatOpen) {
-                            // Scroll to bottom after opening
-                            setTimeout(() => {
-                              window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                            }, 100);
-                          } else {
-                            // Scroll to top when closing
-                            setTimeout(() => {
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }, 100);
-                          }
-                        }}
-                        className={`ml-0 h-8 px-2`}
-                      >
-                        <MessageSquare className={`h-4 w-4`} />
-                        {isMobileChatOpen ? " Hide" : ""}
-                      </Button>
-
-                      {/* Player names */}
-                      <div className="flex flex-wrap gap-1">
-                        {roster.map((u, index) => (
-                          <span
-                            key={`${u.id}-${index}`}
-                            className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm"
-                            style={{ backgroundColor: u.color }}
-                          >
-                            <Avatar className="h-3 w-3">
-                              <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
-                                {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
-                              </AvatarFallback>
-                            </Avatar>
-                            <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
-                          </span>
-                        ))}
-                        {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
-                      </div>
-                    </div>
-
-                    {/* Pencil toggle button on the right */}
-                    <div className="flex items-center gap-0">
-                      <Button
-                        variant="outline"
-                        size="lg"
-                        onClick={() => setCurrentInkMode(currentInkMode === 'pencil' ? 'normal' : 'pencil')}
-                        className={cn(
-                          "h-10 w-10 p-0 rounded-lg border-2 transition-all",
-                          currentInkMode === 'pencil'
-                            ? "invert"
-                            : "bg-white hover:bg-accent"
-                        )}
-                      >
-                        <Pencil className="h-5 w-5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Collapsible chat section */}
-                  {isMobileChatOpen && (
-                    <>
-                      {/* Chat input */}
-                      <div className="mb-3 mt-3">
-                        <ChatInput onSend={(t) => t && sendChat(t)} />
-                      </div>
-
-                      {/* Chat messages */}
-                      <ScrollArea className="flex-1 rounded-md border bg-card p-3 max-h-64">
-                        <div className="space-y-3" ref={chatScrollRefMobile}>
-                          {chat.map((m, i) => (
-                            <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
-                              <Avatar className="h-6 w-6"><AvatarFallback>{initials(m.name)}</AvatarFallback></Avatar>
-                              <div>
-                                <div className="text-xs text-muted-foreground">{m.name} · {new Date(m.at).toLocaleTimeString()}</div>
-                                <div className="text-sm">{m.text}</div>
-                              </div>
-                            </div>
-                          ))}
-                          <div ref={chatEndMobileRef} />
-                        </div>
-                      </ScrollArea>
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
           </div>
         </div>
 
@@ -3283,6 +3183,17 @@ export default function App() {
             setRebusInputValue(rebusEntries[cellKey] || "");
             setRebusPopupOpen(true);
           }}
+          chat={chat}
+          roster={roster}
+          isMobileChatOpen={isMobileChatOpen}
+          setIsMobileChatOpen={setIsMobileChatOpen}
+          onSendChat={sendChat}
+          chatEndMobileRef={chatEndMobileRef}
+          selfId={selfId}
+          name={name}
+          nameBook={nameBook}
+          currentInkMode={currentInkMode}
+          setCurrentInkMode={setCurrentInkMode}
           onKeyInput={(key: string) => {
             const { r, c } = sel;
             const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);

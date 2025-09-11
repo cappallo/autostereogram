@@ -1,7 +1,18 @@
 import React, { useState } from "react";
 import { Button } from "./ui/button";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { triggerHapticFeedback, renderClueText } from "@/lib/utils";
+import { ChevronLeft, ChevronRight, MessageSquare, Pencil } from "lucide-react";
+import { triggerHapticFeedback, renderClueText, initials } from "@/lib/utils";
+import { ScrollArea } from "./ui/scroll-area";
+import { Avatar, AvatarFallback } from "./ui/avatar";
+import { cn } from "@/lib/utils";
+import type { PresenceUser, InkType } from "@/lib/types";
+
+interface ChatMessage {
+  from: string;
+  name: string;
+  text: string;
+  at: number;
+}
 
 interface MobileKeyboardProps {
   onKeyInput: (key: string) => void;
@@ -15,6 +26,50 @@ interface MobileKeyboardProps {
   onNextClue?: () => void;
   onRebus?: () => void;
   toggleDir?: () => void;
+  // Chat-related props
+  chat: ChatMessage[];
+  roster: PresenceUser[];
+  isMobileChatOpen: boolean;
+  setIsMobileChatOpen: (open: boolean) => void;
+  onSendChat: (text: string) => void;
+  chatEndMobileRef: React.RefObject<HTMLDivElement | null>;
+  selfId: string;
+  name: string;
+  nameBook: Record<string, string>;
+  currentInkMode: InkType;
+  setCurrentInkMode: (mode: InkType) => void;
+}
+
+function ChatInput({ onSend }: { onSend: (text: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="flex gap-2">
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && text.trim()) {
+            onSend(text.trim());
+            setText("");
+          }
+        }}
+        placeholder="Type a message..."
+        className="flex-1 px-3 py-2 text-sm border rounded-md bg-background"
+      />
+      <Button
+        onClick={() => {
+          if (text.trim()) {
+            onSend(text.trim());
+            setText("");
+          }
+        }}
+        size="sm"
+      >
+        Send
+      </Button>
+    </div>
+  );
 }
 
 export function MobileKeyboard({ 
@@ -28,7 +83,18 @@ export function MobileKeyboard({
   onPrevClue, 
   onNextClue, 
   onRebus, 
-  toggleDir 
+  toggleDir,
+  chat,
+  roster,
+  isMobileChatOpen,
+  setIsMobileChatOpen,
+  onSendChat,
+  chatEndMobileRef,
+  selfId,
+  name,
+  nameBook,
+  currentInkMode,
+  setCurrentInkMode
 }: MobileKeyboardProps) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -110,7 +176,109 @@ export function MobileKeyboard({
   };
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40">
+    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40" data-keyboard-container>
+      {/* Chat section - shows above everything when open */}
+      {isMobileChatOpen && (
+        <div className="bg-background border-t px-3 py-3">
+          {/* Chat messages */}
+          <ScrollArea className="rounded-md border bg-card p-3 max-h-64 mb-3">
+            <div className="space-y-3">
+              {chat.map((m, i) => (
+                <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
+                  <Avatar className="h-6 w-6"><AvatarFallback>{initials(nameBook[m.from] || m.name)}</AvatarFallback></Avatar>
+                  <div>
+                    <div className="text-xs text-muted-foreground">{(nameBook[m.from] || m.name)} · {new Date(m.at).toLocaleTimeString()}</div>
+                    <div className="text-sm">{m.text}</div>
+                  </div>
+                </div>
+              ))}
+              <div ref={chatEndMobileRef} />
+            </div>
+          </ScrollArea>
+          
+          {/* Chat input */}
+          <ChatInput onSend={onSendChat} />
+        </div>
+      )}
+
+      {/* Players row with chat toggle button and pencil button */}
+      <div className="bg-background border-t px-4 py-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            {/* Chat toggle button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const newChatOpen = !isMobileChatOpen;
+                setIsMobileChatOpen(newChatOpen);
+
+                // When opening chat, scroll to keep the keyboard area visible
+                // When closing, scroll to bottom to show the keyboard
+                if (newChatOpen) {
+                  // Scroll to show the expanded chat above the keyboard
+                  setTimeout(() => {
+                    const keyboardElement = document.querySelector('[data-keyboard-container]');
+                    if (keyboardElement) {
+                      keyboardElement.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                    }
+                  }, 100);
+                } else {
+                  // Scroll to bottom when closing to show keyboard
+                  setTimeout(() => {
+                    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                  }, 100);
+                }
+              }}
+              className={cn(
+                "h-12 w-12 p-0 flex-shrink-0 transition-all",
+                isMobileChatOpen
+                  ? "invert"
+                  : "bg-white hover:bg-accent"
+              )}
+            >
+              <MessageSquare className="h-5 w-5" />
+            </Button>
+
+            {/* Player names */}
+            <div className="flex flex-wrap gap-1">
+              {roster.map((u, index) => (
+                <span
+                  key={`${u.id}-${index}`}
+                  className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm"
+                  style={{ backgroundColor: u.color }}
+                >
+                  <Avatar className="h-3 w-3">
+                    <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
+                      {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="select-none" style={{ userSelect: 'none' }}>{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
+                </span>
+              ))}
+              {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}
+            </div>
+          </div>
+
+          {/* Pencil toggle button on the right */}
+          <div className="flex items-center gap-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentInkMode(currentInkMode === 'pencil' ? 'normal' : 'pencil')}
+              className={cn(
+                "h-12 w-12 p-0 flex-shrink-0 transition-all",
+                currentInkMode === 'pencil'
+                  ? "invert"
+                  : "bg-white hover:bg-accent"
+              )}
+            >
+              <Pencil className="h-5 w-5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
       {/* Clue panel above keyboard */}
       {clue && (
         <div className="bg-background border-t border-b px-4 py-3">
