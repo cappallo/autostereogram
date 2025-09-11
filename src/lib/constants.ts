@@ -1,0 +1,17 @@
+export const PUZZLE_SOURCES = [
+  { value: "atl", label: "Atlantic" },
+  { value: "club", label: "Crossword Club" },
+  { value: "lat", label: "Los Angeles Times" },
+  { value: "latm", label: "Los Angeles Times Mini" },
+  { value: "nd", label: "Newsday" },
+  { value: "nyt", label: "New York Times" },
+  { value: "nytm", label: "New York Times Mini" },
+  { value: "pop", label: "Daily Pop" },
+  { value: "pzm", label: "Puzzmo" },
+  { value: "sdp", label: "Simply Daily Puzzles" },
+  { value: "sdpc", label: "Simply Daily Puzzles Cryptic" },
+  { value: "sdpq", label: "Simply Daily Puzzles Quick" },
+  { value: "tny", label: "The New Yorker" },
+  { value: "uni", label: "Universal Crossword" },
+  { value: "usa", label: "USA Today" },
+];
