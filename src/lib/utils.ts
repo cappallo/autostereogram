@@ -2,6 +2,7 @@ import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 // import React from "react"
 import type { Dir, Puzzle } from './types';
+import React from "react";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -140,35 +141,34 @@ export const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'ligh
  */
 export function renderClueText(text: string): React.ReactNode {
   if (!text) return text;
-  return text;
 
-  // // Split text by markdown patterns while preserving the delimiters
-  // // Use stricter patterns to match proper markdown formatting
-  // const parts = text.split(/(\*\*[^*\s][^*]*?[^*\s]\*\*|\b\*[^*\s][^*]*?[^*\s]\*\b|\b_[^_\s][^_]*?[^_\s]_\b)/g);
+  // Split text by markdown patterns while preserving the delimiters
+  // Use stricter patterns to match proper markdown formatting
+  const parts = text.split(/(\*\*[^*\s][^*]*?[^*\s]\*\*|\b\*[^*\s][^*]*?[^*\s]\*\b|\b_[^_\s][^_]*?[^_\s]_\b)/g);
 
-  // return parts.map((part, index) => {
-  //   // Bold: **text** (must have non-space content)
-  //   if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-  //     const content = part.slice(2, -2);
-  //     if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-  //       return React.createElement('strong', { key: index }, content);
-  //     }
-  //   }
-  //   // Italics: *text* (must have non-space content and not be part of a word)
-  //   if (part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) {
-  //     const content = part.slice(1, -1);
-  //     if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-  //       return React.createElement('em', { key: index }, content);
-  //     }
-  //   }
-  //   // Italics: _text_ (must have non-space content and not be part of a word)
-  //   if (part.startsWith('_') && part.endsWith('_') && part.length > 2) {
-  //     const content = part.slice(1, -1);
-  //     if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-  //       return React.createElement('em', { key: index }, content);
-  //     }
-  //   }
-  //   // Regular text
-  //   return part;
-  // });
+  return parts.map((part, index) => {
+    // Bold: **text** (must have non-space content)
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const content = part.slice(2, -2);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return React.createElement('strong', { key: index }, content);
+      }
+    }
+    // Italics: *text* (must have non-space content and not be part of a word)
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) {
+      const content = part.slice(1, -1);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return React.createElement('em', { key: index }, content);
+      }
+    }
+    // Italics: _text_ (must have non-space content and not be part of a word)
+    if (part.startsWith('_') && part.endsWith('_') && part.length > 2) {
+      const content = part.slice(1, -1);
+      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
+        return React.createElement('em', { key: index }, content);
+      }
+    }
+    // Regular text
+    return part;
+  });
 }
