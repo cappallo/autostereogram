@@ -2693,250 +2693,7 @@ export default function App() {
         onTouchCancel={(e) => e.stopPropagation()}
       >
         <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
-          <header className="flex items-center justify-between gap-4 pb-4">
-            <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
-              <TooltipProvider><Tooltip open={showRoomTooltip}><TooltipTrigger asChild>
-                <button
-                  className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
-                  onClick={() => {
-                    navigator.clipboard.writeText(window.location.href);
-                    setShowRoomTooltip(false);
-                  }}
-                >
-                  {room}
-                </button>
-              </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
-              {/* Timer display */}
-              <TooltipProvider><Tooltip><TooltipTrigger asChild>
-                <button
-                  className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-                  onClick={() => {
-                    if (timerIsRunning) {
-                      pauseTimer();
-                    } else {
-                      startTimer();
-                    }
-                  }}
-                >
-                  <span className="font-mono">{formatTimer(timerElapsed)}</span>
-                  {timerIsRunning ? (
-                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-                  ) : (
-                    <div className="w-2 h-2 bg-gray-400 rounded-full" />
-                  )}
-                </button>
-              </TooltipTrigger><TooltipContent>Click to {timerIsRunning ? 'pause' : 'start'} timer</TooltipContent></Tooltip></TooltipProvider>
-            </div>
-            <div className="flex items-center gap-2 relative">
-              <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
-              {/* Info icon for About puzzle */}
-              <TooltipProvider><Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" onClick={() => setShowAboutPuzzleDialog(true)}>
-                    <Info className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>About puzzle</TooltipContent>
-              </Tooltip></TooltipProvider>
-              {/* Settings menu */}
-              <div className="relative">
-                <TooltipProvider><Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" onClick={() => setShowSettingsDropdown(!showSettingsDropdown)} aria-haspopup="menu" aria-expanded={showSettingsDropdown}>
-                      <Settings className="size-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Settings</TooltipContent>
-                </Tooltip></TooltipProvider>
-                {showSettingsDropdown && (
-                  <>
-                    {/* Click-away overlay */}
-                    <div className="fixed inset-0 z-40" onClick={() => {
-                      handleNameChange();
-                      setShowSettingsDropdown(false);
-                    }} />
-                    <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
-                      <div className="py-1" role="menu">
-                        <div className="px-3 py-2 text-sm">
-                          <label className="block text-xs text-muted-foreground mb-1" htmlFor="settings-player-name-input">Player name</label>
-                          <Input
-                            id="settings-player-name-input"
-                            value={tempName}
-                            onChange={(e) => setTempName(e.target.value)}
-                            onFocus={() => setIsChangingName(true)}
-                            onBlur={() => {
-                              handleNameChange();
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                handleNameChange();
-                                setShowSettingsDropdown(false);
-                              } else if (e.key === 'Escape') {
-                                setTempName(name);
-                                setIsChangingName(false);
-                                setShowSettingsDropdown(false);
-                              }
-                            }}
-                            placeholder="Your name"
-                          />
-                        </div>
-
-
-                        {/* Navigation mode */}
-                        <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
-                          <span>Navigation</span>
-                          <select
-                            value={navMode}
-                            onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
-                            className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <option value="simple">Simple</option>
-                            <option value="classic">Classic</option>
-                            <option value="cluster">Cluster</option>
-                            <option value="dirty">Dirty</option>
-                          </select>
-                        </div>
-
-                        <div
-                          className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                          onClick={() => setColorByPlayer(!colorByPlayer)}
-                          role="menuitemcheckbox"
-                          aria-checked={colorByPlayer}
-                        >
-                          <span>Color letters by player</span>
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
-                          </div>
-                        </div>
-
-
-
-                        {/* Temporary pencil toggle */}
-                        <div
-                          className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                          onClick={() => setTemporaryPencil(!temporaryPencil)}
-                          role="menuitemcheckbox"
-                          aria-checked={temporaryPencil}
-                        >
-                          <span>Temporary pencil</span>
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <Switch checked={temporaryPencil} onCheckedChange={setTemporaryPencil} className="ml-2" />
-                          </div>
-                        </div>
-
-                        {/* Sound toggle */}
-                        <div
-                          className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                          onClick={() => setSoundEnabled(!soundEnabled)}
-                          role="menuitemcheckbox"
-                          aria-checked={soundEnabled}
-                        >
-                          <span>Sound</span>
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="ml-2" />
-                          </div>
-                        </div>
-
-                        {/* Autocheck toggle */}
-                        <div
-                          className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                          onClick={() => setCheckLive(!checkLive)}
-                          role="menuitemcheckbox"
-                          aria-checked={checkLive}
-                        >
-                          <span>Show mistakes</span>
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
-                          <span>Dark mode</span>
-                          <ThemeToggle />
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-              {/* Hamburger menu (custom popover for better mobile support) */}
-              <div className="relative">
-                <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
-                  <Menu className="size-4" />
-                </Button>
-                {showSettingsMenu && (
-                  <>
-                    {/* Click-away overlay */}
-                    <div className="fixed inset-0 z-40" onClick={() => {
-                      handleNameChange();
-                      setShowSettingsMenu(false);
-                    }} />
-                    <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
-                      <div className="py-1" role="menu">
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm font-bold  hover:bg-primary/20 text-primary hover:text-primary"
-                          onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
-                          role="menuitem"
-                          disabled={isDownloading}
-                        >
-                          <Search className="size-4 mr-2" />
-                          {isDownloading ? "Downloading..." : "Choose puzzle"}
-                        </button>
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                          onClick={() => {
-                            setNewRoomName(room); // Prepopulate with current room name
-                            setShowChangeRoomDialog(true);
-                            setShowSettingsMenu(false);
-                          }}
-                          role="menuitem"
-                        >
-                          <Home className="size-4 mr-2" />
-                          Join room
-                        </button>
-
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                          onClick={() => { setShowStatsDialog(true); setShowSettingsMenu(false); }}
-                          role="menuitem"
-                        >
-                          <BarChart3 className="size-4 mr-2" />
-                          Global stats
-                        </button>
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                          onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
-                          role="menuitem"
-                        >
-                          <Upload className="size-4 mr-2" />
-                          Upload puzzle
-                        </button>
-
-                        <div className="border-t border-border my-1"></div>
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                          onClick={() => { clearChat(); setShowSettingsMenu(false); }}
-                          role="menuitem"
-                        >
-                          <Trash2 className="size-4 mr-2" />
-                          Clear chat
-                        </button>
-                        <button
-                          className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
-                          onClick={() => { resetBoard(); setShowSettingsMenu(false); }}
-                          role="menuitem"
-                        >
-                          <RotateCcw className="size-4 mr-2" />
-                          Reset puzzle
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </header>
+          {header()}
 
           {/* Wide screen layout with permanent side panel */}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
@@ -3937,6 +3694,252 @@ export default function App() {
         />
       </div>
     );
+  }
+
+  function header() {
+    return <header className="flex items-center justify-between gap-4 pb-4">
+      <div className="flex items-center gap-3">
+        <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
+        <TooltipProvider><Tooltip open={showRoomTooltip}><TooltipTrigger asChild>
+          <button
+            className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
+            onClick={() => {
+              navigator.clipboard.writeText(window.location.href);
+              setShowRoomTooltip(false);
+            }}
+          >
+            {room}
+          </button>
+        </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
+        {/* Timer display */}
+        <TooltipProvider><Tooltip><TooltipTrigger asChild>
+          <button
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+            onClick={() => {
+              if (timerIsRunning) {
+                pauseTimer();
+              } else {
+                startTimer();
+              }
+            }}
+          >
+            <span className="font-mono">{formatTimer(timerElapsed)}</span>
+            {timerIsRunning ? (
+              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
+            ) : (
+              <div className="w-2 h-2 bg-gray-400 rounded-full" />
+            )}
+          </button>
+        </TooltipTrigger><TooltipContent>Click to {timerIsRunning ? 'pause' : 'start'} timer</TooltipContent></Tooltip></TooltipProvider>
+      </div>
+      <div className="flex items-center gap-2 relative">
+        <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
+        {/* Info icon for About puzzle */}
+        <TooltipProvider><Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="outline" size="sm" onClick={() => setShowAboutPuzzleDialog(true)}>
+              <Info className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>About puzzle</TooltipContent>
+        </Tooltip></TooltipProvider>
+        {/* Settings menu */}
+        <div className="relative">
+          <TooltipProvider><Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="outline" size="sm" onClick={() => setShowSettingsDropdown(!showSettingsDropdown)} aria-haspopup="menu" aria-expanded={showSettingsDropdown}>
+                <Settings className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Settings</TooltipContent>
+          </Tooltip></TooltipProvider>
+          {showSettingsDropdown && (
+            <>
+              {/* Click-away overlay */}
+              <div className="fixed inset-0 z-40" onClick={() => {
+                handleNameChange();
+                setShowSettingsDropdown(false);
+              }} />
+              <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
+                <div className="py-1" role="menu">
+                  <div className="px-3 py-2 text-sm">
+                    <label className="block text-xs text-muted-foreground mb-1" htmlFor="settings-player-name-input">Player name</label>
+                    <Input
+                      id="settings-player-name-input"
+                      value={tempName}
+                      onChange={(e) => setTempName(e.target.value)}
+                      onFocus={() => setIsChangingName(true)}
+                      onBlur={() => {
+                        handleNameChange();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          handleNameChange();
+                          setShowSettingsDropdown(false);
+                        } else if (e.key === 'Escape') {
+                          setTempName(name);
+                          setIsChangingName(false);
+                          setShowSettingsDropdown(false);
+                        }
+                      }}
+                      placeholder="Your name" />
+                  </div>
+
+
+                  {/* Navigation mode */}
+                  <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                    <span>Navigation</span>
+                    <select
+                      value={navMode}
+                      onChange={(e) => setNavMode(e.target.value as 'dirty' | 'cluster' | 'classic' | 'simple')}
+                      className="ml-2 px-2 py-1 text-xs border rounded bg-background text-foreground"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <option value="simple">Simple</option>
+                      <option value="classic">Classic</option>
+                      <option value="cluster">Cluster</option>
+                      <option value="dirty">Dirty</option>
+                    </select>
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => setColorByPlayer(!colorByPlayer)}
+                    role="menuitemcheckbox"
+                    aria-checked={colorByPlayer}
+                  >
+                    <span>Color letters by player</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={colorByPlayer} onCheckedChange={setColorByPlayer} className="ml-2" />
+                    </div>
+                  </div>
+
+
+
+                  {/* Temporary pencil toggle */}
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => setTemporaryPencil(!temporaryPencil)}
+                    role="menuitemcheckbox"
+                    aria-checked={temporaryPencil}
+                  >
+                    <span>Temporary pencil</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={temporaryPencil} onCheckedChange={setTemporaryPencil} className="ml-2" />
+                    </div>
+                  </div>
+
+                  {/* Sound toggle */}
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => setSoundEnabled(!soundEnabled)}
+                    role="menuitemcheckbox"
+                    aria-checked={soundEnabled}
+                  >
+                    <span>Sound</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="ml-2" />
+                    </div>
+                  </div>
+
+                  {/* Autocheck toggle */}
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => setCheckLive(!checkLive)}
+                    role="menuitemcheckbox"
+                    aria-checked={checkLive}
+                  >
+                    <span>Show mistakes</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
+                    <span>Dark mode</span>
+                    <ThemeToggle />
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+        {/* Hamburger menu (custom popover for better mobile support) */}
+        <div className="relative">
+          <Button variant="outline" size="sm" onClick={() => setShowSettingsMenu(!showSettingsMenu)} aria-haspopup="menu" aria-expanded={showSettingsMenu}>
+            <Menu className="size-4" />
+          </Button>
+          {showSettingsMenu && (
+            <>
+              {/* Click-away overlay */}
+              <div className="fixed inset-0 z-40" onClick={() => {
+                handleNameChange();
+                setShowSettingsMenu(false);
+              }} />
+              <div className="absolute right-0 mt-2 w-64 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
+                <div className="py-1" role="menu">
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm font-bold  hover:bg-primary/20 text-primary hover:text-primary"
+                    onClick={() => { handleFetchPuzzle(); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                    disabled={isDownloading}
+                  >
+                    <Search className="size-4 mr-2" />
+                    {isDownloading ? "Downloading..." : "Choose puzzle"}
+                  </button>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => {
+                      setNewRoomName(room); // Prepopulate with current room name
+                      setShowChangeRoomDialog(true);
+                      setShowSettingsMenu(false);
+                    }}
+                    role="menuitem"
+                  >
+                    <Home className="size-4 mr-2" />
+                    Join room
+                  </button>
+
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { setShowStatsDialog(true); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <BarChart3 className="size-4 mr-2" />
+                    Global stats
+                  </button>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { fileRef.current?.click(); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <Upload className="size-4 mr-2" />
+                    Upload puzzle
+                  </button>
+
+                  <div className="border-t border-border my-1"></div>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { clearChat(); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <Trash2 className="size-4 mr-2" />
+                    Clear chat
+                  </button>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { resetBoard(); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <RotateCcw className="size-4 mr-2" />
+                    Reset puzzle
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </header>;
   }
 }
 

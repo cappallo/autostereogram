@@ -39,6 +39,40 @@ export function MobileKeyboard({
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
   const [pressedKey, setPressedKey] = useState<string | null>(null);
 
+  // Reusable function to handle key press interactions
+  const createKeyPressHandlers = (keyValue: string, onAction: () => void, hapticStrength: 'light' | 'medium' | 'heavy' = 'light') => {
+    return {
+      onTouchStart: (e: React.TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPressedKey(keyValue);
+        triggerHapticFeedback(hapticStrength);
+      },
+      onTouchEnd: (e: React.TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPressedKey(null);
+        onAction();
+      },
+      onMouseDown: (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPressedKey(keyValue);
+        triggerHapticFeedback(hapticStrength);
+      },
+      onMouseUp: () => {
+        setPressedKey(null);
+      },
+      onMouseLeave: () => {
+        setPressedKey(null);
+      },
+      style: {
+        transform: pressedKey === keyValue ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
+        transition: 'transform 0.05s ease-out'
+      }
+    };
+  };
+
   const handleTouchStart = (e: React.TouchEvent) => {
     e.stopPropagation();
     const touch = e.touches[0];
@@ -138,34 +172,7 @@ export function MobileKeyboard({
                 <Button
                   variant="outline"
                   className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('...');
-                    triggerHapticFeedback('light');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onRebus?.();
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('...');
-                    triggerHapticFeedback('light');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === '...' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
+                  {...createKeyPressHandlers('...', () => onRebus?.())}
                 >
                   <span className="text-2xl select-none">...</span>
                 </Button>
@@ -175,34 +182,7 @@ export function MobileKeyboard({
                   key={key}
                   variant="outline"
                   className="flex-1 h-14 text-xl font-medium min-w-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(key);
-                    triggerHapticFeedback('light');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onKeyInput(key);
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(key);
-                    triggerHapticFeedback('light');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === key ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
+                  {...createKeyPressHandlers(key, () => onKeyInput(key))}
                 >
                   {key}
                 </Button>
@@ -211,34 +191,7 @@ export function MobileKeyboard({
                 <Button
                   variant="outline"
                   className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('⌫');
-                    triggerHapticFeedback('medium');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onBackspace();
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('⌫');
-                    triggerHapticFeedback('medium');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === '⌫' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
+                  {...createKeyPressHandlers('⌫', onBackspace, 'medium')}
                 >
                   ⌫
                 </Button>
