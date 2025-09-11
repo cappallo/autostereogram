@@ -1607,11 +1607,12 @@ export default function App() {
    */
   const move = useCallback((r: number, c: number, effectiveDir: Dir) => {
     if (!puzzle) return;
-    console.log("move", r, c, effectiveDir);
+    console.log("move", r, c, effectiveDir, dir);
 
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
     const nextClueId = clueIdOf(puzzle, r, c, d);
+
     if (navMode === 'dirty') {
       if (prevClueId && nextClueId && prevClueId !== nextClueId) {
         // wrap detection: if reading-order index decreases, we wrapped; reset trip
@@ -1620,15 +1621,12 @@ export default function App() {
         // if (pi !== -1 && ni !== -1 && ni < pi) {
         //   visitedRef.current = [nextId];
         // } else {
-        if (visitedRef.current.length > 0 && nextClueId !== visitedRef.current[visitedRef.current.length - 1]) {
+        if (visitedRef.current.length === 0 || nextClueId !== visitedRef.current[visitedRef.current.length - 1]) {
+          // Remove any existing copies of nextClueId before pushing
+          visitedRef.current = visitedRef.current.filter(id => id !== nextClueId);
           visitedRef.current.push(nextClueId);
         }
         // }
-      } else if (nextClueId && visitedRef.current.length === 0) {
-        // first clue in trip
-        visitedRef.current = [nextClueId];
-      } else {
-        visitedRef.current = [];
       }
     }
 
@@ -1638,6 +1636,8 @@ export default function App() {
     if (effectiveDir && effectiveDir !== dir) setDir(effectiveDir);
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
+
+    console.log(`mode= ${navMode}   visitedRef=${visitedRef.current}   prevClueId=${prevClueId}   nextClueId=${nextClueId}`);
   }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
 
   const goBackDirty = useCallback((eraseAfterMove = false) => {
@@ -1717,12 +1717,13 @@ export default function App() {
   }, [move, get, puzzle, dir, letters]);
   const toggleDir = useCallback(() => {
     const newDir = dir === "across" ? "down" : "across";
-    setDir(newDir);
-    if (puzzle && selfId && send) {
-      send({ type: "cursor", from: selfId, r: sel.r, c: sel.c, dir: newDir });
-      setPersistentCursors((prev) => ({ ...prev, [selfId]: { r: sel.r, c: sel.c, dir: newDir, ts: Date.now() } }));
-    }
-  }, [dir, puzzle, selfId, send, sel.r, sel.c, setPersistentCursors]);
+    move(sel.r, sel.c, newDir);
+    // setDir(newDir);
+    // if (puzzle && selfId && send) {
+    //   send({ type: "cursor", from: selfId, r: sel.r, c: sel.c, dir: newDir });
+    //   setPersistentCursors((prev) => ({ ...prev, [selfId]: { r: sel.r, c: sel.c, dir: newDir, ts: Date.now() } }));
+    // }
+  }, [dir, move, sel.r, sel.c]);
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
@@ -1868,22 +1869,7 @@ export default function App() {
     const curId = cur ? clueId(curNum, dir) : null;
 
     if (delta === -1) {
-      if (goBackDirty(false)) return true;           // <- walk the trail
-
-      //   // Fallback: if trail is empty, find previous incomplete clue in reading order
-      //   const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
-
-      //   // Look backwards for an incomplete clue
-      //   for (let step = 1; step <= base.length; step++) {
-      //     const j = (curIdx - step + base.length) % base.length;
-      //     const candidate = base[j];
-      //     const id = clueId(candidate.num, candidate.dir);
-      //     if (isIncomplete(candidate) && !playerClueIds.has(id)) {
-      //       const fb = firstBlankIn(candidate);
-      //       move(fb.r, fb.c, candidate.dir);
-      //       return true;
-      //     }
-      //   }
+      if (goBackDirty(false)) return true;
       return false;
     }
 
