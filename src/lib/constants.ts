@@ -15,3 +15,8 @@ export const PUZZLE_SOURCES = [
   { value: "uni", label: "Universal Crossword" },
   { value: "usa", label: "USA Today" },
 ];
+
+export const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
+export const DEBUG_PREFIX = '[DEBUG]';
+export const ROOM_STORAGE_KEY = 'bossword-room';
+

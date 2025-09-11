@@ -24,111 +24,22 @@ MIT License — do as you will. — Enjoy!
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { clsx } from "clsx";
-import { cn } from "@/lib/utils";
-import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "./lib/crosswordStyles";
+import { cn } from "./lib/utils";
+
+import { CrosswordGrid } from "./components/CrosswordGrid";
+import { MobileKeyboard } from "./components/MobileKeyboard";
 import EmojiPickerReact, { EmojiStyle, SkinTones, Theme } from 'emoji-picker-react';
 
-// Helper function to render basic Markdown formatting (bold and italics) in clue text
-function renderClueText(text: string): React.ReactNode {
-  if (!text) return text;
-
-  // Split text by markdown patterns while preserving the delimiters
-  // Use stricter patterns to match proper markdown formatting
-  const parts = text.split(/(\*\*[^*\s][^*]*?[^*\s]\*\*|\b\*[^*\s][^*]*?[^*\s]\*\b|\b_[^_\s][^_]*?[^_\s]_\b)/g);
-
-  return parts.map((part, index) => {
-    // Bold: **text** (must have non-space content)
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      const content = part.slice(2, -2);
-      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-        return <strong key={index}>{content}</strong>;
-      }
-    }
-    // Italics: *text* (must have non-space content and not be part of a word)
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2 && !part.startsWith('**')) {
-      const content = part.slice(1, -1);
-      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-        return <em key={index}>{content}</em>;
-      }
-    }
-    // Italics: _text_ (must have non-space content and not be part of a word)
-    if (part.startsWith('_') && part.endsWith('_') && part.length > 2) {
-      const content = part.slice(1, -1);
-      if (content.trim() && !content.startsWith(' ') && !content.endsWith(' ')) {
-        return <em key={index}>{content}</em>;
-      }
-    }
-    // Regular text
-    return part;
-  });
-}
-
-// Helper function to check if a clue starts with an unpaired asterisk
-function hasUnpairedLeadingAsterisk(text: string): boolean {
-  if (!text.startsWith('*')) return false;
-
-  // Check if it's part of a markdown pattern
-  if (text.startsWith('**')) return false; // Bold markdown
-
-  // Find the next asterisk after the first one
-  const nextAsterisk = text.indexOf('*', 1);
-  if (nextAsterisk === -1) return true; // No closing asterisk found
-
-  // Check if there's any non-whitespace content between the asterisks
-  const contentBetween = text.slice(1, nextAsterisk).trim();
-  if (contentBetween === '') return true; // Empty content means unpaired
-
-  // If there's content and it forms a valid italic pattern, it's paired
-  return false;
-}
-
-// Helper function to get cells that should have star overlays
-function getStarredCells(puzzle: Puzzle): Set<string> {
-  const starredCells = new Set<string>();
-
-  // Check across clues
-  Object.entries(puzzle.clues.across).forEach(([numStr, text]) => {
-    if (hasUnpairedLeadingAsterisk(text)) {
-      const num = parseInt(numStr);
-      const cell = puzzle.grid.find(c => c.num === num);
-      if (cell) {
-        starredCells.add(`${cell.r},${cell.c}`);
-      }
-    }
-  });
-
-  // Check down clues
-  Object.entries(puzzle.clues.down).forEach(([numStr, text]) => {
-    if (hasUnpairedLeadingAsterisk(text)) {
-      const num = parseInt(numStr);
-      const cell = puzzle.grid.find(c => c.num === num);
-      if (cell) {
-        starredCells.add(`${cell.r},${cell.c}`);
-      }
-    }
-  });
-
-  return starredCells;
-}
-
-// Haptic feedback utility
-const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'light') => {
-  if ('vibrate' in navigator) {
-    const duration = type === 'light' ? 1 : type === 'medium' ? 2 : 5;
-    navigator.vibrate(duration);
-  }
-};
-
 // shadcn/ui (swap to plain HTML if not available in your stack)
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "./components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
+import { Input } from "./components/ui/input";
+import { Badge } from "./components/ui/badge";
+import { ScrollArea } from "./components/ui/scroll-area";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
+import { Switch } from "./components/ui/switch";
+import { Avatar, AvatarFallback } from "./components/ui/avatar";
 
 // Player Progress Bar Component
 function PlayerProgressBar({
@@ -238,12 +149,15 @@ function PlayerProgressBar({
   );
 }
 import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Pencil } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { StatsDialog } from "@/components/StatsDialog";
+import { ThemeToggle } from "./components/theme-toggle";
+import { StatsDialog } from "./components/StatsDialog";
 import { useTheme } from './lib/use-theme';
-import { PUZZLE_SOURCES } from "@/lib/constants";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { DEBUG_PREFIX, PUZZLE_SOURCES, ROOM_NAMES, ROOM_STORAGE_KEY } from "./lib/constants";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "./components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "./components/ui/select";
+import { CalendarMini, type PuzzleProgressData } from "./components/CalendarMini";
+import type { Dir, Cell, Puzzle, PresenceUser, ActiveEmoji, InkType } from "./lib/types";
+import { idx, cellsForWord, randomColor, initials, triggerHapticFeedback, renderClueText } from "./lib/utils";
 
 interface ImportMeta {
   env?: {
@@ -255,46 +169,7 @@ interface ImportMeta {
 const WS_URL: string = (import.meta as ImportMeta).env?.VITE_WS_URL || `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 const API_BASE_URL: string = (import.meta as ImportMeta).env?.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.host}`;
 
-type Dir = "across" | "down";
-
-type InkType = "normal" | "locked" | "pencil";
-
-type Cell = { r: number; c: number; block: boolean; sol?: string; num?: number; circled?: boolean; rebus?: string };
-
-// Emoji state management
-type ActiveEmoji = {
-  id: string;
-  emoji: string;
-  r: number;
-  c: number;
-  from: string;
-};
-
-type PuzzleProgressData = {
-  currentUserSolved: boolean;
-  currentUserProgress: number | null;
-  currentUserTime: number | null;
-  currentUserCollaborated: boolean;
-  otherUsersSolved: boolean;
-  otherUsersPartial: boolean;
-};
-
-type Puzzle = {
-  title: string;
-  author: string;
-  copyright?: string;
-  rows: number;
-  cols: number;
-  grid: Cell[];
-  clues: { across: Record<number, string>; down: Record<number, string> };
-  notes?: string;
-  source?: string;
-  publishDate?: string;
-  rebuses?: Record<number, string>; // Map of rebus key to rebus string
-  circles?: Record<string, true>; // Set of cell indices that are circled
-};
-
-type PresenceUser = { id: string; name: string; color: string; ts: number; cursor?: { r: number; c: number; dir: Dir } };
+// Types are now imported from @/lib/types
 
 // type WireState = { letters: Record<string, string>; puzzleKey: string; check?: boolean };
 
@@ -317,7 +192,6 @@ type WSIncoming =
 // ──────────────────────────────────────────────────────────────────────────
 // Utils: numbering, indexing, clues, colors
 
-function idx(r: number, c: number, cols: number) { return r * cols + c; }
 
 function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
   let count = 0; const g = grid.map((cell) => ({ ...cell }));
@@ -330,27 +204,7 @@ function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
   return g;
 }
 
-function randomColor(seed: string) {
-  // Define default colors in order: teal, orange, purple, blue, green, indigo
-  const defaultColors = [
-    '#2563eb', // blue-600
-    '#ea580c', // orange-600  
-    '#0d9488', // teal-600
-    '#9333ea', // purple-600
-    '#16a34a', // green-600
-    '#4f46e5', // indigo-600
-  ];
-
-  // Create a simple hash from the seed
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-
-  // Use modulo to select from default colors first
-  const colorIndex = hash % defaultColors.length;
-  return defaultColors[colorIndex];
-}
+// randomColor function is now imported from @/lib/crosswordUtils
 
 
 
@@ -412,64 +266,6 @@ async function getPuzzleProgressData(userId: string, source: string, month: stri
   }
 }
 
-function formatSolveTime(seconds: number): string {
-  if (seconds < 60) {
-    return `0:${seconds.toString().padStart(2, '0')}`;
-  } else if (seconds < 3600) {
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
-  } else {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const remainingSeconds = seconds % 60;
-    return `${hours}:${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
-  }
-}
-
-function CooperationIcon({ className = "" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 16 16" fill="currentColor">
-      <path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1H7Zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
-      <path d="M5.216 14A2.238 2.238 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.325 6.325 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1h4.216Z" />
-      <path d="M4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" />
-    </svg>
-  );
-}
-
-function ProgressWheel({ percentage, className = "" }: { percentage: number; className?: string }) {
-  const radius = 8;
-  const angle = (percentage / 100) * 360;
-
-  // Calculate the end point of the arc for the filled portion
-  const endAngle = (angle - 90) * (Math.PI / 180); // -90 to start from top
-  const largeArcFlag = angle > 180 ? 1 : 0;
-  const endX = 10 + radius * Math.cos(endAngle);
-  const endY = 10 + radius * Math.sin(endAngle);
-
-  return (
-    <svg className={className} width="20" height="20" viewBox="0 0 20 20">
-      {/* Background circle */}
-      <circle
-        cx="10"
-        cy="10"
-        r={radius}
-        fill="#6b7280"
-        opacity="0.3"
-      />
-      {/* Progress filled disc */}
-      {percentage > 0 && (
-        <path
-          d={`M 10 10 L 10 ${10 - radius} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${endX} ${endY} Z`}
-          fill="#6b7280"
-        />
-      )}
-    </svg>
-  );
-}
-
-const ROOM_NAMES = ["lakeside", "atrium", "alcove", "parlor", "nook", "hearth", "vault", "turret", "grove", "glade", "cove", "ridge", "hollow", "ember", "frost", "mist", "dawn", "dusk", "sage", "amber", "ivory", "onyx", "jade", "coral", "azure", "crimson", "violet"];
-
 function randomRoomName() {
   return ROOM_NAMES[Math.floor(Math.random() * ROOM_NAMES.length)];
 }
@@ -489,45 +285,6 @@ async function fetchIPBasedRoomName(): Promise<string> {
   return randomRoomName();
 }
 
-/**
- * Returns all clue starting positions in stable reading order for consistent navigation.
- * 
- * This function provides a deterministic ordering of all clues in the puzzle, which is
- * essential for dirty mode navigation to maintain predictable and stable clue traversal.
- * The ordering follows crossword convention: clues are sorted by number, with across
- * clues appearing before down clues when they share the same number.
- * 
- * @param puzzle - The crossword puzzle containing grid structure and clue information
- * 
- * @returns Array of clue start positions with metadata, sorted in reading order
- *   Each element contains:
- *   - num: The clue number (from puzzle grid numbering)
- *   - r: Row coordinate of the clue's starting cell
- *   - c: Column coordinate of the clue's starting cell  
- *   - dir: Direction of the clue ('across' or 'down')
- * 
- * @behavior
- * - Uses startsForDir to get all across and down clue starting positions
- * - Sorts each direction's clues by number in ascending order
- * - Merges the two sorted lists using stable merge algorithm
- * - When clue numbers match, across clues are placed before down clues
- * - Maintains consistent ordering across multiple calls with same puzzle
- * 
- * @usage
- * - Critical for dirty mode navigation state management
- * - Used by jumpNextClue for forward/backward navigation logic
- * - Provides foundation for visited clue tracking and back stack operations
- * - Ensures reproducible navigation behavior across sessions
- * 
- * @example
- * ```typescript
- * const clues = allClueStartsReadingOrder(puzzle);
- * // Result: [{num: 1, r: 0, c: 0, dir: 'across'}, {num: 1, r: 0, c: 0, dir: 'down'}, ...]
- * 
- * // Find specific clue in reading order
- * const clue5Across = clues.find(c => c.num === 5 && c.dir === 'across');
- * ```
- */
 function allClueStartsReadingOrder(puzzle: Puzzle): Array<{ num: number, r: number, c: number, dir: Dir }> {
   const across = startsForDir(puzzle, "across").slice().sort((a, b) => a.num - b.num).map(s => ({ ...s, dir: "across" as Dir }));
   const down = startsForDir(puzzle, "down").slice().sort((a, b) => a.num - b.num).map(s => ({ ...s, dir: "down" as Dir }));
@@ -544,27 +301,7 @@ function allClueStartsReadingOrder(puzzle: Puzzle): Array<{ num: number, r: numb
   }
   return merged;
 }
-/**
- * Generates a unique identifier string for a crossword clue.
- * 
- * This function creates a standardized ID format used throughout the application
- * for tracking clues in dirty mode navigation, back stack management, and other
- * clue-related operations.
- * 
- * @param num - The clue number (e.g., 1, 5, 23)
- * @param dir - The clue direction ('across' or 'down')
- * @returns A string in the format "number-direction" (e.g., "5-across", "23-down")
- * 
- * @example
- * ```typescript
- * const acrossClueId = clueId(5, 'across');  // Returns "5-across"
- * const downClueId = clueId(23, 'down');     // Returns "23-down"
- * 
- * // Used in dirty mode navigation
- * const clueKey = clueId(clue.num, clue.dir);
- * dirtyClues.add(clueKey);
- * ```
- */
+
 const clueId = (num: number, dir: Dir) => `${num}-${dir}` as const;
 
 // const readOrderIndex = (puzzle: Puzzle, id: string) => {
@@ -611,9 +348,6 @@ const lastEditableInClue = (puzzle: Puzzle, L: Record<string, string>, cl: { r: 
 
 // ──────────────────────────────────────────────────────────────────────────
 // Main App
-
-const DEBUG_PREFIX = '[DEBUG]';
-const ROOM_STORAGE_KEY = 'bossword-room';
 
 export default function App() {
   useTheme(); // Initialize theme context
@@ -670,7 +404,7 @@ export default function App() {
     if (showRoomTooltip) {
       const timer = setTimeout(() => {
         setShowRoomTooltip(false);
-      }, 8000);
+      }, 4000);
       return () => clearTimeout(timer);
     }
   }, [showRoomTooltip]);
@@ -719,20 +453,12 @@ export default function App() {
   // Reset state when room changes to avoid showing stale data
   useEffect(() => {
     console.log(`[DEBUG] Room changed to: ${room}`);
-
-    // Update roomRef synchronously to prevent race condition with WebSocket messages
     roomRef.current = room;
-    console.log(`[DEBUG] Updated roomRef to: ${room}`);
-
-    // Letters are now managed through server state only
-    console.log(`[DEBUG] Letters will be loaded from server for room ${room}`);
-
     // Don't reset letters - let the server snapshot provide the correct state
     setChat([]);
     setRoster([]);
     setPersistentCursors({});
     setIsLoading(true);
-    console.log(`[DEBUG] Set isLoading=true for room change to: ${room}`);
     // Reset timer for new room
     setTimerElapsed(0);
     setTimerIsRunning(false);
@@ -894,8 +620,6 @@ export default function App() {
     };
   }, [timerIsRunning, timerStartTime]);
 
-
-
   useEffect(() => {
     // send user_update to server to avoid reconnect-based presence spam
     // Only send if WebSocket is connected and we're not in the initial mount
@@ -944,8 +668,6 @@ export default function App() {
     };
     loadUserName();
   }, [selfId]); // Only depend on selfId
-
-
 
   // Load calendar data on mount and when month/source changes
   useEffect(() => {
@@ -1413,36 +1135,6 @@ export default function App() {
     });
   };
 
-  /**
-   * Checks if a clue contains any empty or blank cells.
-   * 
-   * This function determines whether a crossword clue (word) has any unfilled cells,
-   * which is essential for dirty mode navigation to identify incomplete clues that
-   * need attention during solving.
-   * 
-   * @param puzzle - The crossword puzzle containing the grid structure
-   * @param letters - Current state of filled letters, keyed by "r,c" coordinates
-   * @param r - Row coordinate of the clue's starting position
-   * @param c - Column coordinate of the clue's starting position
-   * @param dir - Direction of the clue ('across' or 'down')
-   * 
-   * @returns true if the clue has at least one empty cell, false if completely filled
-   * 
-   * @behavior
-   * - Uses cellsForWord to get all cells belonging to the clue
-   * - Considers a cell empty if: no entry exists in letters OR entry is empty/whitespace
-   * - Returns true on first empty cell found (short-circuit evaluation)
-   * - Used extensively in dirty mode navigation for clue completion tracking
-   * 
-   * @example
-   * ```typescript
-   * // Check if 1-Across has empty cells
-   * const isEmpty = hasEmptyCellInClue(puzzle, letters, 0, 0, 'across');
-   * if (isEmpty) {
-   *   // Clue needs more letters
-   * }
-   * ```
-   */
   const hasEmptyCellInClue = (puzzle: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir) => {
     const cells = cellsForWord(puzzle, r, c, dir);
     return cells.some(cell => {
@@ -1513,14 +1205,6 @@ export default function App() {
       action: "pause"
     });
   }, [send]);
-
-  // const resetTimer = useCallback(() => {
-  //   // Send timer sync to server - server will handle the state and broadcast back
-  //   send({ 
-  //     type: "timer_sync", 
-  //     action: "reset"
-  //   });
-  // }, [send]);
 
   // Do NOT try to pause the timer client-side based on a transient roster.
   // The server already pauses when the last user leaves the room.
@@ -1712,41 +1396,6 @@ export default function App() {
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
-  /**
-   * Navigates to the next or previous clue based on the current navigation mode.
-   * 
-   * This function handles three different navigation modes:
-   * - 'cluster': Regional deterministic cycle through incomplete clues using smartCycle order
-   * - 'dirty': Stable navigation prioritizing visited-but-incomplete clues with back stack support
-   * - 'classic': NYT-like navigation with empty-cell awareness and direction switching
-   * 
-   * @param delta - Direction of navigation: 1 for next clue, -1 for previous clue
-   * @param lettersSnapshot - Optional snapshot of current letter state (defaults to current letters)
-   * 
-   * @behavior
-   * **Cluster Mode:**
-   * - Filters incomplete clues from precomputed smartCycle order
-   * - Finds current clue position and cycles through incomplete clues
-   * - Maintains deterministic regional navigation patterns
-   * 
-   * **Dirty Mode:**
-   * - Backward navigation: Pops from dirtyBackStack until finding incomplete clue
-   * - Forward navigation: Prioritizes visited-but-dirty clues in reading order, then unvisited incomplete clues
-   * - Hard wrap: Resets dirty state and navigates to first incomplete clue
-   * - Uses allClueStartsReadingOrder for consistent ordering
-   * 
-   * **Classic Mode:**
-   * - Navigates within current direction first, then switches direction when wrapping
-   * - Filters out completed clues unless puzzle is fully complete
-   * - Prioritizes across direction when clue numbers match
-   * - Always moves to first empty cell in target clue
-   * 
-   * @sideEffects
-   * - Updates cursor position via move() function
-   * - May change direction via setDir() in classic mode
-   * - Updates dirty navigation state (dirtyBackStack, dirtyVisited) in dirty mode
-   * - Cancels dirty resume state in non-dirty modes
-   */
   // Helper function to get clue IDs that other players are currently on
   const getPlayerClueIds = useCallback((roster: PresenceUser[], puzzle: Puzzle): Set<string> => {
     const playerClueIds = new Set<string>();
@@ -2219,12 +1868,6 @@ export default function App() {
     handleSimpleNavigation(delta, allCellsFilled, r, c, playerClueIds);
   }, [puzzle, sel, letters, roster, navMode, getPlayerClueIds, handleClusterNavigation, handleDirtyNavigation, handleClassicNavigation, handleSimpleNavigation]);
 
-
-
-  // Broadcast when "check as you type" changes
-  // useEffect removed: settings are local-only
-  // useEffect(() => { const state: WireState = { letters, check: checkLive, puzzleKey: puzzleKey(puzzle) }; send({ type: "state_full", from: selfId, state }); }, [checkLive]);
-
   const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);
   const [lastCompletionCheck, setLastCompletionCheck] = useState<string>('');
   const [hasUserInput, setHasUserInput] = useState(false);
@@ -2320,17 +1963,14 @@ export default function App() {
     return multiplePlayersInRoom || hasOtherPlayerCells;
   }, [colorByPlayer, roster.length, cellOwners, selfId]);
 
-  // Persist navMode to localStorage
   useEffect(() => {
     localStorage.setItem('bossword-nav-mode', navMode);
   }, [navMode]);
 
-  // Persist colorByPlayer to localStorage
   useEffect(() => {
     localStorage.setItem('bossword-color-by-player', colorByPlayer.toString());
   }, [colorByPlayer]);
 
-  // Persist temporaryPencil to localStorage
   useEffect(() => {
     localStorage.setItem('bossword-temporary-pencil', temporaryPencil.toString());
   }, [temporaryPencil]);
@@ -3417,17 +3057,8 @@ export default function App() {
                           // Toggle direction if clicking current selection
                           if (sel.r === r && sel.c === c) {
                             toggleDir();
-                            return; // Don't call smartMove to avoid overriding the cursor event
+                            return;
                           }
-                          // If the cell is currently occupied by a peer, nudge to the next safe blank
-                          // const TTL_MS = 10000, now = Date.now();
-                          // const occupied = new Set<string>();
-                          // for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
-                          // for (const [uid, cur] of Object.entries(persistentCursors)) {
-                          //   if (uid === selfId) continue;
-                          //   const inRoster = !!roster.find(u => u.id === uid);
-                          //   if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
-                          // }
                           smartMove(r, c);
                         }}
                         onType={onCellInput}
@@ -3584,17 +3215,8 @@ export default function App() {
                       // Toggle direction if clicking current selection
                       if (sel.r === r && sel.c === c) {
                         toggleDir();
-                        return; // Don't call smartMove to avoid overriding the cursor event
+                        return;
                       }
-                      // If the cell is currently occupied by a peer, nudge to the next safe blank
-                      // const TTL_MS = 10000, now = Date.now();
-                      // const occupied = new Set<string>();
-                      // for (const u of roster) if (u.id !== selfId && u.cursor) occupied.add(`${u.cursor.r},${u.cursor.c}`);
-                      // for (const [uid, cur] of Object.entries(persistentCursors)) {
-                      //   if (uid === selfId) continue;
-                      //   const inRoster = !!roster.find(u => u.id === uid);
-                      //   if (!inRoster && (now - cur.ts) < TTL_MS) occupied.add(`${cur.r},${cur.c}`);
-                      // }
                       smartMove(r, c);
                     }}
                     onType={onCellInput}
@@ -4321,538 +3943,6 @@ export default function App() {
 // ──────────────────────────────────────────────────────────────────────────
 // Components
 
-function CrosswordGrid({ puzzle, letters, rebusEntries, sel, dir, onSelect, onType, checkLive, roster, selfId, color, name, persistentCursors, cellOwners, colorByPlayer, referencedCells, onLongPress, activeEmojis, cellInks }: {
-  puzzle: Puzzle; letters: Record<string, string>; rebusEntries: Record<string, string>; sel: { r: number; c: number }; dir: Dir;
-  onSelect: (r: number, c: number) => void; onType: (r: number, c: number, v: string) => void; checkLive: boolean; roster: PresenceUser[];
-  selfId: string; color: string; name: string; persistentCursors: Record<string, { r: number; c: number; dir: Dir; ts: number }>;
-  cellOwners?: Record<string, string>; colorByPlayer?: boolean; referencedCells?: Array<{ r: number; c: number }>;
-  onLongPress?: (r: number, c: number, x: number, y: number) => void;
-  activeEmojis?: ActiveEmoji[];
-  cellInks?: Record<string, InkType>;
-}) {
-  const { cols, grid } = puzzle;
-  const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
-
-  // Calculate starred cells for clues with unpaired leading asterisks
-  const starredCells = useMemo(() => getStarredCells(puzzle), [puzzle]);
-
-  // Calculate responsive cell size based on screen width and grid dimensions
-  const maxGridWidth = typeof window !== 'undefined'
-    ? Math.min(window.innerWidth - 8, 600)  // expanded width to fill more screen space
-    : 400;
-  const cellSize = Math.floor(maxGridWidth / cols);
-
-  // Long press detection - configurable parameters
-  const LONG_PRESS_DURATION_MS = 400; // Duration in milliseconds for long press
-  const LONG_PRESS_MOVEMENT_THRESHOLD = 20; // Movement threshold in pixels to cancel long press
-
-  const longPressTimer = useRef<NodeJS.Timeout | null>(null);
-  const longPressStarted = useRef(false);
-  const longPressStartPos = useRef<{ x: number; y: number } | null>(null);
-
-  const handleLongPressStart = (r: number, c: number, event: React.TouchEvent | React.MouseEvent) => {
-    if (longPressTimer.current) clearTimeout(longPressTimer.current);
-    longPressStarted.current = false;
-
-    // Store initial touch/mouse position
-    const clientX = 'touches' in event ? event.touches[0].clientX : event.clientX;
-    const clientY = 'touches' in event ? event.touches[0].clientY : event.clientY;
-    longPressStartPos.current = { x: clientX, y: clientY };
-
-    // Capture the element reference before setTimeout
-    const element = event.currentTarget as HTMLElement;
-
-    longPressTimer.current = setTimeout(() => {
-      longPressStarted.current = true;
-      if (onLongPress && element) {
-        const rect = element.getBoundingClientRect();
-        const x = rect.left + rect.width / 2;
-        const y = rect.top + rect.height / 2;
-        onLongPress(r, c, x, y);
-        triggerHapticFeedback('medium');
-      }
-    }, LONG_PRESS_DURATION_MS); // Duration for long press
-  };
-
-  const handleLongPressMove = (event: React.TouchEvent | React.MouseEvent) => {
-    if (!longPressStartPos.current || !longPressTimer.current) return;
-
-    const clientX = 'touches' in event ? event.touches[0].clientX : event.clientX;
-    const clientY = 'touches' in event ? event.touches[0].clientY : event.clientY;
-
-    const deltaX = Math.abs(clientX - longPressStartPos.current.x);
-    const deltaY = Math.abs(clientY - longPressStartPos.current.y);
-
-    // Cancel long press if user moves more than the threshold in any direction
-    if (deltaX > LONG_PRESS_MOVEMENT_THRESHOLD || deltaY > LONG_PRESS_MOVEMENT_THRESHOLD) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-      longPressStartPos.current = null;
-    }
-  };
-
-  const handleLongPressEnd = () => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-    longPressStartPos.current = null;
-  };
-
-  const handleCellClick = (r: number, c: number) => {
-    // Only trigger click if it wasn't a long press
-    if (!longPressStarted.current) {
-      onSelect(r, c);
-    }
-    longPressStarted.current = false;
-  };
-
-  // Import grid styling from crosswordStyles
-  const gridLineStyles = getGridLineStyles();
-  // No longer using grid border styles as we're removing the outer border
-
-  return (
-    <div className="w-full relative z-10">
-      <div className="grid relative" style={{
-        gridTemplateColumns: `repeat(${cols}, ${cellSize}px)`,
-        boxShadow: '0 4px 8px rgba(0, 0, 0, 0.4)'
-      }}>
-        {grid.map((cell, i) => {
-          const key = `${cell.r},${cell.c}`; const ltr = letters[key] || "";
-          const rebusEntry = rebusEntries[key] || "";
-          const displayText = rebusEntry || ltr;
-          const isSel = sel.r === cell.r && sel.c === cell.c; const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
-          const isReferenced = referencedCells?.some((ref) => ref.r === cell.r && ref.c === cell.c) || false;
-
-          // Color by player logic
-          const ownerId = cellOwners?.[key];
-          // const letterStyle = colorByPlayer && ownerId ? { color: randomColor(ownerId) } : undefined;
-          // Combine roster data with persistent cursors for badge persistence during disconnections
-          const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
-          const TTL_MS = 10000; // 10 seconds
-          const now = Date.now();
-          const persistentPeersHere = Object.entries(persistentCursors)
-            .filter(([userId, cursor]) => {
-              const isAtCell = cursor.r === cell.r && cursor.c === cell.c;
-              const notInRoster = !roster.find(u => u.id === userId);
-              const notExpired = (now - cursor.ts) < TTL_MS;
-              return isAtCell && notInRoster && notExpired;
-            })
-            .map(([userId, cursor]) => ({
-              id: userId,
-              name: userId === selfId ? name : userId.slice(0, 8),
-              color: userId === selfId ? color : randomColor(userId),
-              ts: cursor.ts,
-              cursor
-            }));
-          const peersHere = [...rosterPeersHere, ...persistentPeersHere];
-          const wrong = checkLive && ltr && cell.sol && ltr !== cell.sol;
-
-          // Enhanced direction-specific borders for selected cell without animation to avoid z-index issues
-          const directionBorders = isSel && !cell.block ? (
-            dir === "across"
-              ? "shadow-[inset_0_2px_0_0_#f59e0b,inset_0_-2px_0_0_#f59e0b] ring-2 ring-amber-400/10 ring-inset"
-              : "shadow-[inset_2px_0_0_0_#f59e0b,inset_-2px_0_0_0_#f59e0b] ring-2 ring-amber-400/10 ring-inset"
-          ) : "";
-
-          return (
-            <div key={i} className={cn(
-              "relative text-center align-middle select-none",
-              cell.block ? "bg-black" : "",
-              inWord && !cell.block && "",
-              directionBorders,
-            )}
-              style={{
-                width: `${cellSize}px`,
-                height: `${cellSize}px`,
-                backgroundColor: cell.block ? 'var(--color-block)' : (
-                  inWord && !cell.block ? 'var(--color-cell-background-selected)' : // Selected word background
-                    isReferenced && !cell.block ? 'var(--color-cell-background-highlight)' : // Highlighted background for referenced cells
-                      'var(--color-cell-background)'
-                ),
-                // Apply thin grid lines using the centralized styling to all cells
-                ...gridLineStyles
-              }}
-              onClick={(e) => {
-                if (!cell.block) {
-                  e.stopPropagation();
-                  handleCellClick(cell.r, cell.c);
-                }
-              }}
-              onTouchStart={(e) => {
-                if (!cell.block) {
-                  e.stopPropagation();
-                  handleLongPressStart(cell.r, cell.c, e);
-                }
-              }}
-              onTouchMove={(e) => {
-                e.stopPropagation();
-                handleLongPressMove(e);
-              }}
-              onTouchEnd={(e) => {
-                e.stopPropagation();
-                handleLongPressEnd();
-              }}
-              onTouchCancel={(e) => {
-                e.stopPropagation();
-                handleLongPressEnd();
-              }}
-              onMouseDown={(e) => {
-                if (!cell.block) {
-                  e.stopPropagation();
-                  handleLongPressStart(cell.r, cell.c, e);
-                }
-              }}
-              onMouseMove={(e) => {
-                e.stopPropagation();
-                handleLongPressMove(e);
-              }}
-              onMouseUp={(e) => {
-                e.stopPropagation();
-                handleLongPressEnd();
-              }}
-              onMouseLeave={(e) => {
-                e.stopPropagation();
-                handleLongPressEnd();
-              }}>
-              {!cell.block && (
-                <>
-                  {/* Use invisible input on mobile, regular input on desktop */}
-                  <input value={displayText} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
-                    className={clsx(
-                      "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
-                      "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-auto",
-                      "caret-transparent",
-                      wrong && "text-red-600"
-                    )}
-                    style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}
-                    maxLength={rebusEntry ? 10 : 1} />
-                  {/* Mobile display div */}
-                  <div className={clsx(
-                    "absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1",
-                    "md:hidden",
-                    wrong && "text-red-600"
-                  )} style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}>{displayText}</div>
-                  {/* Cell number - positioned tighter in corner with smaller size */}
-                  {cell.num && (
-                    <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30"
-                      style={getCellNumberStyles(cellSize, cols)}>
-                      {cell.num}
-                    </span>
-                  )}
-                  {/* Peer badges with highest z-order - exclude own cursor */}
-                  {peersHere.filter(u => u.id !== selfId).map((u, index) => {
-                    // Position badge based on cursor direction
-                    const cursorDir = u.cursor?.dir || 'across';
-                    const positionClass = cursorDir === 'down'
-                      ? 'absolute -bottom-1 left-1/2 transform -translate-x-1/2' // 1/2 position on bottom edge for down clues
-                      : 'absolute -right-2 top-1/2 transform -translate-y-1/2';   // 1/2 position on right edge for across clues
-
-                    return (
-                      <span
-                        key={`${u.id}-peer-${index}`}
-                        className={`${positionClass} rounded px-1 text-white shadow-sm font-medium z-50`}
-                        style={{
-                          backgroundColor: u.color,
-                          opacity: 0.8,
-                          fontSize: `${Math.max(6, cellSize * 0.2)}px`
-                        }}
-                      >
-                        {initials(u.id === selfId ? name : u.name)}
-                      </span>
-                    );
-                  })}
-                  {/* Emoji overlay */}
-                  {activeEmojis && (() => {
-                    const matchingEmojis = activeEmojis.filter(emoji => emoji.r === cell.r && emoji.c === cell.c);
-                    return matchingEmojis;
-                  })()?.map((emoji) => {
-
-                    return (
-                      <div
-                        key={emoji.id}
-                        className="absolute inset-0 flex items-center justify-center pointer-events-none z-60 animate-emoji"
-                      >
-                        <span
-                          className="drop-shadow-lg"
-                          style={{ fontSize: `${cellSize * 0.7}px` }}
-                        >
-                          {emoji.emoji}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {/* Circle overlay for circled cells */}
-                  {cell.circled && (
-                    <div
-                      className="absolute pointer-events-none z-20"
-                      style={{
-                        top: '0px',
-                        left: '0px',
-                        right: '0px',
-                        bottom: '0px',
-                        borderRadius: '45%',
-                        border: '1px solid color-mix(in srgb, var(--color-primary) 65%, transparent)',
-                        backgroundColor: 'transparent'
-                      }}
-                    />
-                  )}
-                  {/* Star overlay for clues with unpaired leading asterisk */}
-                  {starredCells.has(`${cell.r},${cell.c}`) && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
-                      <span
-                        className="text-yellow-400/30"
-                        style={{ fontSize: `${cellSize * 0.8}px` }}
-                      >
-                        ⭐
-                      </span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function MobileKeyboard({ onKeyInput, onBackspace, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown, clue, onPrevClue, onNextClue, onRebus, toggleDir }: {
-  onKeyInput: (key: string) => void;
-  onBackspace: () => void;
-  onSwipeLeft?: () => void;
-  onSwipeRight?: () => void;
-  onSwipeUp?: () => void;
-  onSwipeDown?: () => void;
-  clue?: { label: string; text: string } | null;
-  onPrevClue?: () => void;
-  onNextClue?: () => void;
-  onRebus?: () => void;
-  toggleDir?: () => void;
-}) {
-  const keys = [
-    ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-    ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-    ["Z", "X", "C", "V", "B", "N", "M"]
-  ];
-
-  const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
-  const [pressedKey, setPressedKey] = useState<string | null>(null);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    e.stopPropagation();
-    const touch = e.touches[0];
-    setTouchStart({ x: touch.clientX, y: touch.clientY });
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    e.stopPropagation();
-    if (!touchStart) return;
-
-    const touch = e.changedTouches[0];
-    const deltaX = touch.clientX - touchStart.x;
-    const deltaY = touch.clientY - touchStart.y;
-
-    // Check for horizontal swipes
-    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 50) {
-      if (deltaX > 0 && onSwipeRight) {
-        onSwipeRight();
-      } else if (deltaX < 0 && onSwipeLeft) {
-        onSwipeLeft();
-      }
-    }
-    // Check for vertical swipes
-    else if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 50) {
-      if (deltaY < 0 && onSwipeUp) {
-        // Swipe up (negative deltaY)
-        onSwipeUp();
-      } else if (deltaY > 0 && onSwipeDown) {
-        // Swipe down (positive deltaY)
-        onSwipeDown();
-      }
-    }
-
-    setTouchStart(null);
-  };
-
-  return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40">
-      {/* Clue panel above keyboard */}
-      {clue && (
-        <div className="bg-background border-t border-b px-4 py-3">
-          <div className="flex items-center gap-3">
-            {/* Previous clue button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                onPrevClue?.();
-              }}
-              className="h-12 w-12 p-0 flex-shrink-0 select-none"
-            >
-              <ChevronLeft className="h-12 w-12 font-bold" />
-            </Button>
-
-            {/* Clue content */}
-            <div className="flex-1 min-w-0">
-              <div
-                className="clue-text text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words select-none"
-                style={{
-                  fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
-                  lineHeight: '1.3',
-                  userSelect: 'none'
-                }}
-                onClick={toggleDir}
-              >
-                {renderClueText(clue.text)}
-              </div>
-            </div>
-
-            {/* Next clue button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                onNextClue?.();
-              }}
-              className="h-12 w-12 p-0 flex-shrink-0 select-none"
-            >
-              <ChevronRight className="h-12 w-12 font-bold" />
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Keyboard */}
-      <div
-        className="bg-background border-t p-2"
-        style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))', touchAction: 'none' }}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        onTouchMove={(e) => { e.stopPropagation(); }}
-      >
-        <div className="w-full mx-auto px-2">
-          {keys.map((row, rowIndex) => (
-            <div key={rowIndex} className={`flex items-stretch justify-center gap-1 ${rowIndex === keys.length - 1 ? '' : 'mb-2.5'}`}>
-              {rowIndex === 2 && (
-                <Button
-                  variant="outline"
-                  className="w-12 h-14 text-sm font-medium min-w-0 flex-shrink-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('...');
-                    triggerHapticFeedback('light');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onRebus?.();
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('...');
-                    triggerHapticFeedback('light');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === '...' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
-                >
-                  <span className="text-2xl select-none">...</span>
-                </Button>
-              )}
-              {row.map((key) => (
-                <Button
-                  key={key}
-                  variant="outline"
-                  className="flex-1 h-14 text-xl font-medium min-w-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(key);
-                    triggerHapticFeedback('light');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onKeyInput(key);
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(key);
-                    triggerHapticFeedback('light');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === key ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
-                >
-                  {key}
-                </Button>
-              ))}
-              {rowIndex === 2 && (
-                <Button
-                  variant="outline"
-                  className="w-12 h-14 text-xl font-medium flex-shrink-0 select-none p-0 m-0"
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('⌫');
-                    triggerHapticFeedback('medium');
-                  }}
-                  onTouchEnd={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey(null);
-                    onBackspace();
-                  }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPressedKey('⌫');
-                    triggerHapticFeedback('medium');
-                  }}
-                  onMouseUp={() => {
-                    setPressedKey(null);
-                  }}
-                  onMouseLeave={() => {
-                    setPressedKey(null);
-                  }}
-                  style={{
-                    transform: pressedKey === '⌫' ? 'translateY(-32px) scale(1.2)' : 'translateY(0) scale(1)',
-                    transition: 'transform 0.05s ease-out'
-                  }}
-                >
-                  ⌫
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-    </div>
-  );
-}
-
 function ClueList({ puzzle, dir, sel, onJump, letters }: { puzzle: Puzzle; dir: Dir; sel: { r: number; c: number }; onJump: (r: number, c: number, d: Dir) => void; letters: Record<string, string>; }) {
   const starts = useMemo(() => startsForDir(puzzle, dir).slice().sort((a, b) => a.num - b.num), [puzzle, dir]);
   return (
@@ -4892,14 +3982,6 @@ function nextCoord(p: Puzzle, r: number, c: number, dir: Dir, step: 1 | -1) {
   while (true) { if (dir === "across") cc += step; else rr += step; if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) return { r, c }; if (!grid[idx(rr, cc, cols)].block) return { r: rr, c: cc }; }
 }
 
-function cellsForWord(p: Puzzle | null, r: number, c: number, dir: Dir) {
-  if (!p) return [];
-  const { rows, cols, grid } = p; if (grid[idx(r, c, cols)].block) return [];
-  let startR = r, startC = c; if (dir === "across") { while (startC - 1 >= 0 && !grid[idx(r, startC - 1, cols)].block) startC--; } else { while (startR - 1 >= 0 && !grid[idx(startR - 1, c, cols)].block) startR--; }
-  const cells: { r: number; c: number }[] = []; if (dir === "across") { for (let cc = startC; cc < cols && !grid[idx(r, cc, cols)].block; cc++) cells.push({ r, c: cc }); } else { for (let rr = startR; rr < rows && !grid[idx(rr, c, cols)].block; rr++) cells.push({ r: rr, c }); }
-  return cells;
-}
-
 // treatPencilAsBlank: when true, pencil cells are treated as blank in normal mode
 function isCellFilled(
   r: number,
@@ -4924,8 +4006,6 @@ function isCellFilled(
 
   return true;
 }
-
-
 
 function startsForDir(p: Puzzle, dir: Dir) {
   const { rows, cols, grid } = p; const starts: { r: number; c: number; num: number }[] = [];
@@ -4957,24 +4037,6 @@ function findNextBlankInWord(p: Puzzle, letters: Record<string, string>, r: numb
   }
   return null;
 }
-
-// Helper to find last blank cell in current word (for backward navigation)
-
-
-// Helper to find next clue with blank cells
-// function findNextBlankClue(p: Puzzle, letters: Record<string, string>, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
-//   const starts = startsForDir(p, dir).sort((a, b) => a.num - b.num);
-//   
-//   // Find clues >= current clue number
-//   const candidateClues = starts.filter(start => start.num >= currentClueNum);
-//   
-//   for (const start of candidateClues) {
-//     const blank = findNextBlankInWord(p, letters, start.r, start.c, dir);
-//     if (blank) return blank;
-//   }
-//   
-//   return null;
-// }
 
 // Helper to find next empty cell globally across the entire puzzle.
 // Optional avoidSet skips cells currently occupied by peers (live or recent ghosts).
@@ -5077,17 +4139,6 @@ function findNextEmptyCell(
   return { r: nextCell.r, c: nextCell.c, dir: currentDir };
 }
 
-
-
-// Helper to check if word is complete
-// function isWordComplete(p: Puzzle, letters: Record<string, string>, r: number, c: number, dir: Dir): boolean {
-//   const wordCells = cellsForWord(p, r, c, dir);
-//   return wordCells.every(cell => {
-//     const key = `${cell.r},${cell.c}`;
-//     return letters[key] && letters[key].trim() !== '';
-//   });
-// }
-
 // Helper to find previous clue for backspace at word start
 function findPreviousClue(p: Puzzle, currentClueNum: number, dir: Dir): { r: number; c: number } | null {
   const starts = startsForDir(p, dir).sort((a, b) => b.num - a.num); // Sort descending
@@ -5184,7 +4235,6 @@ function getCellsForClueReferences(p: Puzzle, references: Array<{ num: number; d
   return uniqueCells;
 }
 
-function initials(name: string) { const parts = name.trim().split(/\s+/).slice(0, 2); return parts.map((p) => p[0]?.toUpperCase() || "?").join(""); }
 // function puzzleKey(p: Puzzle) { return `${p.title}|${p.rows}x${p.cols}`; }
 function sanitizePuzzle(p: Puzzle): Puzzle {
   const size = p.rows * p.cols;
@@ -5233,210 +4283,6 @@ function sanitizePuzzle(p: Puzzle): Puzzle {
     clues: p.clues ?? { across: {}, down: {} },
   };
 }
-
-function CalendarMini({
-  month, onMonthChange, onPickDate, puzzleProgressData, currentPuzzleDate, selectedDate
-}: {
-  month: string;
-  onMonthChange: (m: string) => void;
-  onPickDate: (d: string) => void;
-  puzzleProgressData: Record<string, PuzzleProgressData>;
-  currentPuzzleDate?: string;
-  selectedDate?: string;
-}) {
-  const [y, m] = month.split('-').map(Number);
-  const first = new Date(y, m - 1, 1);
-  const startDow = (first.getDay() + 6) % 7; // Mon=0
-  const daysInMonth = new Date(y, m, 0).getDate();
-  const weeks: Array<Array<number | null>> = [];
-  let cur = 1 - startDow;
-  while (cur <= daysInMonth) {
-    const w: Array<number | null> = [];
-    for (let d = 0; d < 7; d++) {
-      w.push(cur >= 1 && cur <= daysInMonth ? cur : null);
-      cur++;
-    }
-    weeks.push(w);
-  }
-  const header = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const prevMonth = () => {
-    const dt = new Date(y, m - 2, 1);
-    onMonthChange(dt.toISOString().slice(0, 7));
-  };
-  const today = new Date();
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  const tomorrowMonth = tomorrow.toISOString().slice(0, 7);
-
-  const nextMonth = () => {
-    const dt = new Date(y, m, 1);
-    const targetMonth = dt.toISOString().slice(0, 7);
-    if (targetMonth <= tomorrowMonth) {
-      onMonthChange(targetMonth);
-    }
-  };
-  const prevYear = () => {
-    const dt = new Date(y - 1, m - 1, 1);
-    onMonthChange(dt.toISOString().slice(0, 7));
-  };
-  const nextYear = () => {
-    const dt = new Date(y + 1, m - 1, 1);
-    const targetMonth = dt.toISOString().slice(0, 7);
-    if (targetMonth <= tomorrowMonth) {
-      onMonthChange(targetMonth);
-    } else {
-      // If advancing by year would overshoot, go to current month
-      onMonthChange(tomorrowMonth);
-    }
-  };
-
-  // Check if navigation buttons should be enabled
-  const canGoNextMonth = new Date(y, m, 1).toISOString().slice(0, 7) <= tomorrowMonth;
-  const goToCurrentMonth = () => {
-    const today = new Date();
-    const currentMonth = today.toISOString().slice(0, 7);
-    onMonthChange(currentMonth);
-  };
-  return (
-    <div className="mt-3 rounded-md border">
-      <div className="flex items-center justify-between px-3 py-2 text-sm">
-        <div className="flex items-center gap-1">
-          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevMonth}>‹</button>
-          <button className="h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center hover:bg-accent hover:text-accent-foreground" onClick={prevYear}>‹‹</button>
-        </div>
-        <button
-          className="font-medium hover:bg-accent hover:text-accent-foreground px-2 py-1 rounded transition-colors cursor-pointer flex flex-col items-center"
-          onClick={goToCurrentMonth}
-          title="Go to current month"
-        >
-          <div className="text-base font-semibold">{first.toLocaleString(undefined, { month: 'long' })}</div>
-          <div className="text-xs text-muted-foreground">{first.getFullYear()}</div>
-        </button>
-        <div className="flex items-center gap-1">
-          <button
-            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
-              }`}
-            onClick={canGoNextMonth ? nextYear : undefined}
-            disabled={!canGoNextMonth}
-          >
-            ››
-          </button>
-          <button
-            className={`h-8 w-8 border border-border dark:border-gray-600 rounded text-lg font-bold flex items-center justify-center ${canGoNextMonth ? 'hover:bg-accent hover:text-accent-foreground cursor-pointer' : 'opacity-40 cursor-not-allowed'
-              }`}
-            onClick={canGoNextMonth ? nextMonth : undefined}
-            disabled={!canGoNextMonth}
-          >
-            ›
-          </button>
-        </div>
-      </div>
-      <div className="grid grid-cols-7 gap-1 px-3 pb-2 text-xs text-muted-foreground">
-        {header.map(h => <div key={h} className="text-center">{h}</div>)}
-      </div>
-      <div className="grid grid-cols-7 gap-1 px-3 pb-3 min-h-[192px]">
-        {Array.from({ length: 42 }, (_, i) => {
-          const d = weeks.flat()[i];
-          const dateStr = d ? `${month}-${String(d).padStart(2, '0')}` : '';
-          const today = new Date().toISOString().slice(0, 10);
-          const isFuture = d && dateStr > today;
-          const isCurrentPuzzle = d && currentPuzzleDate && dateStr === currentPuzzleDate;
-          const isSelected = d && selectedDate && dateStr === selectedDate;
-
-          // Get puzzle progress data for this date
-          const progressData = d ? puzzleProgressData[dateStr] : null;
-
-          // Determine what to display based on the new requirements
-          let cellContent = '';
-          let showCooperationIcon = false;
-          let dotColor = "bg-transparent";
-
-          let showProgressWheel = false;
-          let progressPercentage = 0;
-          let showDayNumber = true;
-
-          if (d && progressData) {
-            if (progressData.currentUserSolved) {
-              // 4. Current user has solved the puzzle - show completion time
-              cellContent = formatSolveTime(progressData.currentUserTime || 0);
-              showCooperationIcon = progressData.currentUserCollaborated;
-              showDayNumber = false;
-            } else if (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) {
-              // 5. Current user has worked on puzzle but not solved - show progress wheel
-              showProgressWheel = true;
-              progressPercentage = progressData.currentUserProgress;
-              showCooperationIcon = progressData.currentUserCollaborated;
-              showDayNumber = false;
-              cellContent = '';
-            } else if (progressData.otherUsersSolved) {
-              // 2. Other users have solved it - show blue dot
-              dotColor = "bg-blue-500";
-            } else if (progressData.otherUsersPartial) {
-              // 3. Other users have partially completed - show red dot
-              dotColor = "bg-red-500";
-            }
-            // 1. No data for any user - show nothing (default)
-          }
-
-          return (
-            <button
-              key={i}
-              disabled={!d || !!isFuture}
-              onClick={() => d && !isFuture && onPickDate(dateStr)}
-              className={cn(
-                "h-8 rounded border text-[10px] flex items-center justify-center relative p-0.5",
-                !d ? "bg-muted/40 opacity-50 cursor-default" :
-                  isFuture ? "bg-muted/60 opacity-40 cursor-not-allowed text-muted-foreground" :
-                    isCurrentPuzzle ? "bg-primary text-primary-foreground border-primary border-2 shadow-lg" :
-                      isSelected ? "border-blue-500 border-2 shadow-[0_0_0_2px_rgba(59,130,246,0.5)] animate-pulse" :
-                        "bg-card hover:bg-accent"
-              )}
-              title={d ? dateStr : ''}
-            >
-              <div className="relative w-full h-full">
-                {/* Day number in top left corner */}
-                {showDayNumber && (
-                  <span className="absolute top-0.5 left-0.5 text-[8px] text-muted-foreground font-light leading-none">
-                    {d}
-                  </span>
-                )}
-
-                {/* Main content area */}
-                <div className="flex flex-col items-center justify-center w-full h-full">
-                  {showProgressWheel ? (
-                    <ProgressWheel
-                      percentage={progressPercentage}
-                      className={isCurrentPuzzle ? "text-primary-foreground" : "text-primary"}
-                    />
-                  ) : (
-                    cellContent && (
-                      <span className="text-[10px] leading-none text-center">{cellContent}</span>
-                    )
-                  )}
-
-                  {showCooperationIcon && (
-                    <CooperationIcon className="w-2 h-2 mt-0.5" />
-                  )}
-                </div>
-              </div>
-              {d && dotColor !== "bg-transparent" && (
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <span className={cn("w-1.5 h-1.5 rounded-full", dotColor)} />
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex items-center gap-3 px-3 pb-3 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500 inline-block" /> others partial</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> others solved</span>
-        <span className="inline-flex items-center gap-1"><CooperationIcon className="w-3 h-3" /> collaboration</span>
-      </div>
-    </div>
-  );
-}
-
-
 
 // Custom hook for managing emoji preferences
 function useCustomEmojis() {
