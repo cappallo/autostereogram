@@ -242,7 +242,7 @@ export function CrosswordGrid({
                   <input value={displayText} onChange={(e) => onType(cell.r, cell.c, e.target.value)}
                     className={clsx(
                       "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
-                      "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-auto",
+                      "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-none",
                       "caret-transparent",
                       wrong && "text-red-600"
                     )}
@@ -251,9 +251,16 @@ export function CrosswordGrid({
                   {/* Mobile display div */}
                   <div className={clsx(
                     "absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1",
-                    "md:hidden",
+                    "md:hidden select-none",
                     wrong && "text-red-600"
-                  )} style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}>{displayText}</div>
+                  )} 
+                    style={{
+                      ...getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal'),
+                      userSelect: 'none',
+                      WebkitUserSelect: 'none',
+                      WebkitTouchCallout: 'none',
+                      WebkitTapHighlightColor: 'transparent'
+                    }}>{displayText}</div>
                   {/* Cell number - positioned tighter in corner with smaller size */}
                   {cell.num && (
                     <span className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30"
