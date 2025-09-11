@@ -2013,25 +2013,6 @@ export default function App() {
     return { filled, total, correct };
   }, [puzzle, letters]);
 
-  // Track mistake count changes for banner animation
-  const [prevMistakeCount, setPrevMistakeCount] = useState<number | null>(null);
-  const [bannerAnimationKey, setBannerAnimationKey] = useState(0);
-
-  useEffect(() => {
-    const currentMistakeCount = solvedPct.filled - solvedPct.correct;
-    const shouldShowBanner = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
-
-    if (shouldShowBanner) {
-      if (prevMistakeCount !== null && currentMistakeCount !== prevMistakeCount) {
-        // Mistake count changed, trigger animation by updating key
-        setBannerAnimationKey(prev => prev + 1);
-      }
-      setPrevMistakeCount(currentMistakeCount);
-    } else {
-      setPrevMistakeCount(null);
-    }
-  }, [solvedPct.filled, solvedPct.correct, solvedPct.total, prevMistakeCount]);
-
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Don't allow input until we're synced with server epoch
     if (epochRef.current === null) {
@@ -2784,28 +2765,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Error banner for desktop - shows when puzzle is complete but has errors */}
-              {(() => {
-                const shouldShow = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
-                if (!shouldShow) return null;
-
-                const errorCount = solvedPct.filled - solvedPct.correct;
-                return (
-                  <div className="hidden lg:block mt-4 mb-4 mx-auto max-w-fit">
-                    <div
-                      key={bannerAnimationKey}
-                      className={cn(
-                        "bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-4 py-3 text-center inline-block transition-all duration-400",
-                        "animate-banner"
-                      )}>
-                      <div className="text-orange-800 dark:text-orange-200 font-medium">
-                        {errorCount === 1 ? "1 mistake left..." : `${errorCount} mistakes left...`}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
               {/* Player progress bar for desktop - appears above grid when multiple players have contributed */}
               <div className="hidden lg:block">
                 <PlayerProgressBar
@@ -2959,26 +2918,7 @@ export default function App() {
 
               {/* Mobile-only grid without Card wrapper */}
               <div className="lg:hidden flex justify-center relative">
-                {/* Error banner for mobile */}
-                {(() => {
-                  const shouldShow = solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total;
-                  if (!shouldShow) return null;
-
-                  const incorrectCount = solvedPct.filled - solvedPct.correct;
-                  return (
-                    <div
-                      key={bannerAnimationKey}
-                      className={cn(
-                        "absolute top-1 left-1/2 transform -translate-x-1/2 z-30 bg-orange-50 dark:bg-orange-950 border border-orange-300 dark:border-orange-700 rounded-md px-3 py-1 text-center text-sm font-medium text-orange-800 dark:text-orange-200 shadow-md inline-block transition-all duration-400",
-                        "animate-banner"
-                      )}>
-                      {incorrectCount === 1 ? "1 mistake left..." : `${incorrectCount} mistakes left...`}
-                    </div>
-                  );
-                })()}
-                <div ref={gridRefMobile} tabIndex={0} className="outline-none" style={{
-                  paddingTop: solvedPct.filled === solvedPct.total && solvedPct.total > 0 && solvedPct.correct !== solvedPct.total ? '3rem' : '0'
-                }}>
+                <div ref={gridRefMobile} tabIndex={0} className="outline-none">
                   <CrosswordGrid
                     puzzle={puzzle}
                     letters={letters}
