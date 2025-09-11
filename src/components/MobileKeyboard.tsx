@@ -5,7 +5,7 @@ import { triggerHapticFeedback, renderClueText, initials } from "@/lib/utils";
 import { ScrollArea } from "./ui/scroll-area";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { cn } from "@/lib/utils";
-import type { PresenceUser, InkType } from "@/lib/types";
+import type { PresenceUser, InkType, Puzzle, Dir } from "@/lib/types";
 
 interface ChatMessage {
   from: string;
@@ -38,6 +38,8 @@ interface MobileKeyboardProps {
   nameBook: Record<string, string>;
   currentInkMode: InkType;
   setCurrentInkMode: (mode: InkType) => void;
+  puzzle?: Puzzle;
+  move?: (r: number, c: number, dir: Dir) => void;
 }
 
 function ChatInput({ onSend }: { onSend: (text: string) => void }) {
@@ -94,7 +96,9 @@ export function MobileKeyboard({
   name,
   nameBook,
   currentInkMode,
-  setCurrentInkMode
+  setCurrentInkMode,
+  puzzle,
+  move
 }: MobileKeyboardProps) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -306,7 +310,7 @@ export function MobileKeyboard({
                 }}
                 onClick={toggleDir}
               >
-                {renderClueText(clue.text)}
+                {renderClueText(clue.text, puzzle, move)}
               </div>
             </div>
 

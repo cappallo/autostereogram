@@ -137,9 +137,205 @@ export const triggerHapticFeedback = (type: 'light' | 'medium' | 'heavy' = 'ligh
 };
 
 /**
- * Render basic Markdown formatting (bold and italics) in clue text
+ * Parse clue references from clue text
  */
-export function renderClueText(text: string): React.ReactNode {
+function parseClueReferences(clueText: string): Array<{ num: number; dir: Dir; match: string; startIndex: number; endIndex: number }> {
+  if (!clueText) return [];
+
+  const references: Array<{ num: number; dir: Dir; match: string; startIndex: number; endIndex: number }> = [];
+
+  // Pattern 1: "51d", "23a", "5-Down", "12-Across" etc.
+  const singleRefPattern = /\b(\d+)[-\s]?([ad]|across|down)\b/gi;
+  let match;
+  while ((match = singleRefPattern.exec(clueText)) !== null) {
+    const num = parseInt(match[1]);
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = (dirStr === 'a' || dirStr === 'across') ? 'across' : 'down';
+    references.push({ 
+      num, 
+      dir, 
+      match: match[0], 
+      startIndex: match.index!, 
+      endIndex: match.index! + match[0].length 
+    });
+  }
+
+  // Pattern 2: "3-, 45-, and 67-Across" or "12-, 34-, and 56-Down" (without "as in" prefix)
+  const multiRefPattern = /(?<!\bas\s+in\s+)\b(.+?)-(across|down)\b/gi;
+  while ((match = multiRefPattern.exec(clueText)) !== null) {
+    const numbersStr = match[1];
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+
+    // Only process if it contains multiple numbers or commas/"and"
+    if (numbersStr.includes(',') || numbersStr.includes('and') || (numbersStr.match(/\d+/g) || []).length > 1) {
+      const numberMatches = numbersStr.match(/\d+/g);
+      if (numberMatches) {
+        for (const numStr of numberMatches) {
+          const num = parseInt(numStr);
+          const numIndex = numbersStr.indexOf(numStr);
+          const absoluteStartIndex = match.index! + numIndex;
+          references.push({ 
+            num, 
+            dir, 
+            match: numStr, 
+            startIndex: absoluteStartIndex, 
+            endIndex: absoluteStartIndex + numStr.length 
+          });
+        }
+      }
+    }
+  }
+
+  // Pattern 3: "as in 3-, 45-, and 67-Across" (with "as in" prefix)
+  const asInPattern = /\bas\s+in\s+(.+?)-(across|down)\b/gi;
+  while ((match = asInPattern.exec(clueText)) !== null) {
+    const numbersStr = match[1];
+    const dirStr = match[2].toLowerCase();
+    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+
+    const numberMatches = numbersStr.match(/\d+/g);
+    if (numberMatches) {
+      for (const numStr of numberMatches) {
+        const num = parseInt(numStr);
+        const numIndex = numbersStr.indexOf(numStr);
+        const absoluteStartIndex = match.index! + 6 + numIndex; // 6 for "as in "
+        references.push({ 
+          num, 
+          dir, 
+          match: numStr, 
+          startIndex: absoluteStartIndex, 
+          endIndex: absoluteStartIndex + numStr.length 
+        });
+      }
+    }
+  }
+
+  // Remove duplicates and sort by position
+  const uniqueRefs = references
+    .filter((ref, index, arr) => 
+      arr.findIndex(r => r.num === ref.num && r.dir === ref.dir && r.startIndex === ref.startIndex) === index
+    )
+    .sort((a, b) => a.startIndex - b.startIndex);
+
+  return uniqueRefs;
+}
+
+/**
+ * Render basic Markdown formatting (bold and italics) and clickable clue references in clue text
+ */
+export function renderClueText(
+  text: string, 
+  puzzle?: Puzzle, 
+  moveFunction?: (r: number, c: number, dir: Dir) => void
+): React.ReactNode {
+  if (!text) return text;
+
+  // If no puzzle or move function provided, fall back to basic rendering
+  if (!puzzle || !moveFunction) {
+    return renderBasicMarkdown(text);
+  }
+
+  // Parse clue references
+  const clueRefs = parseClueReferences(text);
+  
+  if (clueRefs.length === 0) {
+    return renderBasicMarkdown(text);
+  }
+
+  // Split text into segments, handling both markdown and clue references
+  const segments: Array<{ text: string; isClueRef?: boolean; clueRef?: typeof clueRefs[0] }> = [];
+  let lastIndex = 0;
+
+  for (const ref of clueRefs) {
+    // Add text before this reference
+    if (ref.startIndex > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, ref.startIndex) });
+    }
+    
+    // Add the clue reference
+    segments.push({ 
+      text: text.slice(ref.startIndex, ref.endIndex), 
+      isClueRef: true, 
+      clueRef: ref 
+    });
+    
+    lastIndex = ref.endIndex;
+  }
+
+  // Add remaining text
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex) });
+  }
+
+  // Render segments
+  return segments.map((segment, index) => {
+    if (segment.isClueRef && segment.clueRef) {
+      const { num, dir } = segment.clueRef;
+      
+      // Find the clue start position
+      const starts = startsForDir(puzzle, dir);
+      const clueStart = starts.find(start => start.num === num);
+      
+      if (clueStart) {
+        return React.createElement(
+          'span',
+          {
+            key: index,
+            className: 'clue-reference-link',
+            style: {
+              color: '#3b82f6', // blue-500
+              textDecoration: 'underline',
+              textDecorationStyle: 'dotted',
+              cursor: 'pointer'
+            },
+            onClick: (e: React.MouseEvent) => {
+              e.stopPropagation();
+              // Move to the start of the target clue
+              moveFunction(clueStart.r, clueStart.c, dir);
+            }
+          },
+          segment.text
+        );
+      }
+    }
+    
+    // Regular text segment - apply markdown formatting
+    return React.createElement('span', { key: index }, renderBasicMarkdown(segment.text));
+  });
+}
+
+/**
+ * Helper function to get starts for a direction (simplified version)
+ */
+function startsForDir(puzzle: Puzzle, dir: Dir): Array<{ num: number; r: number; c: number }> {
+  const starts: Array<{ num: number; r: number; c: number }> = [];
+  const { rows, cols, grid } = puzzle;
+  
+  const isBlock = (r: number, c: number) => 
+    r < 0 || c < 0 || r >= rows || c >= cols ? true : grid[r * cols + c].block;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r * cols + c];
+      if (cell.block || !cell.num) continue;
+
+      const startsAcross = (c === 0 || isBlock(r, c - 1)) && c + 1 < cols && !isBlock(r, c + 1);
+      const startsDown = (r === 0 || isBlock(r - 1, c)) && r + 1 < rows && !isBlock(r + 1, c);
+
+      if ((dir === 'across' && startsAcross) || (dir === 'down' && startsDown)) {
+        starts.push({ num: cell.num, r, c });
+      }
+    }
+  }
+  
+  return starts.sort((a, b) => a.num - b.num);
+}
+
+/**
+ * Render basic Markdown formatting (bold and italics) without clue references
+ */
+function renderBasicMarkdown(text: string): React.ReactNode {
   if (!text) return text;
 
   // Split text by markdown patterns while preserving the delimiters
