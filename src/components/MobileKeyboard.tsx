@@ -181,14 +181,14 @@ export function MobileKeyboard({
       {isMobileChatOpen && (
         <div className="bg-background border-t px-3 py-3">
           {/* Chat messages */}
-          <ScrollArea className="rounded-md border bg-card p-3 max-h-64 mb-3">
+          <ScrollArea className="rounded-md border bg-card p-3 max-h-64 mb-3 overflow-auto">
             <div className="space-y-3">
               {chat.map((m, i) => (
                 <div key={`${m.from}-${m.at}-${i}`} className="flex items-start gap-2">
                   <Avatar className="h-6 w-6"><AvatarFallback>{initials(nameBook[m.from] || m.name)}</AvatarFallback></Avatar>
-                  <div>
+                  <div className="flex-1 min-w-0">
                     <div className="text-xs text-muted-foreground">{(nameBook[m.from] || m.name)} · {new Date(m.at).toLocaleTimeString()}</div>
-                    <div className="text-sm">{m.text}</div>
+                    <div className="text-sm break-words">{m.text}</div>
                   </div>
                 </div>
               ))}
