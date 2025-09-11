@@ -70,7 +70,7 @@ button, [role="button"], a, .btn {
   --color-sidebar-ring: oklch(0.708 0 0);
   --color-cell-background: oklch(1 0 0);
   --color-cell-background-highlight: oklch(94% 0.0126 86.8);
-  --color-cell-background-selected: oklch(0.75 0.3 250 / 0.35);
+  --color-cell-background-selected: oklch(0.7 0.25 250 / 0.25);
   --color-grid-line: #666;
   --color-grid-border: #000;
   --color-block: #000000;
@@ -111,7 +111,7 @@ button, [role="button"], a, .btn {
   --color-sidebar-ring: oklch(0.556 0 0);
   --color-cell-background: oklch(0.4 0.06 220);
   --color-cell-background-highlight:  oklch(30% 0.04615 85.347);
-  --color-cell-background-selected: oklch(0.8 0.4 250 / 0.45);
+  --color-cell-background-selected: oklch(0.75 0.35 250 / 0.35);
   --color-grid-line: #999;
   --color-grid-border: #ffffff;
   --color-block: #000000;
