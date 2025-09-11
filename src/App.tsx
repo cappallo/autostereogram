@@ -268,6 +268,15 @@ type ActiveEmoji = {
   from: string;
 };
 
+type PuzzleProgressData = {
+  currentUserSolved: boolean;
+  currentUserProgress: number | null;
+  currentUserTime: number | null;
+  currentUserCollaborated: boolean;
+  otherUsersSolved: boolean;
+  otherUsersPartial: boolean;
+};
+
 type Puzzle = {
   title: string;
   author: string;
@@ -407,7 +416,7 @@ async function loadUserDisplayName(userId: string): Promise<string | null> {
   }
 }
 
-async function getPuzzleProgressData(userId: string, source: string, month: string): Promise<Record<string, any>> {
+async function getPuzzleProgressData(userId: string, source: string, month: string): Promise<Record<string, PuzzleProgressData>> {
   try {
     console.log(`Fetching puzzle progress for user ${userId}, source ${source}, month ${month}`);
     const j = await fetchJSON(`/api/puzzle-progress?source=${encodeURIComponent(source)}&month=${encodeURIComponent(month)}&current_user_id=${encodeURIComponent(userId)}`);
@@ -804,7 +813,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
-  const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, any>>({});
+  const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, PuzzleProgressData>>({});
 
   // Current puzzle metadata for calendar and dialog defaults
   const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string>('');
@@ -1756,7 +1765,7 @@ export default function App() {
   const getPlayerClueIds = useCallback((roster: PresenceUser[], puzzle: Puzzle): Set<string> => {
     const playerClueIds = new Set<string>();
     roster.forEach(user => {
-      if (user.cursor) {
+      if (user.cursor && user.id !== selfId) {
         const userClue = clueFor(puzzle, user.cursor.r, user.cursor.c, user.cursor.dir);
         if (userClue) {
           playerClueIds.add(clueId(parseInt(userClue.label.split(" ")[0]), user.cursor.dir));
@@ -1764,7 +1773,7 @@ export default function App() {
       }
     });
     return playerClueIds;
-  }, []);
+  }, [selfId]);
 
   // Helper function to filter out clues occupied by other players
   const filterOccupiedClues = useCallback(<T extends { num: number }>(clues: T[], clueDir: Dir, playerClueIds: Set<string>): T[] => {
@@ -1860,21 +1869,21 @@ export default function App() {
 
     if (delta === -1) {
       if (goBackDirty(false)) return true;           // <- walk the trail
-      
-      // Fallback: if trail is empty, find previous incomplete clue in reading order
-      const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
-      
-      // Look backwards for an incomplete clue
-      for (let step = 1; step <= base.length; step++) {
-        const j = (curIdx - step + base.length) % base.length;
-        const candidate = base[j];
-        const id = clueId(candidate.num, candidate.dir);
-        if (isIncomplete(candidate) && !playerClueIds.has(id)) {
-          const fb = firstBlankIn(candidate);
-          move(fb.r, fb.c, candidate.dir);
-          return true;
-        }
-      }
+
+      //   // Fallback: if trail is empty, find previous incomplete clue in reading order
+      //   const curIdx = base.findIndex(cl => cl.num === curNum && cl.dir === dir);
+
+      //   // Look backwards for an incomplete clue
+      //   for (let step = 1; step <= base.length; step++) {
+      //     const j = (curIdx - step + base.length) % base.length;
+      //     const candidate = base[j];
+      //     const id = clueId(candidate.num, candidate.dir);
+      //     if (isIncomplete(candidate) && !playerClueIds.has(id)) {
+      //       const fb = firstBlankIn(candidate);
+      //       move(fb.r, fb.c, candidate.dir);
+      //       return true;
+      //     }
+      //   }
       return false;
     }
 
@@ -5260,7 +5269,7 @@ function CalendarMini({
   month: string;
   onMonthChange: (m: string) => void;
   onPickDate: (d: string) => void;
-  puzzleProgressData: Record<string, any>;
+  puzzleProgressData: Record<string, PuzzleProgressData>;
   currentPuzzleDate?: string;
   selectedDate?: string;
 }) {
