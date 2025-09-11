@@ -521,6 +521,59 @@ export default function App() {
   const [rebusInputValue, setRebusInputValue] = useState("");
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
+
+  // localStorage persistence functions
+  const saveStateToLocalStorage = useCallback((cursor: { r: number; c: number }, direction: Dir, visited: string[], dirtyClues: string[], currentRoom: string) => {
+    try {
+      const state = {
+        cursor,
+        dir: direction,
+        visited,
+        dirtyClues,
+        room: currentRoom
+      };
+      localStorage.setItem('bossword-cursor-state', JSON.stringify(state));
+    } catch (e) {
+      console.warn('Failed to save cursor state to localStorage:', e);
+    }
+  }, []);
+
+  const loadStateFromLocalStorage = useCallback((currentRoom: string) => {
+    try {
+      // Debug: Check all localStorage keys
+      const saved = localStorage.getItem('bossword-cursor-state');
+      if (!saved) return null;
+
+      const state = JSON.parse(saved);
+      console.log('Parsed state:', state, 'currentRoom:', currentRoom);
+      console.log('Room comparison:', state.room, '===', currentRoom, '?', state.room === currentRoom);
+      if (state.room === currentRoom) {
+        const result = {
+          cursor: state.cursor || { r: 0, c: 0 },
+          dir: state.dir || 'across',
+          visited: state.visited || [],
+          dirtyClues: state.dirtyClues || []
+        };
+        console.log('Returning loaded state:', result);
+        return result;
+      } else {
+        console.log('Room mismatch - not loading state');
+      }
+    } catch (e) {
+      console.warn('Failed to load cursor state from localStorage:', e);
+    }
+    return null;
+  }, []);
+
+  const clearStateFromLocalStorage = useCallback(() => {
+    try {
+      console.log('CLEARING localStorage cursor state!');
+      console.trace('clearStateFromLocalStorage called from:');
+      localStorage.removeItem('bossword-cursor-state');
+    } catch (e) {
+      console.warn('Failed to clear cursor state from localStorage:', e);
+    }
+  }, []);
   const [roster, setRoster] = useState<PresenceUser[]>([]);
   // Store cursor positions in memory only (no persistence)
   const [persistentCursors, setPersistentCursors] = useState<Record<string, { r: number; c: number; dir: Dir; ts: number }>>({});
@@ -555,8 +608,8 @@ export default function App() {
   const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, PuzzleProgressData>>({});
 
   // Current puzzle metadata for calendar and dialog defaults
-  const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string>('');
-  const [currentPuzzleDate, setCurrentPuzzleDate] = useState<string>('');
+  const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string | null>(null);
+  const [currentPuzzleDate, setCurrentPuzzleDate] = useState<string | null>(null);
 
   // Timer state management (no persistence)
   const [timerStartTime, setTimerStartTime] = useState<number | null>(null);
@@ -738,9 +791,22 @@ export default function App() {
     // Reset modification history on puzzle/room change
     modificationHistory.current = [];
 
-    // Update current puzzle metadata
+    // Update current puzzle metadata - declare these variables early to avoid scope issues
     const snapshotSource = msg.source || sanitizedPuzzle.source || '';
     const snapshotDate = msg.publishDate || sanitizedPuzzle.publishDate || '';
+    const newPuzzleKey = `${snapshotSource}-${snapshotDate}`;
+
+    // Only clear saved cursor state if this is a different puzzle or room
+    // Check if puzzle has actually changed by comparing source and date
+    // Don't clear on initial load when currentPuzzleSource/Date are null
+    const currentPuzzleKey = currentPuzzleSource && currentPuzzleDate ? `${currentPuzzleSource}-${currentPuzzleDate}` : null;
+
+    if (currentPuzzleKey && currentPuzzleKey !== newPuzzleKey) {
+      console.log('Puzzle changed - clearing localStorage');
+      clearStateFromLocalStorage();
+    } else {
+      console.log('Same puzzle or initial load - keeping localStorage');
+    }
     setCurrentPuzzleSource(snapshotSource);
     setCurrentPuzzleDate(snapshotDate);
     console.log(`${DEBUG_PREFIX} Set currentPuzzleSource to:`, snapshotSource);
@@ -804,7 +870,7 @@ export default function App() {
     setIsLoading(false);
     console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
     setShouldMoveToFirstAcross(true);
-  }, [letters, selfId]);
+  }, [clearStateFromLocalStorage, currentPuzzleDate, currentPuzzleSource, letters, selfId]);
 
   const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
     // Ordered reconciliation
@@ -967,9 +1033,15 @@ export default function App() {
     setPuzzle(np);
     setLetters({});
     setRebusEntries({});
-    dirtyCluesRef.current = [];
-    dirtyResumeRef.current = null;
-    visitedRef.current = [];
+
+    // Don't clear refs here - let moveToFirstAcrossClue handle localStorage restoration
+    // Only clear if no saved state exists for this room
+    const savedState = loadStateFromLocalStorage(room);
+    if (!savedState) {
+      dirtyCluesRef.current = [];
+      dirtyResumeRef.current = null;
+      visitedRef.current = [];
+    }
 
     setShowAboutPuzzleDialog(true);
     setCurrentPuzzleSource(np.source || '');
@@ -987,7 +1059,7 @@ export default function App() {
     setShouldMoveToFirstAcross(true);
     setIsLoading(false);
     console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-  }, [monthForCalendar, refreshPuzzleProgress]);
+  }, [monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room]);
 
   const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
     try {
@@ -1334,6 +1406,9 @@ export default function App() {
     send({ type: "cursor", from: selfId, r, c, dir: d });
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
 
+    // Save state to localStorage whenever cursor moves
+    saveStateToLocalStorage({ r, c }, d, visitedRef.current, dirtyCluesRef.current, room);
+
     console.log(`mode= ${navMode}   visitedRef=${visitedRef.current}   prevClueId=${prevClueId}   nextClueId=${nextClueId}`);
   }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
 
@@ -1366,13 +1441,27 @@ export default function App() {
     if (!puzzle) {
       return;
     }
+
+    // Check for saved state first
+    const savedState = loadStateFromLocalStorage(room);
+    if (savedState) {
+      console.log('Loading saved cursor state:', savedState);
+      // Restore visited and dirty clues
+      visitedRef.current = savedState.visited;
+      dirtyCluesRef.current = savedState.dirtyClues;
+      // Move to saved position
+      move(savedState.cursor.r, savedState.cursor.c, savedState.dir);
+      return;
+    }
+
+    // Fallback to first across clue if no saved state
     const acrossStarts = startsForDir(puzzle, "across");
     if (acrossStarts.length > 0) {
       const sortedStarts = acrossStarts.sort((a, b) => a.num - b.num);
       const firstAcross = sortedStarts[0];
       move(firstAcross.r, firstAcross.c, "across");
     }
-  }, [puzzle, move]);
+  }, [puzzle, move, loadStateFromLocalStorage, room]);
 
   // Effect to trigger cursor movement when puzzle is loaded and shouldMoveToFirstAcross is true
   useEffect(() => {
@@ -2599,6 +2688,9 @@ export default function App() {
       dirtyCluesRef.current = [];
       dirtyResumeRef.current = null;
       visitedRef.current = [];
+
+      // Clear saved cursor state when changing rooms
+      clearStateFromLocalStorage();
     }
   };
 
@@ -3331,6 +3423,9 @@ export default function App() {
                           dirtyCluesRef.current = [];
                           dirtyResumeRef.current = null;
                           visitedRef.current = [];
+
+                          // Clear saved cursor state when changing rooms
+                          clearStateFromLocalStorage();
                         }}
                       >
                         {roomName}
