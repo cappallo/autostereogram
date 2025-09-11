@@ -1410,7 +1410,7 @@ export default function App() {
     saveStateToLocalStorage({ r, c }, d, visitedRef.current, dirtyCluesRef.current, room);
 
     console.log(`mode= ${navMode}   visitedRef=${visitedRef.current}   prevClueId=${prevClueId}   nextClueId=${nextClueId}`);
-  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil, saveStateToLocalStorage, room]);
 
   const goBackDirty = useCallback((eraseAfterMove = false) => {
     console.log("gobackdirty, visited was:", visitedRef.current);
@@ -1443,15 +1443,20 @@ export default function App() {
     }
 
     // Check for saved state first
-    const savedState = loadStateFromLocalStorage(room);
-    if (savedState) {
-      console.log('Loading saved cursor state:', savedState);
-      // Restore visited and dirty clues
-      visitedRef.current = savedState.visited;
-      dirtyCluesRef.current = savedState.dirtyClues;
-      // Move to saved position
-      move(savedState.cursor.r, savedState.cursor.c, savedState.dir);
-      return;
+    try {
+      const savedState = loadStateFromLocalStorage(room);
+      if (savedState) {
+        console.log('Loading saved cursor state:', savedState);
+        // Move to saved position
+        setSel({ r: savedState.cursor.r, c: savedState.cursor.c });
+        setDir(savedState.dir);
+        // Restore visited and dirty clues
+        visitedRef.current = savedState.visited;
+        dirtyCluesRef.current = savedState.dirtyClues;
+        return;
+      }
+    } catch (error) {
+      console.error('Error loading saved state:', error);
     }
 
     // Fallback to first across clue if no saved state
