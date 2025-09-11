@@ -324,10 +324,13 @@ export function CrosswordGrid({
                   )}
                   {/* Star overlay for clues with unpaired leading asterisk */}
                   {starredCells.has(`${cell.r},${cell.c}`) && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40">
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
                       <span
-                        className="text-yellow-400/30"
-                        style={{ fontSize: `${cellSize * 0.8}px` }}
+                        className="text-yellow-400/50 drop-shadow-lg"
+                        style={{
+                          fontSize: `${cellSize * 0.8}px`,
+                          filter: 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.5))'
+                        }}
                       >
                         ⭐
                       </span>

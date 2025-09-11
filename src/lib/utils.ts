@@ -104,8 +104,7 @@ export function getStarredCells(puzzle: Puzzle): Set<string> {
       // Find the cell with this number
       const cell = puzzle.grid.find(c => c.num === num);
       if (cell) {
-        const wordCells = cellsForWord(puzzle, cell.r, cell.c, 'across');
-        wordCells.forEach(({ r, c }) => starredCells.add(`${r},${c}`));
+        starredCells.add(`${cell.r},${cell.c}`);
       }
     }
   }
@@ -117,8 +116,7 @@ export function getStarredCells(puzzle: Puzzle): Set<string> {
       // Find the cell with this number
       const cell = puzzle.grid.find(c => c.num === num);
       if (cell) {
-        const wordCells = cellsForWord(puzzle, cell.r, cell.c, 'down');
-        wordCells.forEach(({ r, c }) => starredCells.add(`${r},${c}`));
+        starredCells.add(`${cell.r},${cell.c}`);
       }
     }
   }
