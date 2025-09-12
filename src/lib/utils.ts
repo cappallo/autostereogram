@@ -142,13 +142,13 @@ function parseClueReferences(clueText: string): Array<{ num: number; dir: Dir; m
 
   const references: Array<{ num: number; dir: Dir; match: string; startIndex: number; endIndex: number }> = [];
 
-  // Pattern 1: "51d", "23a", "5-Down", "12-Across" etc.
-  const singleRefPattern = /\b(\d+)[-\s]?([ad]|across|down)\b/gi;
+  // Pattern 1: "51d", "23a", "5-Down", "12-Across", "110-Downs" etc.
+  const singleRefPattern = /\b(\d+)[-\s]?([ad]|across|downs?|acrosses?)\b/gi;
   let match;
   while ((match = singleRefPattern.exec(clueText)) !== null) {
     const num = parseInt(match[1]);
     const dirStr = match[2].toLowerCase();
-    const dir: Dir = (dirStr === 'a' || dirStr === 'across') ? 'across' : 'down';
+    const dir: Dir = (dirStr === 'a' || dirStr === 'across' || dirStr === 'acrosses') ? 'across' : 'down';
     references.push({ 
       num, 
       dir, 
@@ -159,11 +159,11 @@ function parseClueReferences(clueText: string): Array<{ num: number; dir: Dir; m
   }
 
   // Pattern 2: "3-, 45-, and 67-Across" or "12-, 34-, and 56-Down" (without "as in" prefix)
-  const multiRefPattern = /(?<!\bas\s+in\s+)\b(.+?)-(across|down)\b/gi;
+  const multiRefPattern = /(?<!\bas\s+in\s+)\b(.+?)-(across|downs?|acrosses?)\b/gi;
   while ((match = multiRefPattern.exec(clueText)) !== null) {
     const numbersStr = match[1];
     const dirStr = match[2].toLowerCase();
-    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+    const dir: Dir = (dirStr === 'across' || dirStr === 'acrosses') ? 'across' : 'down';
 
     // Only process if it contains multiple numbers or commas/"and"
     if (numbersStr.includes(',') || numbersStr.includes('and') || (numbersStr.match(/\d+/g) || []).length > 1) {
@@ -186,11 +186,11 @@ function parseClueReferences(clueText: string): Array<{ num: number; dir: Dir; m
   }
 
   // Pattern 3: "as in 3-, 45-, and 67-Across" (with "as in" prefix)
-  const asInPattern = /\bas\s+in\s+(.+?)-(across|down)\b/gi;
+  const asInPattern = /\bas\s+in\s+(.+?)-(across|downs?|acrosses?)\b/gi;
   while ((match = asInPattern.exec(clueText)) !== null) {
     const numbersStr = match[1];
     const dirStr = match[2].toLowerCase();
-    const dir: Dir = dirStr === 'across' ? 'across' : 'down';
+    const dir: Dir = (dirStr === 'across' || dirStr === 'acrosses') ? 'across' : 'down';
 
     const numberMatches = numbersStr.match(/\d+/g);
     if (numberMatches) {
