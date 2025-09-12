@@ -587,6 +587,7 @@ export default function App() {
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
+  const [showLogsDialog, setShowLogsDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>(() => {
     const saved = localStorage.getItem('bossword-nav-mode');
     return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
@@ -1061,6 +1062,48 @@ export default function App() {
     console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
   }, [monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room]);
 
+  // Error recovery mechanism
+  const clearLoadingState = useCallback(() => {
+    console.log(`${DEBUG_PREFIX} Emergency: Clearing loading state due to error or timeout`);
+    setIsLoading(false);
+  }, []);
+
+  // Loading state timeout failsafe
+  useEffect(() => {
+    if (!isLoading) return;
+
+    const timeoutId = setTimeout(() => {
+      console.warn(`${DEBUG_PREFIX} Loading state timeout - clearing after 10 seconds`);
+      clearLoadingState();
+    }, 10000);
+
+    return () => clearTimeout(timeoutId);
+  }, [isLoading, clearLoadingState]);
+
+  // Mobile error logging
+  const logMobileError = useCallback((error: Error, context: string) => {
+    const errorInfo = {
+      message: error.message,
+      stack: error.stack,
+      context,
+      room: roomRef.current,
+      timestamp: new Date().toISOString(),
+      userAgent: navigator.userAgent
+    };
+    console.error(`${DEBUG_PREFIX} Mobile Error:`, errorInfo);
+
+    // Store error in localStorage for debugging
+    try {
+      const existingErrors = JSON.parse(localStorage.getItem('bossword-mobile-errors') || '[]');
+      existingErrors.push(errorInfo);
+      // Keep only last 50 errors
+      const recentErrors = existingErrors.slice(-50);
+      localStorage.setItem('bossword-mobile-errors', JSON.stringify(recentErrors));
+    } catch (e) {
+      console.warn('Failed to store error in localStorage:', e);
+    }
+  }, []);
+
   const handleWebSocketMessage = useCallback((ev: MessageEvent, ws: WebSocket) => {
     try {
       const msg = JSON.parse(ev.data) as WSIncoming;
@@ -1078,49 +1121,65 @@ export default function App() {
         return;
       }
 
-      // Route messages to appropriate handlers
-      switch (msg.type) {
-        case "snapshot":
-        case "epoch":
-          handleSnapshotOrEpoch(msg, ws);
-          break;
-        case "commit":
-          handleCommit(msg, ws);
-          break;
-        case "presence_state":
-          handlePresenceState(msg);
-          break;
-        case "user_update":
-          handleUserUpdate(msg);
-          break;
-        case "cursor":
-          handleCursor(msg);
-          break;
-        case "chat":
-          handleChat(msg);
-          break;
-        case "clear_chat":
-          setChat([]);
-          setChatToasts([]);
-          lastActivityRef.current = Date.now();
-          break;
-        case "timer_sync":
-          handleTimerSync(msg);
-          break;
-        case "timer_update":
-          handleTimerUpdate(msg);
-          break;
-        case "emoji":
-          handleEmoji(msg);
-          break;
-        case "puzzle":
-          handlePuzzle(msg);
-          break;
+      // Route messages to appropriate handlers with individual error handling
+      const messageType = msg.type;
+      try {
+        switch (messageType) {
+          case "snapshot":
+          case "epoch":
+            handleSnapshotOrEpoch(msg, ws);
+            break;
+          case "commit":
+            handleCommit(msg, ws);
+            break;
+          case "presence_state":
+            handlePresenceState(msg);
+            break;
+          case "user_update":
+            handleUserUpdate(msg);
+            break;
+          case "cursor":
+            handleCursor(msg);
+            break;
+          case "chat":
+            handleChat(msg);
+            break;
+          case "clear_chat":
+            setChat([]);
+            setChatToasts([]);
+            lastActivityRef.current = Date.now();
+            break;
+          case "timer_sync":
+            handleTimerSync(msg);
+            break;
+          case "timer_update":
+            handleTimerUpdate(msg);
+            break;
+          case "emoji":
+            handleEmoji(msg);
+            break;
+          case "puzzle":
+            handlePuzzle(msg);
+            break;
+          default:
+            console.warn(`${DEBUG_PREFIX} Unknown message type:`, messageType);
+        }
+      } catch (handlerError) {
+        const error = handlerError as Error;
+        logMobileError(error, `WebSocket message handler for ${messageType}`);
+
+        // Critical: Clear loading state if error occurs during snapshot/epoch/puzzle handling
+        if (messageType === 'snapshot' || messageType === 'epoch' || messageType === 'puzzle') {
+          console.error(`${DEBUG_PREFIX} Critical error in ${messageType} handler, clearing loading state:`, error);
+          clearLoadingState();
+        }
       }
-    } catch {
-      // Ignore WebSocket connection errors
+    } catch (parseError) {
+      const error = parseError as Error;
+      logMobileError(error, 'WebSocket message parsing');
+      console.error(`${DEBUG_PREFIX} Failed to parse WebSocket message:`, error);
     }
-  }, [handleSnapshotOrEpoch, handleCommit, handlePresenceState, handleUserUpdate, handleCursor, handleChat, handleTimerSync, handleTimerUpdate, handleEmoji, handlePuzzle]);
+  }, [handleSnapshotOrEpoch, handleCommit, handlePresenceState, handleUserUpdate, handleCursor, handleChat, handleTimerSync, handleTimerUpdate, handleEmoji, handlePuzzle, logMobileError, clearLoadingState]);
 
   // Simplified WebSocket connection
   useEffect(() => {
@@ -3652,6 +3711,117 @@ export default function App() {
         {/* Stats Dialog */}
         <StatsDialog open={showStatsDialog} onOpenChange={setShowStatsDialog} selfId={selfId} />
 
+        {/* Logs Dialog */}
+        <Dialog open={showLogsDialog} onOpenChange={setShowLogsDialog}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogHeader>
+              <DialogTitle>Debug Logs</DialogTitle>
+            </DialogHeader>
+            <ScrollArea className="flex-1 rounded-md border bg-card p-3">
+              <div className="space-y-2 text-sm font-mono">
+                {(() => {
+                  const logs = [];
+                  for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key?.startsWith('bossword-error-')) {
+                      try {
+                        const logData = JSON.parse(localStorage.getItem(key) || '{}');
+                        logs.push({ key, ...logData });
+                      } catch {
+                        // Skip invalid JSON
+                      }
+                    }
+                  }
+                  logs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+                  if (logs.length === 0) {
+                    return <div className="text-muted-foreground text-center py-4">No debug logs found</div>;
+                  }
+
+                  return logs.map((log) => (
+                    <div key={log.key} className="border rounded p-2 bg-muted/50">
+                      <div className="text-xs text-muted-foreground mb-1">
+                        {new Date(log.timestamp || 0).toLocaleString()}
+                      </div>
+                      <div className="text-red-600 font-semibold">{log.error}</div>
+                      {log.context && (
+                        <div className="text-xs mt-1 text-muted-foreground">
+                          Context: {log.context}
+                        </div>
+                      )}
+                      {log.stack && (
+                        <details className="mt-1">
+                          <summary className="text-xs cursor-pointer text-muted-foreground">Stack trace</summary>
+                          <pre className="text-xs mt-1 whitespace-pre-wrap break-all">{log.stack}</pre>
+                        </details>
+                      )}
+                    </div>
+                  ));
+                })()}
+              </div>
+            </ScrollArea>
+            <DialogFooter className="flex-row justify-start gap-2">
+               <Button variant="outline" onClick={() => {
+                 // Copy all logs to clipboard
+                 const logs = [];
+                 for (let i = 0; i < localStorage.length; i++) {
+                   const key = localStorage.key(i);
+                   if (key?.startsWith('bossword-error-')) {
+                     try {
+                       const logData = JSON.parse(localStorage.getItem(key) || '{}');
+                       logs.push({ key, ...logData });
+                     } catch {
+                       // Skip invalid JSON
+                     }
+                   }
+                 }
+                 logs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                 
+                 const logText = logs.map(log => {
+                   const timestamp = new Date(log.timestamp || 0).toLocaleString();
+                   let text = `[${timestamp}] ${log.error}`;
+                   if (log.context) text += `\nContext: ${log.context}`;
+                   if (log.stack) text += `\nStack: ${log.stack}`;
+                   return text;
+                 }).join('\n\n');
+                 
+                 navigator.clipboard.writeText(logText || 'No logs found').then(() => {
+                   // Could add a toast notification here if available
+                 }).catch(() => {
+                   // Fallback for older browsers
+                   const textArea = document.createElement('textarea');
+                   textArea.value = logText || 'No logs found';
+                   document.body.appendChild(textArea);
+                   textArea.select();
+                   document.execCommand('copy');
+                   document.body.removeChild(textArea);
+                 });
+               }}>
+                 Copy
+               </Button>
+               <Button variant="outline" onClick={() => {
+                 // Clear all error logs
+                 const keysToRemove = [];
+                 for (let i = 0; i < localStorage.length; i++) {
+                   const key = localStorage.key(i);
+                   if (key?.startsWith('bossword-error-')) {
+                     keysToRemove.push(key);
+                   }
+                 }
+                 keysToRemove.forEach(key => localStorage.removeItem(key));
+                 // Force re-render by closing and reopening
+                 setShowLogsDialog(false);
+                 setTimeout(() => setShowLogsDialog(true), 100);
+               }}>
+                 Clear Logs
+               </Button>
+               <Button onClick={() => setShowLogsDialog(false)}>
+                 Close
+               </Button>
+             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {/* Emoji Picker */}
         <QuickAction
           position={quickActionPosition}
@@ -3914,6 +4084,14 @@ export default function App() {
                   >
                     <RotateCcw className="size-4 mr-2" />
                     Reset puzzle
+                  </button>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { setShowLogsDialog(true); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <Info className="size-4 mr-2" />
+                    Logs
                   </button>
                 </div>
               </div>
