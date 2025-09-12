@@ -1442,7 +1442,7 @@ export default function App() {
       return;
     }
 
-    // Check for saved state first
+    // // Check for saved state first
     try {
       const savedState = loadStateFromLocalStorage(room);
       if (savedState) {
@@ -1453,6 +1453,7 @@ export default function App() {
         // Restore visited and dirty clues
         visitedRef.current = savedState.visited;
         dirtyCluesRef.current = savedState.dirtyClues;
+        move(savedState.cursor.r, savedState.cursor.c, savedState.dir);
         return;
       }
     } catch (error) {
