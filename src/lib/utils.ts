@@ -92,36 +92,56 @@ export function hasUnpairedLeadingAsterisk(text: string): boolean {
 }
 
 /**
+ * Check if clue text contains "starred clues" (case insensitive)
+ */
+export function hasStarredCluesText(text: string): boolean {
+  return text.toLowerCase().includes('starred clues');
+}
+
+/**
  * Get all cells that should be starred based on clues with unpaired leading asterisks
  */
 export function getStarredCells(puzzle: Puzzle): Set<string> {
   const starredCells = new Set<string>();
   
-  // Check across clues
-  for (const [numStr, clueText] of Object.entries(puzzle.clues.across)) {
-    if (hasUnpairedLeadingAsterisk(clueText)) {
-      const num = parseInt(numStr);
-      // Find the cell with this number
-      const cell = puzzle.grid.find(c => c.num === num);
-      if (cell) {
-        starredCells.add(`${cell.r},${cell.c}`);
-      }
-    }
-  }
-  
-  // Check down clues
-  for (const [numStr, clueText] of Object.entries(puzzle.clues.down)) {
-    if (hasUnpairedLeadingAsterisk(clueText)) {
-      const num = parseInt(numStr);
-      // Find the cell with this number
-      const cell = puzzle.grid.find(c => c.num === num);
-      if (cell) {
-        starredCells.add(`${cell.r},${cell.c}`);
+  // Check both across and down clues
+  for (const clues of [puzzle.clues.across, puzzle.clues.down]) {
+    for (const [numStr, clueText] of Object.entries(clues)) {
+      if (hasUnpairedLeadingAsterisk(clueText)) {
+        const num = parseInt(numStr);
+        // Find the cell with this number
+        const cell = puzzle.grid.find(c => c.num === num);
+        if (cell) {
+          starredCells.add(`${cell.r},${cell.c}`);
+        }
       }
     }
   }
   
   return starredCells;
+}
+
+/**
+ * Get all cells that should have blue stars based on clues containing "starred clues" text
+ */
+export function getBlueStarredCells(puzzle: Puzzle): Set<string> {
+  const blueStarredCells = new Set<string>();
+  
+  // Check both across and down clues
+  for (const clues of [puzzle.clues.across, puzzle.clues.down]) {
+    for (const [numStr, clueText] of Object.entries(clues)) {
+      if (hasStarredCluesText(clueText)) {
+        const num = parseInt(numStr);
+        // Find the cell with this number
+        const cell = puzzle.grid.find(c => c.num === num);
+        if (cell) {
+          blueStarredCells.add(`${cell.r},${cell.c}`);
+        }
+      }
+    }
+  }
+  
+  return blueStarredCells;
 }
 
 /**

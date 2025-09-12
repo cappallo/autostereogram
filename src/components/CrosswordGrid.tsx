@@ -3,7 +3,7 @@ import { clsx } from "clsx";
 import { cn } from "../lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "../lib/styles";
 import type { Dir, Puzzle, PresenceUser, ActiveEmoji, InkType } from "../lib/types";
-import { cellsForWord, randomColor, initials, getStarredCells, triggerHapticFeedback } from "../lib/utils";
+import { cellsForWord, randomColor, initials, getStarredCells, getBlueStarredCells, triggerHapticFeedback } from "../lib/utils";
 import { CROSSWORD_LONG_PRESS_DELAY, CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD } from "@/lib/constants";
 
 // Component props interface
@@ -55,6 +55,9 @@ export function CrosswordGrid({
 
   // Calculate starred cells for clues with unpaired leading asterisks
   const starredCells = useMemo(() => getStarredCells(puzzle), [puzzle]);
+
+  // Calculate blue starred cells for clues containing "starred clues" text
+  const blueStarredCells = useMemo(() => getBlueStarredCells(puzzle), [puzzle]);
 
   // Calculate responsive cell size based on screen width and grid dimensions
   const maxGridWidth = typeof window !== 'undefined'
@@ -326,13 +329,27 @@ export function CrosswordGrid({
                   {starredCells.has(`${cell.r},${cell.c}`) && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
                       <span
-                        className="text-yellow-400/50 drop-shadow-lg"
+                        className="text-yellow-400/40 drop-shadow-lg"
                         style={{
                           fontSize: `${cellSize * 0.8}px`,
-                          filter: 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.5))'
+                          filter: 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.4))'
                         }}
                       >
                         ⭐
+                      </span>
+                    </div>
+                  )}
+                  {/* Blue star overlay for clues containing "starred clues" text */}
+                  {blueStarredCells.has(`${cell.r},${cell.c}`) && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
+                      <span
+                        className="text-blue-400/40 drop-shadow-lg"
+                        style={{
+                          fontSize: `${cellSize * 0.9}px`,
+                          filter: 'drop-shadow(0 0 4px rgba(59, 130, 246, 0.4))'
+                        }}
+                      >
+                        ✪
                       </span>
                     </div>
                   )}
