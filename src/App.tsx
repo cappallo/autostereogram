@@ -523,14 +523,23 @@ export default function App() {
   const [dir, setDir] = useState<Dir>("across");
 
   // localStorage persistence functions
-  const saveStateToLocalStorage = useCallback((cursor: { r: number; c: number }, direction: Dir, visited: string[], dirtyClues: string[], currentRoom: string) => {
+  const saveStateToLocalStorage = useCallback((
+    cursor: { r: number; c: number },
+    direction: Dir,
+    visited: string[],
+    dirtyClues: string[],
+    currentRoom: string,
+    opts?: { puzzleKey?: string | null; epoch?: string | null }
+  ) => {
     try {
       const state = {
         cursor,
         dir: direction,
         visited,
         dirtyClues,
-        room: currentRoom
+        room: currentRoom,
+        puzzleKey: opts?.puzzleKey ?? null,
+        epoch: opts?.epoch ?? null,
       };
       localStorage.setItem('bossword-cursor-state', JSON.stringify(state));
     } catch (e) {
@@ -538,16 +547,18 @@ export default function App() {
     }
   }, []);
 
-  const loadStateFromLocalStorage = useCallback((currentRoom: string) => {
+  const loadStateFromLocalStorage = useCallback((currentRoom: string, puzzleKey?: string | null, epoch?: string | null) => {
     try {
-      // Debug: Check all localStorage keys
       const saved = localStorage.getItem('bossword-cursor-state');
       if (!saved) return null;
 
       const state = JSON.parse(saved);
-      console.log('Parsed state:', state, 'currentRoom:', currentRoom);
-      console.log('Room comparison:', state.room, '===', currentRoom, '?', state.room === currentRoom);
-      if (state.room === currentRoom) {
+      console.log('Parsed state:', state, 'currentRoom:', currentRoom, 'puzzleKey:', puzzleKey, 'epoch:', epoch);
+      const roomMatches = state.room === currentRoom;
+      const puzzleMatches = (state.puzzleKey && puzzleKey) ? state.puzzleKey === puzzleKey : true; // permissive if missing
+      const epochMatches = (state.epoch && epoch) ? state.epoch === epoch : true; // permissive if missing
+      console.log('Room comparison:', roomMatches, 'Puzzle comparison:', puzzleMatches, 'Epoch comparison:', epochMatches);
+      if (roomMatches && puzzleMatches && epochMatches) {
         const result = {
           cursor: state.cursor || { r: 0, c: 0 },
           dir: state.dir || 'across',
@@ -557,7 +568,7 @@ export default function App() {
         console.log('Returning loaded state:', result);
         return result;
       } else {
-        console.log('Room mismatch - not loading state');
+        console.log('Mismatch (room/puzzle/epoch) - not loading state');
       }
     } catch (e) {
       console.warn('Failed to load cursor state from localStorage:', e);
@@ -1035,9 +1046,10 @@ export default function App() {
     setLetters({});
     setRebusEntries({});
 
-    // Don't clear refs here - let moveToFirstAcrossClue handle localStorage restoration
-    // Only clear if no saved state exists for this room
-    const savedState = loadStateFromLocalStorage(room);
+    // Clear persisted cursor/nav state when a new puzzle is pushed
+    clearStateFromLocalStorage();
+    const pk = (np.source && np.publishDate) ? `${np.source}-${np.publishDate}` : null;
+    const savedState = loadStateFromLocalStorage(room, pk, null);
     if (!savedState) {
       dirtyCluesRef.current = [];
       dirtyResumeRef.current = null;
@@ -1060,7 +1072,7 @@ export default function App() {
     setShouldMoveToFirstAcross(true);
     setIsLoading(false);
     console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-  }, [monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room]);
+  }, [monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room, clearStateFromLocalStorage]);
 
   // Error recovery mechanism
   const clearLoadingState = useCallback(() => {
@@ -1413,6 +1425,8 @@ export default function App() {
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
+  
+
   /**
    * Moves the cursor to a specific cell and handles navigation state management.
    * 
@@ -1466,10 +1480,13 @@ export default function App() {
     setPersistentCursors((prev) => ({ ...prev, [selfId]: { r, c, dir: d, ts: Date.now() } }));
 
     // Save state to localStorage whenever cursor moves
-    saveStateToLocalStorage({ r, c }, d, visitedRef.current, dirtyCluesRef.current, room);
+    const pk = (currentPuzzleSource && currentPuzzleDate)
+      ? `${currentPuzzleSource}-${currentPuzzleDate}`
+      : (puzzle?.source && puzzle?.publishDate) ? `${puzzle.source}-${puzzle.publishDate}` : null;
+    saveStateToLocalStorage({ r, c }, d, visitedRef.current, dirtyCluesRef.current, room, { puzzleKey: pk, epoch: epochRef.current });
 
     console.log(`mode= ${navMode}   visitedRef=${visitedRef.current}   prevClueId=${prevClueId}   nextClueId=${nextClueId}`);
-  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil, saveStateToLocalStorage, room]);
+  }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil, saveStateToLocalStorage, room, currentPuzzleSource, currentPuzzleDate]);
 
   const goBackDirty = useCallback((eraseAfterMove = false) => {
     console.log("gobackdirty, visited was:", visitedRef.current);
@@ -1503,7 +1520,10 @@ export default function App() {
 
     // // Check for saved state first
     try {
-      const savedState = loadStateFromLocalStorage(room);
+      const pk = (currentPuzzleSource && currentPuzzleDate)
+        ? `${currentPuzzleSource}-${currentPuzzleDate}`
+        : (puzzle?.source && puzzle?.publishDate) ? `${puzzle.source}-${puzzle.publishDate}` : null;
+      const savedState = loadStateFromLocalStorage(room, pk, epochRef.current);
       if (savedState) {
         console.log('Loading saved cursor state:', savedState);
         // Move to saved position
@@ -1526,7 +1546,7 @@ export default function App() {
       const firstAcross = sortedStarts[0];
       move(firstAcross.r, firstAcross.c, "across");
     }
-  }, [puzzle, move, loadStateFromLocalStorage, room]);
+  }, [puzzle, move, loadStateFromLocalStorage, room, currentPuzzleSource, currentPuzzleDate]);
 
   // Effect to trigger cursor movement when puzzle is loaded and shouldMoveToFirstAcross is true
   useEffect(() => {
@@ -1575,6 +1595,37 @@ export default function App() {
     //   setPersistentCursors((prev) => ({ ...prev, [selfId]: { r: sel.r, c: sel.c, dir: newDir, ts: Date.now() } }));
     // }
   }, [dir, move, sel.r, sel.c]);
+
+  // Move cursor one cell in a direction on mobile keyboard swipes
+  const moveCursorOne = useCallback((direction: 'left' | 'right' | 'up' | 'down') => {
+    if (!puzzle) return;
+    const { rows, cols, grid } = puzzle;
+    let { r, c } = sel;
+
+    if (direction === 'left' || direction === 'right') {
+      const step = direction === 'left' ? -1 : 1;
+      for (let i = 0; i < cols; i++) {
+        c = (c + step + cols) % cols; // wrap within the row
+        if (!grid[idx(r, c, cols)].block) {
+          move(r, c, dir);
+          return;
+        }
+      }
+      // If entire row is blocks (unlikely), do nothing
+      return;
+    }
+
+    // up/down
+    const step = direction === 'up' ? -1 : 1;
+    for (let i = 0; i < rows; i++) {
+      r = (r + step + rows) % rows; // wrap within the column
+      if (!grid[idx(r, c, cols)].block) {
+        move(r, c, dir);
+        return;
+      }
+    }
+    // If entire column is blocks (unlikely), do nothing
+  }, [puzzle, sel, dir, move]);
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
@@ -2078,10 +2129,12 @@ export default function App() {
       const ownerId = cellOwners[k];
       if (ownerId) {
         contributions.set(ownerId, (contributions.get(ownerId) || 0) + 1);
-        // Track users whose names we don't have
-        if (!nameBook[ownerId] && ownerId !== selfId && !offlineUserNames[ownerId]) {
-          missingUserIds.add(ownerId);
-        }
+        // Track users whose names we don't have (or are just their id)
+        const live = roster.find(u => u.id === ownerId);
+        const knownLiveName = live?.name && live.name !== ownerId;
+        const knownBookName = nameBook[ownerId] && nameBook[ownerId] !== ownerId;
+        const knownOffline = !!offlineUserNames[ownerId];
+        if (!knownLiveName && !knownBookName && !knownOffline && ownerId !== selfId) missingUserIds.add(ownerId);
       }
     }
 
@@ -2103,13 +2156,13 @@ export default function App() {
 
     // Convert to array with names and percentages
     const result = Array.from(contributions.entries()).map(([id, count]) => {
-      // Use nameBook first, then offlineUserNames, then fallbacks
-      const displayName = nameBook[id] || offlineUserNames[id] || (id === selfId ? name : id.slice(0, 8));
-      const user = roster.find(u => u.id === id);
+      const live = roster.find(u => u.id === id);
+      const preferred = (live?.name || nameBook[id] || offlineUserNames[id] || (id === selfId ? name : '')).trim();
+      const resolvedName = preferred && preferred !== id ? preferred : (id === selfId ? name : (id.length > 8 ? id.slice(0, 8) : id));
       return {
         id,
-        name: displayName,
-        color: user?.color || randomColor(id),
+        name: resolvedName,
+        color: live?.color || randomColor(id),
         count,
         percentage: totalFilledCells > 0 ? (count / totalFilledCells) * 100 : 0
       };
@@ -2504,6 +2557,7 @@ export default function App() {
 
     const contributions = new Map<string, number>();
     let unattributed = 0;
+    const missingUserIds = new Set<string>();
 
     for (const cell of puzzle.grid) {
       if (cell.block) continue;
@@ -2511,17 +2565,42 @@ export default function App() {
       const has = letters[k] && letters[k].trim() !== '';
       if (!has) continue;
       const uid = cellOwners[k];
-      if (uid) contributions.set(uid, (contributions.get(uid) || 0) + 1);
-      else unattributed += 1;
+      if (uid) {
+        contributions.set(uid, (contributions.get(uid) || 0) + 1);
+        const live = roster.find(u => u.id === uid);
+        const knownLiveName = live?.name && live.name !== uid;
+        const knownBookName = nameBook[uid] && nameBook[uid] !== uid;
+        const knownOffline = !!offlineUserNames[uid];
+        if (!knownLiveName && !knownBookName && !knownOffline && uid !== selfId) missingUserIds.add(uid);
+      } else {
+        unattributed += 1;
+      }
+    }
+
+    // Try to backfill any missing names from the server
+    if (missingUserIds.size > 0) {
+      Promise.all(
+        Array.from(missingUserIds).map(async (userId) => {
+          try {
+            const displayName = await loadUserDisplayName(userId);
+            if (displayName) {
+              setOfflineUserNames(prev => ({ ...prev, [userId]: displayName }));
+            }
+          } catch (error) {
+            console.error(`Failed to load display name for user ${userId}:`, error);
+          }
+        })
+      );
     }
 
     const { correct } = solvedPct;
     const denom = Math.max(1, correct);
     const contributionsList = Array.from(contributions.entries()).map(([userId, count]) => {
-      const user = roster.find(u => u.id === userId);
-      const userName = user ? user.name : (userId === selfId ? name : userId);
+      const live = roster.find(u => u.id === userId);
+      const preferred = (live?.name || nameBook[userId] || offlineUserNames[userId] || (userId === selfId ? name : '')).trim();
+      const resolvedName = preferred && preferred !== userId ? preferred : (userId === selfId ? name : (userId.length > 8 ? userId.slice(0, 8) : userId));
       const pct = Math.round((count / denom) * 100);
-      return { id: userId, name: userName, count, pct };
+      return { id: userId, name: resolvedName, count, pct };
     }).sort((a, b) => b.count - a.count);
 
     if (unattributed > 0) {
@@ -2534,21 +2613,24 @@ export default function App() {
     }
 
     return contributionsList;
-  }, [puzzle, letters, cellOwners, solvedPct, roster, selfId, name]);
+  }, [puzzle, letters, cellOwners, solvedPct, nameBook, offlineUserNames, selfId, name, roster]);
 
   const logPuzzleSolve = useCallback((source: string, date: string) => {
     try {
       const epoch = epochRef.current ? String(epochRef.current) : '';
       if (epoch && solveLoggedRef.current !== epoch) {
         const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
-        const participants = roster.map(user => ({
-          id: user.id,
-          name: user.name
-        }));
+    const participants = roster.map(user => {
+      const preferred = (user.name || nameBook[user.id] || offlineUserNames[user.id] || '').trim();
+      const resolvedName = preferred && preferred !== user.id ? preferred : (user.id === selfId ? name : (user.id.length > 8 ? user.id.slice(0, 8) : user.id));
+      return { id: user.id, name: resolvedName };
+    });
 
         const currentUserInRoster = participants.find(p => p.id === selfId);
         if (!currentUserInRoster) {
-          participants.push({ id: selfId, name });
+          const selfPreferred = (nameBook[selfId] || name || '').trim();
+          const selfResolved = selfPreferred && selfPreferred !== selfId ? selfPreferred : name;
+          participants.push({ id: selfId, name: selfResolved });
         }
 
         wsRef.current?.send(JSON.stringify({
@@ -2570,7 +2652,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to log solve:', err);
     }
-  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress]);
+  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress, nameBook, offlineUserNames]);
 
   const playCompletionFanfare = useCallback((date: string) => {
     if (!soundEnabled) return;
@@ -2671,6 +2753,11 @@ export default function App() {
   }, [curClue?.text, puzzle]);
 
   const resetBoard = () => {
+    // Clear any persisted navigation state when resetting the puzzle
+    clearStateFromLocalStorage();
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
     send({ type: "op:reset_puzzle", opId: nanoid() });
   };
 
@@ -3294,17 +3381,11 @@ export default function App() {
           move={move}
           onPrevClue={() => jumpNextClue(-1)}
           onNextClue={() => jumpNextClue(1)}
-          onSwipeLeft={() => jumpNextClue(-1)}
-          onSwipeRight={() => jumpNextClue(1)}
+          onSwipeLeft={() => moveCursorOne('left')}
+          onSwipeRight={() => moveCursorOne('right')}
           toggleDir={toggleDir}
-          onSwipeUp={() => {
-            // Toggle pencil mode
-            setCurrentInkMode(prev => prev !== 'pencil' ? 'pencil' : 'normal');
-          }}
-          onSwipeDown={() => {
-            // Toggle locked mode
-            setCurrentInkMode(prev => prev !== 'locked' ? 'locked' : 'normal');
-          }}
+          onSwipeUp={() => moveCursorOne('up')}
+          onSwipeDown={() => moveCursorOne('down')}
           onRebus={() => {
             const cellKey = `${sel.r},${sel.c}`;
             setRebusInputValue(rebusEntries[cellKey] || "");
@@ -3849,9 +3930,36 @@ export default function App() {
   }
 
   function header() {
+    // Derive pretty puzzle source and short date for header badge
+    const sourceCode = puzzle?.source || currentPuzzleSource || '';
+    const sourcePretty = sourceCode
+      ? (PUZZLE_SOURCES.find((s) => s.value === sourceCode)?.label || sourceCode)
+      : '';
+    const dateStr = puzzle?.publishDate || currentPuzzleDate || '';
+    const shortDate = (() => {
+      if (!dateStr) return '';
+      const d = new Date(`${dateStr}T00:00:00`);
+      if (isNaN(d.getTime())) return dateStr;
+      const weekday = d.toLocaleDateString(undefined, { weekday: 'short' });
+      const month = d.toLocaleDateString(undefined, { month: 'short' });
+      const day = d.getDate();
+      return `${weekday}, ${month} ${day}`;
+    })();
+
     return <header className="flex items-center justify-between gap-4 pb-4">
       <div className="flex items-center gap-3">
         <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
+        {(sourcePretty || shortDate) && (
+          <div className="hidden sm:flex items-center gap-2 text-xs px-2 py-1 rounded-full border bg-muted/60 text-foreground/80">
+            {sourcePretty && (
+              <span className="font-medium text-foreground/90">{sourcePretty}</span>
+            )}
+            {sourcePretty && shortDate && <span className="text-muted-foreground">•</span>}
+            {shortDate && (
+              <span className="text-foreground/80">{shortDate}</span>
+            )}
+          </div>
+        )}
         <TooltipProvider><Tooltip open={showRoomTooltip}><TooltipTrigger asChild>
           <button
             className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
