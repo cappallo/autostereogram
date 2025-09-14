@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { ChevronLeft, ChevronRight, MessageSquare, Pencil } from "lucide-react";
 import { triggerHapticFeedback, renderClueText, initials } from "@/lib/utils";
@@ -107,6 +107,7 @@ export function MobileKeyboard({
   ];
 
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
+  const swipeDetectedRef = useRef(false);
   const [pressedKey, setPressedKey] = useState<string | null>(null);
 
   // Reusable function to handle key press interactions
@@ -122,7 +123,12 @@ export function MobileKeyboard({
         e.preventDefault();
         e.stopPropagation();
         setPressedKey(null);
-        onAction();
+        // If a swipe was detected at the keyboard level, do not type the key
+        if (!swipeDetectedRef.current) {
+          onAction();
+        }
+        // Reset swipe flag after handling
+        swipeDetectedRef.current = false;
       },
       onMouseDown: (e: React.MouseEvent) => {
         e.preventDefault();
@@ -144,21 +150,29 @@ export function MobileKeyboard({
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    e.stopPropagation();
-    const touch = e.touches[0];
-    setTouchStart({ x: touch.clientX, y: touch.clientY });
+    // Do not stop propagation; we want keys to still receive the event
+    const touch = e.touches && e.touches.length > 0 ? e.touches[0] : null;
+    if (touch) {
+      setTouchStart({ x: touch.clientX, y: touch.clientY });
+    } else {
+      setTouchStart(null);
+    }
+    swipeDetectedRef.current = false;
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    e.stopPropagation();
-    if (!touchStart) return;
+    // Do not stop propagation; we want keys to still receive the event
+    if (!touchStart) { swipeDetectedRef.current = false; return; }
 
-    const touch = e.changedTouches[0];
+    const touch = e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : null;
+    if (!touch) { swipeDetectedRef.current = false; setTouchStart(null); return; }
+
     const deltaX = touch.clientX - touchStart.x;
     const deltaY = touch.clientY - touchStart.y;
 
     // Check for horizontal swipes
     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 50) {
+      swipeDetectedRef.current = true;
       if (deltaX > 0 && onSwipeRight) {
         onSwipeRight();
       } else if (deltaX < 0 && onSwipeLeft) {
@@ -167,6 +181,7 @@ export function MobileKeyboard({
     }
     // Check for vertical swipes
     else if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 50) {
+      swipeDetectedRef.current = true;
       if (deltaY < 0 && onSwipeUp) {
         // Swipe up (negative deltaY)
         onSwipeUp();
@@ -333,8 +348,8 @@ export function MobileKeyboard({
       <div
         className="bg-background border-t p-2"
         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))', touchAction: 'none' }}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
+        onTouchStartCapture={handleTouchStart}
+        onTouchEndCapture={handleTouchEnd}
         onTouchMove={(e) => { e.stopPropagation(); }}
       >
         <div className="w-full mx-auto px-2">

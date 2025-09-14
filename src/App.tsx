@@ -1425,6 +1425,8 @@ export default function App() {
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
+  
+
   /**
    * Moves the cursor to a specific cell and handles navigation state management.
    * 
@@ -1593,6 +1595,37 @@ export default function App() {
     //   setPersistentCursors((prev) => ({ ...prev, [selfId]: { r: sel.r, c: sel.c, dir: newDir, ts: Date.now() } }));
     // }
   }, [dir, move, sel.r, sel.c]);
+
+  // Move cursor one cell in a direction on mobile keyboard swipes
+  const moveCursorOne = useCallback((direction: 'left' | 'right' | 'up' | 'down') => {
+    if (!puzzle) return;
+    const { rows, cols, grid } = puzzle;
+    let { r, c } = sel;
+
+    if (direction === 'left' || direction === 'right') {
+      const step = direction === 'left' ? -1 : 1;
+      for (let i = 0; i < cols; i++) {
+        c = (c + step + cols) % cols; // wrap within the row
+        if (!grid[idx(r, c, cols)].block) {
+          move(r, c, dir);
+          return;
+        }
+      }
+      // If entire row is blocks (unlikely), do nothing
+      return;
+    }
+
+    // up/down
+    const step = direction === 'up' ? -1 : 1;
+    for (let i = 0; i < rows; i++) {
+      r = (r + step + rows) % rows; // wrap within the column
+      if (!grid[idx(r, c, cols)].block) {
+        move(r, c, dir);
+        return;
+      }
+    }
+    // If entire column is blocks (unlikely), do nothing
+  }, [puzzle, sel, dir, move]);
 
   const cancelDirtyResume = useCallback(() => { dirtyResumeRef.current = null; }, []);
 
@@ -2580,7 +2613,7 @@ export default function App() {
     }
 
     return contributionsList;
-  }, [puzzle, letters, cellOwners, solvedPct, nameBook, offlineUserNames, selfId, name]);
+  }, [puzzle, letters, cellOwners, solvedPct, nameBook, offlineUserNames, selfId, name, roster]);
 
   const logPuzzleSolve = useCallback((source: string, date: string) => {
     try {
@@ -2619,7 +2652,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to log solve:', err);
     }
-  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress]);
+  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress, nameBook, offlineUserNames]);
 
   const playCompletionFanfare = useCallback((date: string) => {
     if (!soundEnabled) return;
@@ -3348,17 +3381,11 @@ export default function App() {
           move={move}
           onPrevClue={() => jumpNextClue(-1)}
           onNextClue={() => jumpNextClue(1)}
-          onSwipeLeft={() => jumpNextClue(-1)}
-          onSwipeRight={() => jumpNextClue(1)}
+          onSwipeLeft={() => moveCursorOne('left')}
+          onSwipeRight={() => moveCursorOne('right')}
           toggleDir={toggleDir}
-          onSwipeUp={() => {
-            // Toggle pencil mode
-            setCurrentInkMode(prev => prev !== 'pencil' ? 'pencil' : 'normal');
-          }}
-          onSwipeDown={() => {
-            // Toggle locked mode
-            setCurrentInkMode(prev => prev !== 'locked' ? 'locked' : 'normal');
-          }}
+          onSwipeUp={() => moveCursorOne('up')}
+          onSwipeDown={() => moveCursorOne('down')}
           onRebus={() => {
             const cellKey = `${sel.r},${sel.c}`;
             setRebusInputValue(rebusEntries[cellKey] || "");
