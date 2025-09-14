@@ -509,7 +509,8 @@ export default function App() {
   const [name, setName] = useState(selfId); // Initialize with full user ID instead of empty string
   const [tempName, setTempName] = useState(name);
   const [isChangingName, setIsChangingName] = useState(false);
-  const color = useMemo(() => randomColor(selfId), [selfId]);
+  const [customColor, setCustomColor] = useState<string>(() => localStorage.getItem('bossword-user-color') || '');
+  const color = useMemo(() => (customColor && /^#([0-9a-fA-F]{6})$/.test(customColor) ? customColor : randomColor(selfId)), [customColor, selfId]);
 
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
@@ -726,6 +727,19 @@ export default function App() {
     }
     setNameBook(prev => ({ ...prev, [selfId]: name.trim() }));
   }, [name, room, selfId, color, wsConnected]);
+
+  // Persist and broadcast color changes
+  const handleColorChange = useCallback((hex: string) => {
+    const normalized = hex.toLowerCase();
+    setCustomColor(normalized);
+    try { localStorage.setItem('bossword-user-color', normalized); } catch { }
+    try {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN && wsConnected) {
+        ws.send(JSON.stringify({ type: "user_update", room, user: { id: selfId, name, color: normalized, ts: Date.now() } }));
+      }
+    } catch { }
+  }, [room, selfId, wsConnected, name]);
 
   // Update tempName when name changes (for external updates), but not when we're actively changing it
   useEffect(() => {
@@ -1425,7 +1439,7 @@ export default function App() {
 
   // onCellInput moved after solvedPct definition to fix dependency order
 
-  
+
 
   /**
    * Moves the cursor to a specific cell and handles navigation state management.
@@ -2620,11 +2634,11 @@ export default function App() {
       const epoch = epochRef.current ? String(epochRef.current) : '';
       if (epoch && solveLoggedRef.current !== epoch) {
         const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
-    const participants = roster.map(user => {
-      const preferred = (user.name || nameBook[user.id] || offlineUserNames[user.id] || '').trim();
-      const resolvedName = preferred && preferred !== user.id ? preferred : (user.id === selfId ? name : (user.id.length > 8 ? user.id.slice(0, 8) : user.id));
-      return { id: user.id, name: resolvedName };
-    });
+        const participants = roster.map(user => {
+          const preferred = (user.name || nameBook[user.id] || offlineUserNames[user.id] || '').trim();
+          const resolvedName = preferred && preferred !== user.id ? preferred : (user.id === selfId ? name : (user.id.length > 8 ? user.id.slice(0, 8) : user.id));
+          return { id: user.id, name: resolvedName };
+        });
 
         const currentUserInRoster = participants.find(p => p.id === selfId);
         if (!currentUserInRoster) {
@@ -3843,64 +3857,64 @@ export default function App() {
               </div>
             </ScrollArea>
             <DialogFooter className="flex-row justify-start gap-2">
-               <Button variant="outline" onClick={() => {
-                 // Copy all logs to clipboard
-                 const logs = [];
-                 for (let i = 0; i < localStorage.length; i++) {
-                   const key = localStorage.key(i);
-                   if (key?.startsWith('bossword-error-')) {
-                     try {
-                       const logData = JSON.parse(localStorage.getItem(key) || '{}');
-                       logs.push({ key, ...logData });
-                     } catch {
-                       // Skip invalid JSON
-                     }
-                   }
-                 }
-                 logs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-                 
-                 const logText = logs.map(log => {
-                   const timestamp = new Date(log.timestamp || 0).toLocaleString();
-                   let text = `[${timestamp}] ${log.error}`;
-                   if (log.context) text += `\nContext: ${log.context}`;
-                   if (log.stack) text += `\nStack: ${log.stack}`;
-                   return text;
-                 }).join('\n\n');
-                 
-                 navigator.clipboard.writeText(logText || 'No logs found').then(() => {
-                   // Could add a toast notification here if available
-                 }).catch(() => {
-                   // Fallback for older browsers
-                   const textArea = document.createElement('textarea');
-                   textArea.value = logText || 'No logs found';
-                   document.body.appendChild(textArea);
-                   textArea.select();
-                   document.execCommand('copy');
-                   document.body.removeChild(textArea);
-                 });
-               }}>
-                 Copy
-               </Button>
-               <Button variant="outline" onClick={() => {
-                 // Clear all error logs
-                 const keysToRemove = [];
-                 for (let i = 0; i < localStorage.length; i++) {
-                   const key = localStorage.key(i);
-                   if (key?.startsWith('bossword-error-')) {
-                     keysToRemove.push(key);
-                   }
-                 }
-                 keysToRemove.forEach(key => localStorage.removeItem(key));
-                 // Force re-render by closing and reopening
-                 setShowLogsDialog(false);
-                 setTimeout(() => setShowLogsDialog(true), 100);
-               }}>
-                 Clear Logs
-               </Button>
-               <Button onClick={() => setShowLogsDialog(false)}>
-                 Close
-               </Button>
-             </DialogFooter>
+              <Button variant="outline" onClick={() => {
+                // Copy all logs to clipboard
+                const logs = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                  const key = localStorage.key(i);
+                  if (key?.startsWith('bossword-error-')) {
+                    try {
+                      const logData = JSON.parse(localStorage.getItem(key) || '{}');
+                      logs.push({ key, ...logData });
+                    } catch {
+                      // Skip invalid JSON
+                    }
+                  }
+                }
+                logs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+                const logText = logs.map(log => {
+                  const timestamp = new Date(log.timestamp || 0).toLocaleString();
+                  let text = `[${timestamp}] ${log.error}`;
+                  if (log.context) text += `\nContext: ${log.context}`;
+                  if (log.stack) text += `\nStack: ${log.stack}`;
+                  return text;
+                }).join('\n\n');
+
+                navigator.clipboard.writeText(logText || 'No logs found').then(() => {
+                  // Could add a toast notification here if available
+                }).catch(() => {
+                  // Fallback for older browsers
+                  const textArea = document.createElement('textarea');
+                  textArea.value = logText || 'No logs found';
+                  document.body.appendChild(textArea);
+                  textArea.select();
+                  document.execCommand('copy');
+                  document.body.removeChild(textArea);
+                });
+              }}>
+                Copy
+              </Button>
+              <Button variant="outline" onClick={() => {
+                // Clear all error logs
+                const keysToRemove = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                  const key = localStorage.key(i);
+                  if (key?.startsWith('bossword-error-')) {
+                    keysToRemove.push(key);
+                  }
+                }
+                keysToRemove.forEach(key => localStorage.removeItem(key));
+                // Force re-render by closing and reopening
+                setShowLogsDialog(false);
+                setTimeout(() => setShowLogsDialog(true), 100);
+              }}>
+                Clear Logs
+              </Button>
+              <Button onClick={() => setShowLogsDialog(false)}>
+                Close
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
 
@@ -4044,6 +4058,25 @@ export default function App() {
                         }
                       }}
                       placeholder="Your name" />
+                  </div>
+                  {/* Player color */}
+                  <div className="px-3 py-2 text-sm">
+                    <label className="block text-xs text-muted-foreground mb-1" htmlFor="settings-player-color-input">Player color</label>
+                    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        id="settings-player-color-input"
+                        type="color"
+                        value={color}
+                        onChange={(e) => handleColorChange(e.target.value)}
+                        className="h-8 w-12 p-0 border rounded overflow-hidden bg-transparent"
+                      />
+                      <button
+                        className="text-xs underline text-muted-foreground"
+                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); try { localStorage.removeItem('bossword-user-color'); } catch { }; setCustomColor(''); }}
+                      >
+                        Reset to auto
+                      </button>
+                    </div>
                   </div>
 
 

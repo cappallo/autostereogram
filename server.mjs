@@ -1050,12 +1050,36 @@ function commitOp(roomId, type, payload, userId, opId) {
         if (type === 'set_cell') {
             const { r, c, val, ink } = payload;
             logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' ink='${ink}' seq=${nextSeq}`);
-            const ownerId = val.trim() ? userId : null; // Only set owner if cell has content
-            const inkType = val.trim() ? (ink || 'normal') : null; // Only set ink if cell has content
+            const trimmed = String(val || '').trim();
+            let resolvedOwner = null;
+            let inkType = null;
+            if (trimmed) {
+                const valU = String(trimmed).toUpperCase();
+                // Find the seq of the most recent load_puzzle for this room (start of current epoch)
+                const load = db.prepare(`
+                    SELECT seq FROM ops WHERE room_id = ? AND type = 'load_puzzle' ORDER BY seq DESC LIMIT 1
+                `).get(roomId);
+                const startSeq = load?.seq || 0;
+                // Earliest user who ever entered this same letter in this cell during current epoch
+                const earliest = db.prepare(`
+                    SELECT user_id FROM ops
+                    WHERE room_id = ?
+                      AND type = 'set_cell'
+                      AND seq >= ?
+                      AND TRIM(json_extract(payload_json,'$.val')) != ''
+                      AND CAST(json_extract(payload_json,'$.r') AS INTEGER) = ?
+                      AND CAST(json_extract(payload_json,'$.c') AS INTEGER) = ?
+                      AND UPPER(json_extract(payload_json,'$.val')) = ?
+                    ORDER BY seq ASC
+                    LIMIT 1
+                `).get(roomId, startSeq, Number(r), Number(c), valU);
+                resolvedOwner = earliest?.user_id || userId;
+                inkType = (ink || 'normal');
+            }
             const result = db.prepare(`
         INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id, ink_type) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id, ink_type=excluded.ink_type
-      `).run(roomId, r, c, val, nextSeq, ownerId, inkType);
+      `).run(roomId, r, c, trimmed, nextSeq, resolvedOwner, inkType);
             logger.debug('commitOp', `Database insert result:`, result);
         } else if (type === 'load_puzzle') {
             const { puzzle, source, publishDate } = payload;
@@ -1435,7 +1459,7 @@ async function getPuzzleProgress(req, res, query) {
 }
 
 // GET /api/puzzle-day-details
-// Returns contributors for a given source+date with solve times and contribution %
+// Returns unique solves for a given source+date with per-participant contributions
 async function getPuzzleDayDetails(req, res, query) {
     try {
         const { source, date } = Object.fromEntries(query);
@@ -1473,89 +1497,153 @@ async function getPuzzleDayDetails(req, res, query) {
             }
         } catch { /* ignore */ }
 
-        // Collect solvers and best times per user
-        const solverTime = new Map(); // userId -> best seconds
-        const solveRows = db.prepare(`
-            SELECT seconds, participants_ids 
-            FROM solves 
-            WHERE source = ? AND date = ?
-        `).all(source, date);
-        for (const row of solveRows) {
-            let ids = [];
-            try { ids = JSON.parse(row.participants_ids || '[]'); } catch { ids = []; }
-            for (const uid of ids) {
-                const prev = solverTime.get(uid);
-                if (prev == null || row.seconds < prev) solverTime.set(uid, row.seconds);
-            }
-        }
-
-        // Aggregate contributions by owner across rooms and saved states
-        const contributedCells = new Map(); // userId -> Set of 'r,c' cells
-
-        const bump = (uid, key) => {
-            if (!uid || !key) return;
-            if (!contributedCells.has(uid)) contributedCells.set(uid, new Set());
-            contributedCells.get(uid).add(key);
-        };
-
-        // 1) Current/archived rooms for this source/date
-        const roomsForDay = db.prepare(`
-            SELECT id FROM rooms WHERE source = ? AND publish_date = ?
-        `).all(source, date);
-        for (const r of roomsForDay) {
-            const rows = db.prepare(`SELECT r, c, owner_user_id FROM cells WHERE room_id = ? AND owner_user_id IS NOT NULL`).all(r.id);
-            for (const cell of rows) {
-                const key = `${cell.r},${cell.c}`;
-                bump(String(cell.owner_user_id), key);
-            }
-        }
-
-        // 2) User saved puzzle states for this source/date (owners_json)
-        const states = db.prepare(`
-            SELECT owners_json FROM user_puzzle_states WHERE source = ? AND date = ? AND owners_json IS NOT NULL
-        `).all(source, date);
-        for (const st of states) {
-            try {
-                const owners = JSON.parse(st.owners_json || '{}') || {};
-                for (const [key, uid] of Object.entries(owners)) {
-                    if (uid) bump(String(uid), key);
-                }
-            } catch { /* ignore parse errors */ }
-        }
-
-        // Build user list
-        const users = [];
-        const allUserIds = new Set([
-            ...Array.from(solverTime.keys()),
-            ...Array.from(contributedCells.keys()),
-        ]);
-
-        for (const uid of allUserIds) {
-            let name = null;
+        // Helper to load display name
+        const nameFor = (uid) => {
             try {
                 const row = db.prepare(`SELECT display_name FROM users WHERE user_id = ?`).get(uid);
-                name = row?.display_name || null;
-            } catch { }
-            const filled = (contributedCells.get(uid)?.size || 0);
-            const seconds = solverTime.has(uid) ? solverTime.get(uid) : null;
-            const solved = seconds != null;
-            // Cap percent at 100 to avoid exceeding when users solved in multiple rooms
-            const percentRaw = totalCells > 0 ? (filled / totalCells) * 100 : 0;
-            const percent = Math.min(100, Math.round(percentRaw));
-            users.push({ user_id: uid, display_name: name || 'Player', seconds, filled, percent, solved });
+                return row?.display_name || 'Player';
+            } catch { return 'Player'; }
+        };
+
+        // Fetch solves for this source/date
+        const solveRows = db.prepare(`
+            SELECT solve_id, room_id, epoch, seconds, at, participants_ids
+            FROM solves
+            WHERE source = ? AND date = ?
+            ORDER BY at ASC
+        `).all(source, date);
+
+        const solves = [];
+
+        for (const s of solveRows) {
+            let participants = [];
+            try { participants = JSON.parse(s.participants_ids || '[]') || []; } catch { participants = []; }
+            const participantsSet = new Set(participants);
+
+            // Find the load_puzzle op for this room/source/date that occurred at/before solve time
+            const loads = db.prepare(`
+                SELECT seq, at, payload_json FROM ops
+                WHERE room_id = ? AND type = 'load_puzzle'
+                ORDER BY seq ASC
+            `).all(s.room_id);
+
+            let startSeq = null; let endSeq = null;
+            for (let i = 0; i < loads.length; i++) {
+                const p = loads[i];
+                let ok = false;
+                try {
+                    const pl = JSON.parse(p.payload_json || '{}');
+                    ok = (pl?.publishDate === date && pl?.source === source);
+                } catch { ok = false; }
+                if (ok && p.at <= s.at) {
+                    startSeq = p.seq;
+                    endSeq = null;
+                    for (let j = i + 1; j < loads.length; j++) { endSeq = loads[j].seq; break; }
+                }
+            }
+            // Fallback: pick the latest load before or at solve time, regardless of payload metadata
+            if (startSeq == null) {
+                const prev = loads.filter(l => l.at <= s.at).slice(-1)[0];
+                if (prev) {
+                    startSeq = prev.seq;
+                    const idx = loads.findIndex(l => l.seq === startSeq);
+                    endSeq = (idx >= 0 && idx + 1 < loads.length) ? loads[idx + 1].seq : null;
+                }
+            }
+            if (startSeq == null) {
+                // If still unknown, attribute using whatever ops exist up to solve time
+                startSeq = 0;
+            }
+
+            // Walk set_cell ops within [startSeq, endSeq) and up to solve time.
+            let setOpsStmt;
+            if (endSeq) {
+                setOpsStmt = db.prepare(`
+                    SELECT seq, payload_json, user_id, at FROM ops
+                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND seq < ? AND at <= ?
+                    ORDER BY seq ASC
+                `);
+            } else {
+                setOpsStmt = db.prepare(`
+                    SELECT seq, payload_json, user_id, at FROM ops
+                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND at <= ?
+                    ORDER BY seq ASC
+                `);
+            }
+            const setOps = endSeq ? setOpsStmt.all(s.room_id, startSeq, endSeq, s.at) : setOpsStmt.all(s.room_id, startSeq, s.at);
+
+            const firstByLetter = new Map(); // key -> Map(letter -> user)
+            const finalVal = new Map(); // key -> letter
+
+            // Seed with initial state from user_puzzle_states, choosing most recent snapshot per cell
+            try {
+                const states = db.prepare(`
+                    SELECT user_id, cells_json, owners_json, last_updated
+                    FROM user_puzzle_states
+                    WHERE source = ? AND date = ?
+                `).all(source, date);
+                // Track latest updated letter per cell
+                const latestAt = new Map(); // key -> ts
+                for (const st of states) {
+                    let cells = {}; let owners = {};
+                    try { cells = JSON.parse(st.cells_json || '{}') || {}; } catch {}
+                    try { owners = JSON.parse(st.owners_json || '{}') || {}; } catch {}
+                    for (const [key, val] of Object.entries(cells)) {
+                        const letter = (val || '').toString().trim().toUpperCase();
+                        if (!letter) continue;
+                        const prevTs = latestAt.get(key) || -Infinity;
+                        const ts = Number(st.last_updated || 0);
+                        if (ts >= prevTs) {
+                            finalVal.set(key, letter);
+                            latestAt.set(key, ts);
+                        }
+                        const owner = owners[key] || null;
+                        if (owner) {
+                            if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+                            const m = firstByLetter.get(key);
+                            if (!m.has(letter)) m.set(letter, owner);
+                        }
+                    }
+                }
+            } catch {}
+
+            for (const op of setOps) {
+                let payload = null; try { payload = JSON.parse(op.payload_json || '{}'); } catch { payload = null; }
+                if (!payload) continue;
+                const rr = Number(payload.r), cc = Number(payload.c);
+                const raw = (payload.val ?? '').toString();
+                const t = raw.trim();
+                const key = `${rr},${cc}`;
+                if (!t) { finalVal.set(key, ''); continue; }
+                const letter = t.toUpperCase();
+                if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+                const map = firstByLetter.get(key);
+                if (!map.has(letter)) map.set(letter, op.user_id);
+                finalVal.set(key, letter);
+            }
+
+            const counts = new Map(); // user id -> filled count
+            for (const [key, letter] of finalVal) {
+                if (!letter) continue;
+                const owner = firstByLetter.get(key)?.get(letter) || null;
+                if (!owner) continue;
+                counts.set(owner, (counts.get(owner) || 0) + 1);
+            }
+
+            const ownerIds = Array.from(counts.keys());
+            const participantList = ownerIds.map(id => ({ id, name: nameFor(id) })).sort((a, b) => a.name.localeCompare(b.name));
+
+            const contributions = ownerIds.map(id => {
+                const filled = counts.get(id) || 0;
+                const pct = totalCells > 0 ? Math.round((filled / totalCells) * 100) : 0;
+                return { user_id: id, display_name: nameFor(id), filled, percent: Math.min(100, pct) };
+            }).sort((a, b) => b.filled - a.filled);
+
+            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions };
+            solves.push(entry);
         }
 
-        // Sort: solvers by ascending time; then partials by descending filled
-        users.sort((a, b) => {
-            const aSolved = a.solved ? 1 : 0;
-            const bSolved = b.solved ? 1 : 0;
-            if (aSolved !== bSolved) return bSolved - aSolved; // solved first
-            if (a.solved && b.solved) return (a.seconds || 0) - (b.seconds || 0);
-            // both partial
-            return (b.filled || 0) - (a.filled || 0);
-        });
-
-        return sendJSON(res, 200, { totalCells, users });
+        return sendJSON(res, 200, { totalCells, solves });
     } catch (e) {
         logger.error('puzzle-day-details', 'Error building day details:', e);
         return sendJSON(res, 500, { error: String(e?.message || e) });

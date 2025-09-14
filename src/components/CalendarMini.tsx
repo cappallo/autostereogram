@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { cn } from '../lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
-import { Card, CardContent } from './ui/card';
-import { PUZZLE_SOURCES } from '@/lib/constants';
+import { PUZZLE_SOURCES, CROSSWORD_LONG_PRESS_DELAY, CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD } from '@/lib/constants';
+import { randomColor } from '@/lib/utils';
 
 // Types
 type PuzzleProgressData = {
@@ -69,6 +69,72 @@ function CooperationIcon({ className }: { className?: string }) {
   );
 }
 
+// Simple pie ring to visualize participant shares
+function Donut({ segments, size = 28, stroke = 6 }: { segments: Array<{ value: number; color: string }>; size?: number; stroke?: number }) {
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const total = Math.max(1, segments.reduce((s, x) => s + Math.max(0, x.value), 0));
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e5e7eb" strokeWidth={stroke} />
+      {segments.map((seg, i) => {
+        const length = (Math.max(0, seg.value) / total) * circumference;
+        const dashoffset = circumference - offset - length;
+        const el = (
+          <circle key={i}
+            cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={seg.color}
+            strokeWidth={stroke} strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={dashoffset}
+            transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+        );
+        offset += length;
+        return el;
+      })}
+    </svg>
+  );
+}
+
+// Removed custom palette in favor of global randomColor(seed)
+
+function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number }) {
+  const participants = solve.participants;
+  const hasCollab = participants.length > 1;
+  const shares = participants.map((p) => {
+    const c = solve.contributions.find((x) => x.user_id === p.id);
+    return { label: p.name, filled: c?.filled || 0, percent: c?.percent || 0, color: randomColor(p.id) };
+  });
+  return (
+    <div className="rounded-md border p-2">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          {hasCollab && <CooperationIcon className="w-4 h-4 text-muted-foreground" />}
+          <div className="truncate text-sm font-medium">
+            {participants.map(p => p.name).join(' + ')}
+          </div>
+        </div>
+        <div className="text-xs text-muted-foreground">Solved in {formatSolveTime(solve.seconds || 0)}</div>
+      </div>
+      <div className="mt-2 flex items-center gap-3">
+        <Donut segments={shares.map(s => ({ value: Math.max(0, s.filled), color: s.color }))} />
+        <div className="grow grid grid-cols-1 gap-1">
+          {shares.map((s, i) => (
+            <div key={i} className="flex items-center justify-between">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ backgroundColor: s.color }} />
+                <span className="truncate text-sm">{s.label}</span>
+              </div>
+              <div className="text-right">
+                <span className="text-sm font-semibold tabular-nums">{s.percent}%</span>
+                <span className="ml-2 text-[10px] text-muted-foreground">{s.filled} / {totalCells}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface CalendarMiniProps {
   month: string;
   onMonthChange: (m: string) => void;
@@ -79,14 +145,9 @@ interface CalendarMiniProps {
   source: string;
 }
 
-type DayDetailsItem = {
-  user_id: string;
-  display_name: string;
-  seconds: number | null;
-  filled: number;
-  percent: number;
-  solved: boolean;
-};
+type SolveParticipant = { id: string; name: string };
+type SolveContribution = { user_id: string; display_name: string; filled: number; percent: number };
+type DaySolve = { seconds: number; at: number; participants: SolveParticipant[]; contributions: SolveContribution[] };
 
 export function CalendarMini({
   month,
@@ -100,7 +161,7 @@ export function CalendarMini({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsDate, setDetailsDate] = useState<string | null>(null);
-  const [detailsUsers, setDetailsUsers] = useState<DayDetailsItem[]>([]);
+  const [detailsSolves, setDetailsSolves] = useState<DaySolve[]>([]);
   const [detailsTotalCells, setDetailsTotalCells] = useState<number>(0);
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
@@ -111,11 +172,11 @@ export function CalendarMini({
       const res = await fetch(`/api/puzzle-day-details?source=${encodeURIComponent(src)}&date=${encodeURIComponent(date)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const j = await res.json();
-      setDetailsUsers(Array.isArray(j.users) ? j.users : []);
+      setDetailsSolves(Array.isArray(j.solves) ? j.solves : []);
       setDetailsTotalCells(Number(j.totalCells || 0));
     } catch (e) {
       setDetailsError('Failed to load details');
-      setDetailsUsers([]);
+      setDetailsSolves([]);
     } finally {
       setDetailsLoading(false);
     }
@@ -258,20 +319,56 @@ export function CalendarMini({
             <button
               key={i}
               disabled={!d || !!isFuture}
-              onClick={async () => {
+              onClick={() => {
                 if (!d || isFuture) return;
                 onPickDate(dateStr);
-                // If any data exists for the cell, open details dialog
-                const hasAny = !!progressData && (
-                  progressData.currentUserSolved ||
-                  (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) ||
-                  progressData.otherUsersSolved ||
-                  progressData.otherUsersPartial
-                );
-                if (hasAny) {
-                  setDetailsDate(dateStr);
-                  setDetailsOpen(true);
-                  await fetchDayDetails(source, dateStr);
+              }}
+              onPointerDown={(e) => {
+                if (!d || isFuture) return;
+                // start long-press timer
+                (e.currentTarget as any)._lpMoved = false;
+                const startX = e.clientX;
+                const startY = e.clientY;
+                (e.currentTarget as any)._lpStart = { x: startX, y: startY };
+                (e.currentTarget as any)._lpTimer = window.setTimeout(async () => {
+                  const hasAny = !!progressData && (
+                    progressData.currentUserSolved ||
+                    (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) ||
+                    progressData.otherUsersSolved ||
+                    progressData.otherUsersPartial
+                  );
+                  if (hasAny) {
+                    setDetailsDate(dateStr);
+                    setDetailsOpen(true);
+                    await fetchDayDetails(source, dateStr);
+                  }
+                }, CROSSWORD_LONG_PRESS_DELAY);
+              }}
+              onPointerMove={(e) => {
+                const st = (e.currentTarget as any)._lpStart;
+                if (!st) return;
+                const dx = Math.abs(e.clientX - st.x);
+                const dy = Math.abs(e.clientY - st.y);
+                if (dx > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD || dy > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD) {
+                  (e.currentTarget as any)._lpMoved = true;
+                  if ((e.currentTarget as any)._lpTimer) {
+                    clearTimeout((e.currentTarget as any)._lpTimer);
+                    (e.currentTarget as any)._lpTimer = null;
+                  }
+                }
+              }}
+              onPointerUp={(e) => {
+                const t = (e.currentTarget as any)._lpTimer;
+                if (t) {
+                  clearTimeout(t);
+                  (e.currentTarget as any)._lpTimer = null;
+                }
+              }}
+              onPointerCancel={(e) => {
+                const t = (e.currentTarget as any)._lpTimer;
+                if (t) {
+                  clearTimeout(t);
+                  (e.currentTarget as any)._lpTimer = null;
                 }
               }}
               className={cn(
@@ -327,42 +424,30 @@ export function CalendarMini({
 
       {/* Day details dialog */}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[92vw] max-w-sm p-3 rounded-xl shadow-xl">
           <DialogHeader>
-            <DialogTitle>
-              {(() => {
-                const label = PUZZLE_SOURCES.find(s => s.value === source)?.label || source;
-                return `Contributors — ${label} ${detailsDate ?? ''}`;
-              })()}
+            <DialogTitle className="text-base font-semibold leading-tight">
+              {PUZZLE_SOURCES.find(s => s.value === source)?.label || source}
+              <div className="text-xs text-muted-foreground font-normal">
+                {(() => {
+                  if (!detailsDate) return '';
+                  const d = new Date(detailsDate);
+                  const wd = d.toLocaleDateString(undefined, { weekday: 'short' });
+                  return `${detailsDate} (${wd})`;
+                })()}
+              </div>
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            {detailsLoading && (
-              <div className="text-sm text-muted-foreground">Loading…</div>
+          <div className="space-y-2">
+            {detailsLoading && <div className="text-sm text-muted-foreground">Loading…</div>}
+            {detailsError && <div className="text-sm text-red-600">{detailsError}</div>}
+            {!detailsLoading && !detailsError && detailsSolves.length === 0 && (
+              <div className="text-sm text-muted-foreground">No solved entries yet for this date.</div>
             )}
-            {detailsError && (
-              <div className="text-sm text-red-600">{detailsError}</div>
-            )}
-            {!detailsLoading && !detailsError && detailsUsers.length === 0 && (
-              <div className="text-sm text-muted-foreground">No contributions found for this day.</div>
-            )}
-            {!detailsLoading && detailsUsers.length > 0 && (
+            {!detailsLoading && detailsSolves.length > 0 && (
               <div className="space-y-2">
-                {detailsUsers.map((u) => (
-                  <Card key={u.user_id} className="border-border/60">
-                    <CardContent className="py-2 px-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="font-medium truncate">{u.display_name}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {u.solved ? `Solved in ${formatSolveTime(u.seconds || 0)}` : `In progress`}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-sm font-semibold tabular-nums">{u.percent}%</div>
-                        <div className="text-[10px] text-muted-foreground">{u.filled} / {detailsTotalCells}</div>
-                      </div>
-                    </CardContent>
-                  </Card>
+                {detailsSolves.map((solve, idx) => (
+                  <SolveCard key={idx} solve={solve} totalCells={detailsTotalCells} />
                 ))}
               </div>
             )}
