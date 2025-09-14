@@ -1,4 +1,8 @@
+import { useState } from 'react';
 import { cn } from '../lib/utils';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
+import { Card, CardContent } from './ui/card';
+import { PUZZLE_SOURCES } from '@/lib/constants';
 
 // Types
 type PuzzleProgressData = {
@@ -72,7 +76,17 @@ interface CalendarMiniProps {
   puzzleProgressData: Record<string, PuzzleProgressData>;
   currentPuzzleDate?: string;
   selectedDate?: string;
+  source: string;
 }
+
+type DayDetailsItem = {
+  user_id: string;
+  display_name: string;
+  seconds: number | null;
+  filled: number;
+  percent: number;
+  solved: boolean;
+};
 
 export function CalendarMini({
   month,
@@ -80,8 +94,33 @@ export function CalendarMini({
   onPickDate,
   puzzleProgressData,
   currentPuzzleDate,
-  selectedDate
+  selectedDate,
+  source
 }: CalendarMiniProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsDate, setDetailsDate] = useState<string | null>(null);
+  const [detailsUsers, setDetailsUsers] = useState<DayDetailsItem[]>([]);
+  const [detailsTotalCells, setDetailsTotalCells] = useState<number>(0);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+
+  async function fetchDayDetails(src: string, date: string) {
+    setDetailsLoading(true);
+    setDetailsError(null);
+    try {
+      const res = await fetch(`/api/puzzle-day-details?source=${encodeURIComponent(src)}&date=${encodeURIComponent(date)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const j = await res.json();
+      setDetailsUsers(Array.isArray(j.users) ? j.users : []);
+      setDetailsTotalCells(Number(j.totalCells || 0));
+    } catch (e) {
+      setDetailsError('Failed to load details');
+      setDetailsUsers([]);
+    } finally {
+      setDetailsLoading(false);
+    }
+  }
+
   const [y, m] = month.split('-').map(Number);
   const first = new Date(y, m - 1, 1);
   const startDow = (first.getDay() + 6) % 7; // Mon=0
@@ -219,7 +258,22 @@ export function CalendarMini({
             <button
               key={i}
               disabled={!d || !!isFuture}
-              onClick={() => d && !isFuture && onPickDate(dateStr)}
+              onClick={async () => {
+                if (!d || isFuture) return;
+                onPickDate(dateStr);
+                // If any data exists for the cell, open details dialog
+                const hasAny = !!progressData && (
+                  progressData.currentUserSolved ||
+                  (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) ||
+                  progressData.otherUsersSolved ||
+                  progressData.otherUsersPartial
+                );
+                if (hasAny) {
+                  setDetailsDate(dateStr);
+                  setDetailsOpen(true);
+                  await fetchDayDetails(source, dateStr);
+                }
+              }}
               className={cn(
                 "h-8 rounded border text-[10px] flex items-center justify-center relative p-0.5",
                 !d ? "bg-muted/40 opacity-50 cursor-default" :
@@ -270,6 +324,51 @@ export function CalendarMini({
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> others solved</span>
         <span className="inline-flex items-center gap-1"><CooperationIcon className="w-3 h-3" /> collaboration</span>
       </div>
+
+      {/* Day details dialog */}
+      <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {(() => {
+                const label = PUZZLE_SOURCES.find(s => s.value === source)?.label || source;
+                return `Contributors — ${label} ${detailsDate ?? ''}`;
+              })()}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {detailsLoading && (
+              <div className="text-sm text-muted-foreground">Loading…</div>
+            )}
+            {detailsError && (
+              <div className="text-sm text-red-600">{detailsError}</div>
+            )}
+            {!detailsLoading && !detailsError && detailsUsers.length === 0 && (
+              <div className="text-sm text-muted-foreground">No contributions found for this day.</div>
+            )}
+            {!detailsLoading && detailsUsers.length > 0 && (
+              <div className="space-y-2">
+                {detailsUsers.map((u) => (
+                  <Card key={u.user_id} className="border-border/60">
+                    <CardContent className="py-2 px-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{u.display_name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {u.solved ? `Solved in ${formatSolveTime(u.seconds || 0)}` : `In progress`}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-sm font-semibold tabular-nums">{u.percent}%</div>
+                        <div className="text-[10px] text-muted-foreground">{u.filled} / {detailsTotalCells}</div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

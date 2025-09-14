@@ -3641,6 +3641,7 @@ export default function App() {
                   puzzleProgressData={puzzleProgressData}
                   currentPuzzleDate={puzzle.publishDate && puzzle.source === selectedSource ? puzzle.publishDate : undefined}
                   selectedDate={selectedDate}
+                  source={selectedSource || 'lat'}
                 />
               </div>
             </div>

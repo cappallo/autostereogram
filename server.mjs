@@ -1434,6 +1434,134 @@ async function getPuzzleProgress(req, res, query) {
     }
 }
 
+// GET /api/puzzle-day-details
+// Returns contributors for a given source+date with solve times and contribution %
+async function getPuzzleDayDetails(req, res, query) {
+    try {
+        const { source, date } = Object.fromEntries(query);
+        if (!source || !date) {
+            return sendJSON(res, 400, { error: 'source and date are required' });
+        }
+
+        // Determine total non-block cells to compute percentages
+        let totalCells = 225; // sensible default for 15x15
+
+        try {
+            // Prefer a room puzzle_json if available
+            const roomRow = db.prepare(`
+                SELECT puzzle_json FROM rooms
+                WHERE source = ? AND publish_date = ?
+                ORDER BY updated_at DESC
+                LIMIT 1
+            `).get(source, date);
+            if (roomRow && roomRow.puzzle_json) {
+                const puzzle = JSON.parse(roomRow.puzzle_json);
+                if (puzzle && puzzle.grid && Array.isArray(puzzle.grid)) {
+                    totalCells = puzzle.grid.filter(c => !c.block).length || totalCells;
+                }
+            } else {
+                // Fallback to cached .puz if present
+                const buf = getCachedPuzzle(source, date);
+                if (buf) {
+                    try {
+                        const parsed = parsePuz(buf);
+                        if (parsed && parsed.grid && Array.isArray(parsed.grid)) {
+                            totalCells = parsed.grid.filter(c => !c.block).length || totalCells;
+                        }
+                    } catch { /* ignore parse errors */ }
+                }
+            }
+        } catch { /* ignore */ }
+
+        // Collect solvers and best times per user
+        const solverTime = new Map(); // userId -> best seconds
+        const solveRows = db.prepare(`
+            SELECT seconds, participants_ids 
+            FROM solves 
+            WHERE source = ? AND date = ?
+        `).all(source, date);
+        for (const row of solveRows) {
+            let ids = [];
+            try { ids = JSON.parse(row.participants_ids || '[]'); } catch { ids = []; }
+            for (const uid of ids) {
+                const prev = solverTime.get(uid);
+                if (prev == null || row.seconds < prev) solverTime.set(uid, row.seconds);
+            }
+        }
+
+        // Aggregate contributions by owner across rooms and saved states
+        const contributedCells = new Map(); // userId -> Set of 'r,c' cells
+
+        const bump = (uid, key) => {
+            if (!uid || !key) return;
+            if (!contributedCells.has(uid)) contributedCells.set(uid, new Set());
+            contributedCells.get(uid).add(key);
+        };
+
+        // 1) Current/archived rooms for this source/date
+        const roomsForDay = db.prepare(`
+            SELECT id FROM rooms WHERE source = ? AND publish_date = ?
+        `).all(source, date);
+        for (const r of roomsForDay) {
+            const rows = db.prepare(`SELECT r, c, owner_user_id FROM cells WHERE room_id = ? AND owner_user_id IS NOT NULL`).all(r.id);
+            for (const cell of rows) {
+                const key = `${cell.r},${cell.c}`;
+                bump(String(cell.owner_user_id), key);
+            }
+        }
+
+        // 2) User saved puzzle states for this source/date (owners_json)
+        const states = db.prepare(`
+            SELECT owners_json FROM user_puzzle_states WHERE source = ? AND date = ? AND owners_json IS NOT NULL
+        `).all(source, date);
+        for (const st of states) {
+            try {
+                const owners = JSON.parse(st.owners_json || '{}') || {};
+                for (const [key, uid] of Object.entries(owners)) {
+                    if (uid) bump(String(uid), key);
+                }
+            } catch { /* ignore parse errors */ }
+        }
+
+        // Build user list
+        const users = [];
+        const allUserIds = new Set([
+            ...Array.from(solverTime.keys()),
+            ...Array.from(contributedCells.keys()),
+        ]);
+
+        for (const uid of allUserIds) {
+            let name = null;
+            try {
+                const row = db.prepare(`SELECT display_name FROM users WHERE user_id = ?`).get(uid);
+                name = row?.display_name || null;
+            } catch { }
+            const filled = (contributedCells.get(uid)?.size || 0);
+            const seconds = solverTime.has(uid) ? solverTime.get(uid) : null;
+            const solved = seconds != null;
+            // Cap percent at 100 to avoid exceeding when users solved in multiple rooms
+            const percentRaw = totalCells > 0 ? (filled / totalCells) * 100 : 0;
+            const percent = Math.min(100, Math.round(percentRaw));
+            users.push({ user_id: uid, display_name: name || 'Player', seconds, filled, percent, solved });
+        }
+
+        // Sort: solvers by ascending time; then partials by descending filled
+        users.sort((a, b) => {
+            const aSolved = a.solved ? 1 : 0;
+            const bSolved = b.solved ? 1 : 0;
+            if (aSolved !== bSolved) return bSolved - aSolved; // solved first
+            if (a.solved && b.solved) return (a.seconds || 0) - (b.seconds || 0);
+            // both partial
+            return (b.filled || 0) - (a.filled || 0);
+        });
+
+        return sendJSON(res, 200, { totalCells, users });
+    } catch (e) {
+        logger.error('puzzle-day-details', 'Error building day details:', e);
+        return sendJSON(res, 500, { error: String(e?.message || e) });
+    }
+}
+
 // GET /api/fetches
 async function getFetches(req, res, query) {
     try {
@@ -1527,6 +1655,7 @@ const ROUTES = new Map([
     ['GET  /api/room-for-ip', getRoomForIP],
     ['GET  /api/solves', getSolves],
     ['GET  /api/puzzle-progress', getPuzzleProgress],
+    ['GET  /api/puzzle-day-details', getPuzzleDayDetails],
     ['GET  /api/fetches', getFetches],
     ['GET  /api/started', getStarted],
     ['POST /api/started', postStarted],
