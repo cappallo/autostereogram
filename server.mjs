@@ -535,35 +535,76 @@ function chatsForRoom(roomId, limit = 200) {
 // }
 
 // Save current user's puzzle state
-function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = null) {
+function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = undefined) {
     if (!userId || !source || !date) return;
 
-    const cellsJson = JSON.stringify(cells || []);
-    const ownersJson = JSON.stringify(owners || {});
-    const stateId = randomUUID();
+    // Normalize inputs
+    const incomingCells = cells && typeof cells === 'object' ? cells : {};
+    const incomingOwners = owners && typeof owners === 'object' ? owners : {};
 
-    if (timerSeconds !== null) {
-        // Update with timer
-        db.prepare(`
-            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, source, date) DO UPDATE SET
-                cells_json = excluded.cells_json,
-                owners_json = excluded.owners_json,
-                timer_seconds = excluded.timer_seconds,
-                last_updated = excluded.last_updated
-        `).run(stateId, userId, source, date, cellsJson, ownersJson, timerSeconds, Date.now());
+    // Load any existing saved state for this user×puzzle
+    const existing = db.prepare(`
+        SELECT cells_json, owners_json, timer_seconds FROM user_puzzle_states
+        WHERE user_id = ? AND source = ? AND date = ?
+    `).get(userId, source, date);
+
+    let mergedCells = {};
+    let mergedOwners = {};
+    let finalTimerSeconds;
+
+    if (existing) {
+        try {
+            const prevCells = JSON.parse(existing.cells_json || '{}') || {};
+            const prevOwners = existing.owners_json ? (JSON.parse(existing.owners_json) || {}) : {};
+
+            // Merge strategy: never lose non-empty cells; prefer existing when both non-empty
+            const keys = new Set([...Object.keys(prevCells), ...Object.keys(incomingCells)]);
+            for (const k of keys) {
+                const a = (incomingCells[k] || '').trim();
+                const b = (prevCells[k] || '').trim();
+                if (b) {
+                    mergedCells[k] = b;
+                    mergedOwners[k] = prevOwners[k] || null;
+                } else if (a) {
+                    mergedCells[k] = a;
+                    mergedOwners[k] = incomingOwners[k] || prevOwners[k] || null;
+                } // else leave empty
+            }
+
+            // Timer: only update if we were provided a numeric value; keep max
+            if (typeof timerSeconds === 'number' && isFinite(timerSeconds)) {
+                finalTimerSeconds = Math.max(Number(existing.timer_seconds || 0), Number(timerSeconds));
+            } else {
+                finalTimerSeconds = Number(existing.timer_seconds || 0);
+            }
+        } catch (e) {
+            // If parsing fails, fall back to incoming snapshot
+            mergedCells = { ...incomingCells };
+            mergedOwners = { ...incomingOwners };
+            finalTimerSeconds = typeof timerSeconds === 'number' && isFinite(timerSeconds) ? Number(timerSeconds) : 0;
+        }
     } else {
-        // Update without touching timer
-        db.prepare(`
-            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
-            VALUES(?, ?, ?, ?, ?, ?, 0, ?)
-            ON CONFLICT(user_id, source, date) DO UPDATE SET
-                cells_json = excluded.cells_json,
-                owners_json = excluded.owners_json,
-                last_updated = excluded.last_updated
-        `).run(stateId, userId, source, date, cellsJson, ownersJson, Date.now());
+        // First save for this user×puzzle
+        mergedCells = { ...incomingCells };
+        mergedOwners = { ...incomingOwners };
+        finalTimerSeconds = typeof timerSeconds === 'number' && isFinite(timerSeconds) ? Number(timerSeconds) : 0;
     }
+
+    const stateId = randomUUID();
+    const cellsJson = JSON.stringify(mergedCells);
+    const ownersJson = JSON.stringify(mergedOwners);
+    const now = Date.now();
+
+    // Upsert with merged snapshot and safe timer handling
+    db.prepare(`
+        INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, source, date) DO UPDATE SET
+            cells_json = excluded.cells_json,
+            owners_json = excluded.owners_json,
+            timer_seconds = excluded.timer_seconds,
+            last_updated = excluded.last_updated
+    `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now);
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
