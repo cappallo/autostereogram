@@ -2003,7 +2003,7 @@ export default function App() {
   }, [puzzle, dir, cancelDirtyResume, filterOccupiedClues, toggleDir, move]);
 
   // Helper function for simple navigation mode
-  const handleSimpleNavigation = useCallback((delta: 1 | -1, allCellsFilled: boolean, r: number, c: number, playerClueIds: Set<string>) => {
+  const handleSimpleNavigation = useCallback((delta: 1 | -1, allCellsFilled: boolean, r: number, c: number, playerClueIds: Set<string>, lettersSnapshot?: Record<string, string>) => {
     if (!puzzle) return false;
     // Navigate to next/previous numbered clue, wrapping around when necessary. Do across before down when a number has both.
     // Skip fully-completed clues unless the entire puzzle is complete.
@@ -2045,6 +2045,8 @@ export default function App() {
     }
 
     // If puzzle is not complete, filter out completed clues, but always keep the current clue
+    const L = lettersSnapshot ?? letters;
+
     if (!allCellsFilled) {
       allClues = allClues.filter(clue => {
         // Always include the current clue, even if it's completed
@@ -2055,7 +2057,7 @@ export default function App() {
         const wcells = cellsForWord(puzzle, clue.r, clue.c, clue.dir);
         return wcells.some(cell => {
           const key = `${cell.r},${cell.c}`;
-          return !letters[key] || letters[key].trim() === '';
+          return !L[key] || L[key].trim() === '';
         });
       });
 
@@ -2118,7 +2120,7 @@ export default function App() {
     const nextClueCells = cellsForWord(puzzle, nextClue.r, nextClue.c, nextClue.dir);
     const firstBlankCell = nextClueCells.find(cell => {
       const key = `${cell.r},${cell.c}`;
-      return !letters[key] || letters[key].trim() === '';
+      return !L[key] || L[key].trim() === '';
     });
 
     if (firstBlankCell) {
@@ -2127,7 +2129,7 @@ export default function App() {
       move(nextClue.r, nextClue.c, nextClue.dir);
     }
     return true;
-  }, [puzzle, dir, navMode, cancelDirtyResume, letters, filterOccupiedCluesWithDir, setDir, move]);
+  }, [puzzle, dir, navMode, cancelDirtyResume, filterOccupiedCluesWithDir, setDir, move]);
 
   const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
     if (!puzzle) return;
@@ -2154,7 +2156,7 @@ export default function App() {
     }
 
     // Simple behavior fallback
-    handleSimpleNavigation(delta, allCellsFilled, r, c, playerClueIds);
+    handleSimpleNavigation(delta, allCellsFilled, r, c, playerClueIds, L);
   }, [puzzle, sel, letters, roster, navMode, getPlayerClueIds, handleClusterNavigation, handleDirtyNavigation, handleClassicNavigation, handleSimpleNavigation]);
 
   const [showCompletionFeedback, setShowCompletionFeedback] = useState<'correct' | 'incorrect' | null>(null);

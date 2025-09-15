@@ -305,10 +305,15 @@ export function CrosswordGrid({
                     return matchingEmojis;
                   })()?.map((emoji) => {
 
+                    // Choose animation direction based on sender's cursor direction
+                    const sender = roster.find(u => u.id === emoji.from);
+                    const dirForEmoji: Dir = sender?.cursor?.dir || persistentCursors[emoji.from]?.dir || 'down';
+                    const animClass = dirForEmoji === 'across' ? 'animate-emoji-left' : 'animate-emoji';
+
                     return (
                       <div
                         key={emoji.id}
-                        className="absolute inset-0 flex items-center justify-center pointer-events-none z-60 animate-emoji"
+                        className={cn("absolute inset-0 flex items-center justify-center pointer-events-none z-60", animClass)}
                       >
                         <span
                           className="drop-shadow-lg"

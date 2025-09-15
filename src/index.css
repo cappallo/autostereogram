@@ -154,6 +154,30 @@ button, [role="button"], a, .btn {
   }
 }
 
+/* Emoji animation (left drift for across direction) */
+@keyframes emoji-appear-left {
+  0% {
+    opacity: 0;
+    transform: scale(0.5) translateX(0px);
+  }
+  5% {
+    opacity: 1;
+    transform: scale(4) translateX(0px);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(2) translateX(0px);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(2) translateX(-3px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2) translateX(-9px);
+  }
+}
+
 /* Banner animation */
 @keyframes banner-flash {
   0% {
@@ -169,6 +193,10 @@ button, [role="button"], a, .btn {
 
 .animate-emoji {
   animation: emoji-appear 5s linear forwards;
+}
+
+.animate-emoji-left {
+  animation: emoji-appear-left 5s linear forwards;
 }
 
 .animate-banner {
