@@ -182,7 +182,7 @@ type WSIncoming =
   | { type: "clear_chat"; from: string; at: number }
   | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
   | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string; ink?: InkType } }
+  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType } }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
@@ -923,12 +923,16 @@ export default function App() {
         return next;
       });
 
-      // Track owner from authoritative commit
+      // Track owner from authoritative commit (prefer resolved ownerUserId from server)
       setCellOwners(prev => {
         const k = `${msg.op.r},${msg.op.c}`;
         const next = { ...prev };
-        if (msg.op.val && msg.op.val.trim()) next[k] = msg.op.userId || '';
-        else delete next[k];
+        if (msg.op.val && msg.op.val.trim()) {
+          const resolved = (msg.op.ownerUserId && msg.op.ownerUserId.trim()) ? msg.op.ownerUserId : (msg.op.userId || '');
+          if (resolved) next[k] = resolved; else delete next[k];
+        } else {
+          delete next[k];
+        }
         return next;
       });
 
@@ -2314,18 +2318,11 @@ export default function App() {
       return next;
     }); // optimistic
 
-    // Optimistic owner (server will confirm via commit)
+    // Do not optimistically set ownership — server resolves first-typer ownership
+    // Optimistically set ink only if non-empty; server will confirm via commit or clear
     if (val && val.trim() !== '') {
-      setCellOwners(prev => ({ ...prev, [`${r},${c}`]: selfId }));
-      // Optimistic ink update (server will confirm via commit)
       setCellInks(prev => ({ ...prev, [`${r},${c}`]: currentInkMode }));
     } else {
-      // Remove ownership when cell is cleared
-      setCellOwners(prev => {
-        const next = { ...prev };
-        delete next[`${r},${c}`];
-        return next;
-      });
       // Remove ink when cell is cleared
       setCellInks(prev => {
         const next = { ...prev };

@@ -1963,12 +1963,21 @@ wss.on('connection', (ws, req) => {
             persistTimerForAllPresentUsers(client.room, t.elapsedSeconds);
         } catch (e) { logger.error('timer', 'persist after set_cell failed:', e); }
 
+        // Look up the resolved owner for this cell after commit (first-to-type letter owner)
+        let resolvedOwnerUserId = null;
+        try {
+            const cellRow = db.prepare(`SELECT owner_user_id FROM cells WHERE room_id = ? AND r = ? AND c = ?`).get(client.room, r, c);
+            if (cellRow && cellRow.owner_user_id) resolvedOwnerUserId = cellRow.owner_user_id;
+        } catch (e) {
+            logger.warn('commit', `failed to read resolved owner for (${r},${c}) in room ${client.room}: ${e?.message || e}`);
+        }
+
         // ordered reconciliation: include sender
         const commitMsg = {
             type: 'commit',
             room: client.room,
             seq: res.seq,
-            op: { type: 'set_cell', r, c, val, ink: ink || 'normal', userId: client.user?.id }
+            op: { type: 'set_cell', r, c, val, ink: ink || 'normal', userId: client.user?.id, ownerUserId: resolvedOwnerUserId }
         };
         broadcast(client.room, commitMsg, ws);
         send(ws, commitMsg);
