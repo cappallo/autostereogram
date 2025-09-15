@@ -4038,54 +4038,96 @@ export default function App() {
       const weekday = d.toLocaleDateString(undefined, { weekday: 'short' });
       const month = d.toLocaleDateString(undefined, { month: 'short' });
       const day = d.getDate();
-      return `${weekday}, ${month} ${day}`;
+      const year = d.getFullYear();
+      return `${weekday}, ${month} ${day}, ${year}`;
     })();
 
     return <header className="flex items-center justify-between gap-4 pb-4">
-      <div className="flex items-center gap-3">
-        <h1 className="text-3xl font-bold tracking-tight">CrossOff</h1>
-        {(sourcePretty || shortDate) && (
-          <div className="hidden sm:flex items-center gap-2 text-xs px-2 py-1 rounded-full border bg-muted/60 text-foreground/80">
-            {sourcePretty && (
-              <span className="font-medium text-foreground/90">{sourcePretty}</span>
-            )}
-            {sourcePretty && shortDate && <span className="text-muted-foreground">•</span>}
-            {shortDate && (
-              <span className="text-foreground/80">{shortDate}</span>
-            )}
+      <div className="flex items-center gap-3 min-w-0">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">CrossOff</h1>
+        {/* Right of title: stack room/timer over source/date; keep compact so height <= title/buttons */}
+        <div className="flex flex-col justify-center min-w-0 leading-tight space-y-0.5">
+          {/* Row 1: room + timer */}
+          <div className="flex items-center gap-2 min-w-0">
+            <TooltipProvider>
+              <Tooltip open={showRoomTooltip}>
+                <TooltipTrigger asChild>
+                  <button
+                    className="text-xs text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline truncate max-w-[45vw]"
+                    onClick={() => {
+                      navigator.clipboard.writeText(window.location.href);
+                      setShowRoomTooltip(false);
+                    }}
+                  >
+                    {room}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Click to copy room URL</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+            {/* Timer display */}
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                    onClick={() => {
+                      if (timerIsRunning) {
+                        pauseTimer();
+                      } else {
+                        startTimer();
+                      }
+                    }}
+                  >
+                    <span className="font-mono tabular-nums">{formatTimer(timerElapsed)}</span>
+                    {timerIsRunning ? (
+                      <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+                    ) : (
+                      <div className="w-1.5 h-1.5 bg-gray-400 rounded-full" />
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Click to {timerIsRunning ? 'pause' : 'start'} timer</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </div>
-        )}
-        <TooltipProvider><Tooltip open={showRoomTooltip}><TooltipTrigger asChild>
-          <button
-            className="text-sm text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline"
-            onClick={() => {
-              navigator.clipboard.writeText(window.location.href);
-              setShowRoomTooltip(false);
-            }}
-          >
-            {room}
-          </button>
-        </TooltipTrigger><TooltipContent>Click to copy room URL</TooltipContent></Tooltip></TooltipProvider>
-        {/* Timer display */}
-        <TooltipProvider><Tooltip><TooltipTrigger asChild>
-          <button
-            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-            onClick={() => {
-              if (timerIsRunning) {
-                pauseTimer();
-              } else {
-                startTimer();
-              }
-            }}
-          >
-            <span className="font-mono">{formatTimer(timerElapsed)}</span>
-            {timerIsRunning ? (
-              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            ) : (
-              <div className="w-2 h-2 bg-gray-400 rounded-full" />
-            )}
-          </button>
-        </TooltipTrigger><TooltipContent>Click to {timerIsRunning ? 'pause' : 'start'} timer</TooltipContent></Tooltip></TooltipProvider>
+          {/* Row 2: source/date meta (desktop pill + mobile compact) */}
+          {(sourcePretty || shortDate) && (
+            <div className="min-w-0">
+              {/* Desktop: compact pill */}
+              <div className="hidden sm:inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded-full border bg-muted/60 text-foreground/80 align-middle">
+                {sourcePretty && (
+                  <span className="font-medium text-foreground/90">{sourcePretty}</span>
+                )}
+                {sourcePretty && shortDate && <span className="text-muted-foreground">•</span>}
+                {shortDate && (
+                  <span className="text-foreground/80">{shortDate}</span>
+                )}
+              </div>
+              {/* Mobile: ultra-compact inline meta, truncated */}
+              {(() => {
+                const srcShort = (sourceCode || '').toUpperCase();
+                const mDate = (() => {
+                  if (!dateStr) return '';
+                  const d = new Date(`${dateStr}T00:00:00`);
+                  if (isNaN(d.getTime())) return dateStr;
+                  const wk = d.toLocaleDateString(undefined, { weekday: 'short' });
+                  const mm = d.getMonth() + 1;
+                  const dd = d.getDate();
+                  const yyyy = d.getFullYear();
+                  return `${wk} ${mm}/${dd}/${yyyy}`; // e.g., Wed 9/11/2025
+                })();
+                const mobileMeta = [srcShort, mDate].filter(Boolean).join(' · ');
+                const both = (sourcePretty || srcShort) && mDate ? ' • ' : '';
+                return (
+                  <div className="sm:hidden text-[11px] text-muted-foreground truncate max-w-[45vw]" title={`${sourcePretty || srcShort}${both}${mDate}`}>
+                    {mobileMeta}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
       </div>
       <div className="flex items-center gap-2 relative">
         <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
