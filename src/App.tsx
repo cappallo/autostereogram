@@ -2242,6 +2242,14 @@ export default function App() {
     const saved = localStorage.getItem('bossword-sound-enabled');
     return saved === null ? true : saved === 'true';
   });
+  const [showWordPane, setShowWordPane] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('bossword-word-pane');
+      return saved === 'true'; // default off when missing
+    } catch {
+      return false;
+    }
+  });
 
   // Determine if color by player should actually be applied
   const shouldColorByPlayer = useMemo(() => {
@@ -2271,6 +2279,9 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('bossword-sound-enabled', soundEnabled.toString());
   }, [soundEnabled]);
+  useEffect(() => {
+    try { localStorage.setItem('bossword-word-pane', showWordPane ? 'true' : 'false'); } catch {}
+  }, [showWordPane]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -3429,6 +3440,16 @@ export default function App() {
           clue={curClue}
           puzzle={puzzle}
           move={move}
+          showWordPane={showWordPane}
+          sel={sel}
+          dir={dir}
+          letters={letters}
+          rebusEntries={rebusEntries}
+          checkLive={checkLive}
+          shouldColorByPlayer={shouldColorByPlayer}
+          cellOwners={cellOwners}
+          cellInks={cellInks}
+          color={color}
           onPrevClue={() => jumpNextClue(-1)}
           onNextClue={() => jumpNextClue(1)}
           onSwipeLeft={() => moveCursorOne('left')}
@@ -4257,6 +4278,19 @@ export default function App() {
                     <span>Sound</span>
                     <div onClick={(e) => e.stopPropagation()}>
                       <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="ml-2" />
+                    </div>
+                  </div>
+
+                  {/* Word pane toggle */}
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => setShowWordPane(!showWordPane)}
+                    role="menuitemcheckbox"
+                    aria-checked={showWordPane}
+                  >
+                    <span>Word pane</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={showWordPane} onCheckedChange={setShowWordPane} className="ml-2" />
                     </div>
                   </div>
 

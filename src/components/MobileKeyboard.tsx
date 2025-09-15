@@ -6,6 +6,7 @@ import { ScrollArea } from "./ui/scroll-area";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { cn } from "@/lib/utils";
 import type { PresenceUser, InkType, Puzzle, Dir } from "@/lib/types";
+import { WordPane } from "./WordPane";
 
 interface ChatMessage {
   from: string;
@@ -40,6 +41,17 @@ interface MobileKeyboardProps {
   setCurrentInkMode: (mode: InkType) => void;
   puzzle?: Puzzle;
   move?: (r: number, c: number, dir: Dir) => void;
+  // Word Pane
+  showWordPane?: boolean;
+  sel?: { r: number; c: number };
+  dir?: Dir;
+  letters?: Record<string, string>;
+  rebusEntries?: Record<string, string>;
+  checkLive?: boolean;
+  shouldColorByPlayer?: boolean;
+  cellOwners?: Record<string, string>;
+  cellInks?: Record<string, InkType>;
+  color?: string;
 }
 
 function ChatInput({ onSend }: { onSend: (text: string) => void }) {
@@ -98,7 +110,17 @@ export function MobileKeyboard({
   currentInkMode,
   setCurrentInkMode,
   puzzle,
-  move
+  move,
+  showWordPane,
+  sel,
+  dir,
+  letters,
+  rebusEntries,
+  checkLive,
+  shouldColorByPlayer,
+  cellOwners,
+  cellInks,
+  color
 }: MobileKeyboardProps) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -297,6 +319,26 @@ export function MobileKeyboard({
           </div>
         </div>
       </div>
+
+      {/* Word pane between chat and clue panel (if enabled) */}
+      {showWordPane && puzzle && sel && dir && letters && rebusEntries && (
+        <div className="bg-background border-t px-4 py-2">
+          <WordPane
+            puzzle={puzzle}
+            sel={sel}
+            dir={dir}
+            letters={letters}
+            rebusEntries={rebusEntries}
+            checkLive={!!checkLive}
+            roster={roster}
+            selfId={selfId}
+            color={color || "#000"}
+            cellOwners={cellOwners}
+            shouldColorByPlayer={shouldColorByPlayer}
+            cellInks={cellInks}
+          />
+        </div>
+      )}
 
       {/* Clue panel above keyboard */}
       {clue && (
