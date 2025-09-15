@@ -70,29 +70,35 @@ function CooperationIcon({ className }: { className?: string }) {
   );
 }
 
-// Simple pie ring to visualize participant shares
-function Donut({ segments, size = 28, stroke = 6 }: { segments: Array<{ value: number; color: string }>; size?: number; stroke?: number }) {
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-  const total = Math.max(1, segments.reduce((s, x) => s + Math.max(0, x.value), 0));
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e5e7eb" strokeWidth={stroke} />
-      {segments.map((seg, i) => {
-        const length = (Math.max(0, seg.value) / total) * circumference;
-        const dashoffset = circumference - offset - length;
-        const el = (
-          <circle key={i}
-            cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={seg.color}
-            strokeWidth={stroke} strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={dashoffset}
-            transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-        );
-        offset += length;
-        return el;
-      })}
-    </svg>
-  );
+// Smooth, tiny donut using CSS conic-gradient (no extra deps)
+function SharesDonut({ segments, size = 20, stroke = 5 }: { segments: Array<{ value: number; color: string }>; size?: number; stroke?: number }) {
+  const total = Math.max(0, segments.reduce((sum, s) => sum + Math.max(0, s.value), 0));
+  if (!total) return null;
+  let acc = 0;
+  const stops: string[] = [];
+  for (const seg of segments) {
+    const pct = (Math.max(0, seg.value) / total) * 100;
+    if (pct <= 0) continue;
+    const start = acc;
+    const end = acc + pct;
+    stops.push(`${seg.color} ${start}% ${end}%`);
+    acc = end;
+  }
+  // add subtle track for any leftover
+  if (acc < 100) {
+    stops.push(`#e5e7eb ${acc}% 100%`);
+  }
+  const trackMask = `radial-gradient(farthest-side,#0000 calc(50% - ${stroke}px),#000 calc(50% - ${stroke}px))`;
+  const style: React.CSSProperties = {
+    width: size,
+    height: size,
+    background: `conic-gradient(${stops.join(',')})`,
+    WebkitMask: trackMask,
+    mask: trackMask,
+    borderRadius: '50%',
+    display: 'inline-block',
+  };
+  return <span style={style} aria-hidden="true" />;
 }
 
 // Removed custom palette in favor of global randomColor(seed)
@@ -116,7 +122,9 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
         <div className="text-xs text-muted-foreground">Solved in {formatSolveTime(solve.seconds || 0)}</div>
       </div>
       <div className="mt-2 flex items-center gap-3">
-        <Donut segments={shares.map(s => ({ value: Math.max(0, s.filled), color: s.color }))} />
+        {hasCollab && (
+          <SharesDonut segments={shares.map(s => ({ value: Math.max(0, s.filled), color: s.color }))} />
+        )}
         <div className="grow grid grid-cols-1 gap-1">
           {shares.map((s, i) => (
             <div key={i} className="flex items-center justify-between">
