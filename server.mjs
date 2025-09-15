@@ -371,6 +371,10 @@ function ensureColumn(table, column) {
                 db.prepare(`ALTER TABLE cells ADD COLUMN ink_type TEXT DEFAULT 'normal'`).run();
             } else if (table === 'user_puzzle_states' && column === 'owners_json') {
                 db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
+            } else if (table === 'solves' && column === 'owner_counts_json') {
+                db.prepare(`ALTER TABLE solves ADD COLUMN owner_counts_json TEXT`).run();
+            } else if (table === 'solves' && column === 'total_cells') {
+                db.prepare(`ALTER TABLE solves ADD COLUMN total_cells INTEGER`).run();
             }
         }
     } catch (e) {
@@ -382,6 +386,8 @@ ensureColumn('cells', 'ink_type');
 ensureColumn('user_puzzle_states', 'owners_json');
 ensureColumn('user_puzzle_states', 'source');
 ensureColumn('user_puzzle_states', 'date');
+ensureColumn('solves', 'owner_counts_json');
+ensureColumn('solves', 'total_cells');
 
 // in-memory presence only
 const rooms = new Map(); // roomId -> Set<Client>
@@ -1507,7 +1513,7 @@ async function getPuzzleDayDetails(req, res, query) {
 
         // Fetch solves for this source/date
         const solveRows = db.prepare(`
-            SELECT solve_id, room_id, epoch, seconds, at, participants_ids
+            SELECT solve_id, room_id, epoch, seconds, at, participants_ids, owner_counts_json, total_cells
             FROM solves
             WHERE source = ? AND date = ?
             ORDER BY at ASC
@@ -1575,7 +1581,8 @@ async function getPuzzleDayDetails(req, res, query) {
             const firstByLetter = new Map(); // key -> Map(letter -> user)
             const finalVal = new Map(); // key -> letter
 
-            // Seed with initial state from user_puzzle_states, choosing most recent snapshot per cell
+            // Seed with initial state from user_puzzle_states for the solve's participants only,
+            // choosing the most recent snapshot per cell across those users.
             try {
                 const states = db.prepare(`
                     SELECT user_id, cells_json, owners_json, last_updated
@@ -1585,6 +1592,7 @@ async function getPuzzleDayDetails(req, res, query) {
                 // Track latest updated letter per cell
                 const latestAt = new Map(); // key -> ts
                 for (const st of states) {
+                    if (!participantsSet.has(st.user_id)) continue;
                     let cells = {}; let owners = {};
                     try { cells = JSON.parse(st.cells_json || '{}') || {}; } catch {}
                     try { owners = JSON.parse(st.owners_json || '{}') || {}; } catch {}
@@ -1598,7 +1606,7 @@ async function getPuzzleDayDetails(req, res, query) {
                             latestAt.set(key, ts);
                         }
                         const owner = owners[key] || null;
-                        if (owner) {
+                        if (owner && participantsSet.has(owner)) {
                             if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
                             const m = firstByLetter.get(key);
                             if (!m.has(letter)) m.set(letter, owner);
@@ -1626,16 +1634,36 @@ async function getPuzzleDayDetails(req, res, query) {
             for (const [key, letter] of finalVal) {
                 if (!letter) continue;
                 const owner = firstByLetter.get(key)?.get(letter) || null;
-                if (!owner) continue;
+                if (!owner || !participantsSet.has(owner)) continue;
                 counts.set(owner, (counts.get(owner) || 0) + 1);
             }
 
-            const ownerIds = Array.from(counts.keys());
-            const participantList = ownerIds.map(id => ({ id, name: nameFor(id) })).sort((a, b) => a.name.localeCompare(b.name));
+            // Prefer stored snapshot if available
+            let countsMap = counts;
+            let cellsTotal = totalCells;
+            if (s.owner_counts_json) {
+                try {
+                    const stored = JSON.parse(s.owner_counts_json || '{}') || {};
+                    countsMap = new Map(Object.entries(stored).map(([k, v]) => [k, Number(v) || 0]));
+                } catch {}
+            }
+            if (s.total_cells && Number(s.total_cells) > 0) cellsTotal = Number(s.total_cells);
 
-            const contributions = ownerIds.map(id => {
-                const filled = counts.get(id) || 0;
-                const pct = totalCells > 0 ? Math.round((filled / totalCells) * 100) : 0;
+            // If single participant and counts underflow, attribute remainder to them
+            if (participants.length === 1 && cellsTotal > 0) {
+                const sum = Array.from(countsMap.values()).reduce((a, b) => a + b, 0);
+                if (sum < cellsTotal) {
+                    countsMap.set(participants[0], cellsTotal);
+                }
+            }
+
+            // Filter participants by non-zero contribution to avoid phantom names
+            const contributors = participants.filter(id => (countsMap.get(id) || 0) > 0);
+            const participantList = contributors.map(id => ({ id, name: nameFor(id) }));
+
+            const contributions = contributors.map(id => {
+                const filled = countsMap.get(id) || 0;
+                const pct = cellsTotal > 0 ? Math.round((filled / cellsTotal) * 100) : 0;
                 return { user_id: id, display_name: nameFor(id), filled, percent: Math.min(100, pct) };
             }).sort((a, b) => b.filled - a.filled);
 
@@ -1737,6 +1765,171 @@ async function postUser(req, res) {
     }
 }
 
+// POST /api/backfill-solve-counts
+// Body: { source?: string, date?: string, force?: boolean }
+async function postBackfillSolveCounts(req, res) {
+    try {
+        const body = await readJSON(req);
+        const sourceFilter = body?.source ? String(body.source) : null;
+        const dateFilter = body?.date ? String(body.date) : null;
+        const force = !!body?.force;
+
+        const where = [];
+        const params = [];
+        if (sourceFilter) { where.push('source = ?'); params.push(sourceFilter); }
+        if (dateFilter) { where.push('date = ?'); params.push(dateFilter); }
+        if (!force) where.push('(owner_counts_json IS NULL OR owner_counts_json = "")');
+        const rows = db.prepare(`
+            SELECT solve_id, room_id, source, date, seconds, at, participants_ids
+            FROM solves
+            ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+            ORDER BY at ASC
+        `).all(...params);
+
+        let updated = 0;
+        for (const s of rows) {
+            let participants = [];
+            try { participants = JSON.parse(s.participants_ids || '[]') || []; } catch { participants = []; }
+            const participantsSet = new Set(participants);
+
+            // Identify epoch window (load seq bounds) for this room/source/date
+            const loads = db.prepare(`
+                SELECT seq, at, payload_json FROM ops
+                WHERE room_id = ? AND type = 'load_puzzle'
+                ORDER BY seq ASC
+            `).all(s.room_id);
+
+            let startSeq = null; let endSeq = null; let totalCells = 0;
+            for (let i = 0; i < loads.length; i++) {
+                const p = loads[i];
+                let ok = false;
+                try {
+                    const pl = JSON.parse(p.payload_json || '{}');
+                    // prefer matching source/date
+                    ok = (pl?.publishDate === s.date && pl?.source === s.source);
+                    if (ok) {
+                        // compute total cells from puzzle
+                        try {
+                            const grid = (pl?.puzzle?.grid) || [];
+                            totalCells = Array.isArray(grid) ? grid.filter(c => !c.block).length : 0;
+                        } catch { totalCells = 0; }
+                    }
+                } catch { ok = false; }
+                if (ok && p.at <= s.at) {
+                    startSeq = p.seq;
+                    endSeq = (i + 1 < loads.length) ? loads[i + 1].seq : null;
+                }
+            }
+            if (startSeq == null) {
+                const prev = loads.filter(l => l.at <= s.at).slice(-1)[0];
+                if (prev) {
+                    startSeq = prev.seq;
+                    const idx = loads.findIndex(l => l.seq === startSeq);
+                    endSeq = (idx >= 0 && idx + 1 < loads.length) ? loads[idx + 1].seq : null;
+                    // try to parse total cells from payload
+                    try {
+                        const pl = JSON.parse(prev.payload_json || '{}');
+                        const grid = (pl?.puzzle?.grid) || [];
+                        totalCells = Array.isArray(grid) ? grid.filter(c => !c.block).length : 0;
+                    } catch { totalCells = 0; }
+                }
+            }
+
+            // Seed earliest owners per letter from user_puzzle_states for this source/date
+            const firstByLetter = new Map(); // key -> Map(letter -> user)
+            const finalVal = new Map(); // key -> letter
+            try {
+                const states = db.prepare(`
+                    SELECT user_id, cells_json, owners_json, last_updated
+                    FROM user_puzzle_states
+                    WHERE source = ? AND date = ?
+                `).all(s.source, s.date);
+                const latestAt = new Map();
+                for (const st of states) {
+                    if (!participantsSet.has(st.user_id)) continue;
+                    let cells = {}; let owners = {};
+                    try { cells = JSON.parse(st.cells_json || '{}') || {}; } catch {}
+                    try { owners = JSON.parse(st.owners_json || '{}') || {}; } catch {}
+                    for (const [key, val] of Object.entries(cells)) {
+                        const letter = (val || '').toString().trim().toUpperCase();
+                        if (!letter) continue;
+                        const prevTs = latestAt.get(key) || -Infinity;
+                        const ts = Number(st.last_updated || 0);
+                        if (ts >= prevTs) { finalVal.set(key, letter); latestAt.set(key, ts); }
+                        const owner = owners[key] || null;
+                        if (owner && participantsSet.has(owner)) {
+                            if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+                            const m = firstByLetter.get(key);
+                            if (!m.has(letter)) m.set(letter, owner);
+                        }
+                    }
+                }
+            } catch {}
+
+            // Replay ops within epoch window up to solve time
+            let setOpsStmt;
+            if (endSeq) {
+                setOpsStmt = db.prepare(`
+                    SELECT seq, payload_json, user_id, at FROM ops
+                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND seq < ? AND at <= ?
+                    ORDER BY seq ASC
+                `);
+            } else {
+                setOpsStmt = db.prepare(`
+                    SELECT seq, payload_json, user_id, at FROM ops
+                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND at <= ?
+                    ORDER BY seq ASC
+                `);
+            }
+            const setOps = startSeq != null ? (endSeq ? setOpsStmt.all(s.room_id, startSeq, endSeq, s.at) : setOpsStmt.all(s.room_id, startSeq, s.at)) : [];
+            for (const op of setOps) {
+                let payload = null; try { payload = JSON.parse(op.payload_json || '{}'); } catch { payload = null; }
+                if (!payload) continue;
+                const rr = Number(payload.r), cc = Number(payload.c);
+                const raw = (payload.val ?? '').toString();
+                const t = raw.trim();
+                const key = `${rr},${cc}`;
+                if (!t) { finalVal.set(key, ''); continue; }
+                const letter = t.toUpperCase();
+                if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+                const map = firstByLetter.get(key);
+                if (!map.has(letter)) map.set(letter, op.user_id);
+                finalVal.set(key, letter);
+            }
+
+            // Compute counts for participants only
+            const counts = {};
+            for (const p of participants) counts[p] = 0;
+            for (const [key, letter] of finalVal) {
+                if (!letter) continue;
+                const owner = firstByLetter.get(key)?.get(letter) || null;
+                if (!owner || !participantsSet.has(owner)) continue;
+                counts[owner] = (counts[owner] || 0) + 1;
+            }
+
+            // If still no totalCells, try to derive from any load payload found
+            if (!totalCells || totalCells <= 0) {
+                try {
+                    const any = loads.find(Boolean);
+                    if (any) {
+                        const pl = JSON.parse(any.payload_json || '{}');
+                        const grid = (pl?.puzzle?.grid) || [];
+                        totalCells = Array.isArray(grid) ? grid.filter(c => !c.block).length : 0;
+                    }
+                } catch { totalCells = 0; }
+            }
+
+            db.prepare(`UPDATE solves SET owner_counts_json = ?, total_cells = ? WHERE solve_id = ?`)
+                .run(JSON.stringify(counts), totalCells || null, s.solve_id);
+            updated++;
+        }
+
+        return sendJSON(res, 200, { updated: updated, considered: rows.length });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
+    }
+}
+
 // ---------- tiny router ----------
 const ROUTES = new Map([
     ['POST /api/download-puzzle', postDownloadPuzzle],
@@ -1749,6 +1942,7 @@ const ROUTES = new Map([
     ['POST /api/started', postStarted],
     ['GET  /api/user', getUser],
     ['POST /api/user', postUser],
+    ['POST /api/backfill-solve-counts', postBackfillSolveCounts],
 ]);
 
 server.on('request', async (req, res) => {
@@ -1975,9 +2169,37 @@ wss.on('connection', (ws, req) => {
             for (const p of msg.participants) if (p.id && p.name) await saveUserDisplayName(p.id, p.name);
         }
 
-        db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids)
-              VALUES (?,?,?,?,?,?,?,?)`)
-            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds));
+        // Compute contribution counts snapshot at solve-time from current room state
+        let ownerCounts = {};
+        let totalCells = 0;
+        try {
+            const puzzle = JSON.parse(roomRow?.puzzle_json || '{}');
+            if (puzzle && puzzle.grid && Array.isArray(puzzle.grid)) {
+                totalCells = puzzle.grid.filter(c => !c.block).length || 0;
+            }
+        } catch {}
+        try {
+            const rows = db.prepare(`SELECT r, c, val, owner_user_id FROM cells WHERE room_id = ?`).all(client.room);
+            for (const row of rows) {
+                const val = (row.val || '').toString().trim();
+                if (!val) continue;
+                const owner = row.owner_user_id;
+                if (!owner || !participantIds.includes(owner)) continue;
+                ownerCounts[owner] = (ownerCounts[owner] || 0) + 1;
+            }
+        } catch (e) { logger.warn('solve', 'count snapshot failed:', e.message); }
+
+        // If single participant and counts don't cover all cells, attribute remainder to them
+        if (participantIds.length === 1 && totalCells > 0) {
+            const sum = Object.values(ownerCounts).reduce((a, b) => a + (Number(b) || 0), 0);
+            if (sum < totalCells) {
+                ownerCounts[participantIds[0]] = totalCells;
+            }
+        }
+
+        db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids, owner_counts_json, total_cells)
+              VALUES (?,?,?,?,?,?,?,?,?,?)`)
+            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds), JSON.stringify(ownerCounts), totalCells || null);
 
         pauseRoomTimer(client.room);
         const t = getRoomTimer(client.room);
