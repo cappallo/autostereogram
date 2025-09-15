@@ -8,7 +8,80 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+// Keep node-emoji as a last-resort fallback, but prefer a richer mapping.
 import * as emoji from 'node-emoji';
+
+// Robust shortcode -> emoji mapping using Emojibase shortcodes
+// We merge multiple shortcode datasets (CLDR, GitHub, Emojibase, JoyPixels, iamcal)
+// to cover variants like :smirking_face:, :smirk:, etc.
+import cldrShortcodes from 'emojibase-data/en/shortcodes/cldr.json' assert { type: 'json' };
+import githubShortcodes from 'emojibase-data/en/shortcodes/github.json' assert { type: 'json' };
+import emojibaseShortcodes from 'emojibase-data/en/shortcodes/emojibase.json' assert { type: 'json' };
+import joypixelsShortcodes from 'emojibase-data/en/shortcodes/joypixels.json' assert { type: 'json' };
+import iamcalShortcodes from 'emojibase-data/en/shortcodes/iamcal.json' assert { type: 'json' };
+
+// Build a normalized map from shortcode (no surrounding colons) -> unicode string
+function buildShortcodeMap() {
+    const map = new Map();
+
+    // Helper to add one mapping entry
+    const add = (name, codepointKey) => {
+        if (!name) return;
+        const key = String(name).toLowerCase();
+        if (!key) return;
+        const seq = String(codepointKey).split('-').map(hex => parseInt(hex, 16));
+        if (seq.some(n => Number.isNaN(n))) return;
+        const char = String.fromCodePoint(...seq);
+        if (!map.has(key)) map.set(key, char);
+    };
+
+    // Invert a map of codepoint -> shortcode (string)
+    const invertSingle = (obj) => {
+        for (const [cp, name] of Object.entries(obj)) add(name, cp);
+    };
+    // Invert a map of codepoint -> [shortcodes]
+    const invertMultiple = (obj) => {
+        for (const [cp, names] of Object.entries(obj)) {
+            if (Array.isArray(names)) names.forEach(n => add(n, cp));
+            else add(names, cp);
+        }
+    };
+
+    invertMultiple(cldrShortcodes);
+    invertMultiple(githubShortcodes);
+    invertMultiple(emojibaseShortcodes);
+    invertMultiple(joypixelsShortcodes);
+    invertMultiple(iamcalShortcodes);
+
+    // Add a few crossword-friendly aliases often seen online
+    const EXTRA = {
+        diamonds: '2666',
+        hearts: '2764',
+        spades: '2660',
+        clubs: '2663',
+    };
+    for (const [name, cp] of Object.entries(EXTRA)) add(name, cp);
+
+    return map;
+}
+
+const SHORTCODE_MAP = buildShortcodeMap();
+
+function emojifyShortcodes(str) {
+    if (!str || typeof str !== 'string') return str;
+    // Replace :shortcode: with unicode using our map; leave unknowns intact
+    const replaced = str.replace(/:([a-z0-9_+-]+):/gi, (m, p1) => {
+        const key = String(p1).toLowerCase();
+        const hit = SHORTCODE_MAP.get(key);
+        return hit ? hit : m;
+    });
+    // Fallback to node-emoji for any remaining legacy names
+    try {
+        return emoji.emojify(replaced);
+    } catch (_) {
+        return replaced;
+    }
+}
 
 // Centralized logging utility with timestamps
 function log(level, tag, message, ...args) {
@@ -29,17 +102,9 @@ const logger = {
     debug: (tag, message, ...args) => log('debug', tag, message, ...args),
     warn: (tag, message, ...args) => log('warn', tag, message, ...args)
 };
-// --- add a few handy aliases used by crosswords ---
-if (typeof emoji.addAlias === 'function') {
-    emoji.addAlias('diamond_suit', 'diamonds');
-    emoji.addAlias('heart_suit', 'hearts');
-    emoji.addAlias('spade_suit', 'spades');
-    emoji.addAlias('club_suit', 'clubs');
-}
-
-// Deep emojify helper
+// Deep emojify helper using robust shortcode replacement
 function emojifyDeep(v) {
-    if (typeof v === 'string') return emoji.emojify(v);
+    if (typeof v === 'string') return emojifyShortcodes(v);
     if (Array.isArray(v)) return v.map(emojifyDeep);
     if (v && typeof v === 'object') {
         const out = {};
@@ -1034,7 +1099,8 @@ function syncRoomTimerWithUsers(roomId, userTimers) {
 
 async function snapshot(roomId, userId = null) {
     const roomRow = await createRoomIfMissing(roomId);
-    const puzzle = JSON.parse(roomRow.puzzle_json);
+    const rawPuzzle = JSON.parse(roomRow.puzzle_json);
+    const puzzle = processEmojiInPuzzle(rawPuzzle);
 
     // Get timer state from room
     const timer = getRoomTimer(roomId);
@@ -1057,10 +1123,11 @@ async function snapshot(roomId, userId = null) {
         timerIsRunning: timer.isRunning,
         source: safeSource,
         publishDate: safeDate,
-        copyright: roomRow.copyright,
-        author: roomRow.author,
-        title: roomRow.title,
-        notes: roomRow.notes
+        // Ensure any metadata columns with lingering shortcodes get emojified too
+        copyright: emojifyShortcodes(roomRow.copyright || ''),
+        author: emojifyShortcodes(roomRow.author || ''),
+        title: emojifyShortcodes(roomRow.title || ''),
+        notes: emojifyShortcodes(roomRow.notes || '')
     };
 
     return snapshotData;
