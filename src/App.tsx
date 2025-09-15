@@ -601,6 +601,7 @@ export default function App() {
   const [showAboutPuzzleDialog, setShowAboutPuzzleDialog] = useState(false);
   const [showStatsDialog, setShowStatsDialog] = useState(false);
   const [showLogsDialog, setShowLogsDialog] = useState(false);
+  const [showRecentPuzzlesDialog, setShowRecentPuzzlesDialog] = useState(false);
   const [navMode, setNavMode] = useState<'dirty' | 'cluster' | 'classic' | 'simple'>(() => {
     const saved = localStorage.getItem('bossword-nav-mode');
     return (saved as 'dirty' | 'cluster' | 'classic' | 'simple') || 'simple';
@@ -620,6 +621,32 @@ export default function App() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
   const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, PuzzleProgressData>>({});
+
+  // Recent puzzles: keep last 5 opened puzzles (most recent first)
+  type RecentPuzzle = { source: string; date: string };
+  const [recentPuzzles, setRecentPuzzles] = useState<RecentPuzzle[]>([]);
+
+  // Load recent puzzles from localStorage on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('bossword-recent-puzzles');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setRecentPuzzles(parsed.filter(p => p && p.source && p.date));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const addRecentPuzzle = useCallback((source: string, date: string) => {
+    if (!source || !date) return;
+    setRecentPuzzles(prev => {
+      const next = [{ source, date }, ...prev.filter(p => !(p.source === source && p.date === date))].slice(0, 5);
+      try { localStorage.setItem('bossword-recent-puzzles', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
 
   // Current puzzle metadata for calendar and dialog defaults
   const [currentPuzzleSource, setCurrentPuzzleSource] = useState<string | null>(null);
@@ -849,6 +876,8 @@ export default function App() {
     const finalSource = msg.source || sanitizedPuzzle.source;
     const finalDate = msg.publishDate || sanitizedPuzzle.publishDate;
     if (finalSource && finalDate) {
+      // Update recent puzzles list
+      addRecentPuzzle(finalSource, finalDate);
       const puzzleMonth = finalDate.slice(0, 7); // YYYY-MM
       if (puzzleMonth !== monthForCalendarRef.current) {
         setMonthForCalendar(puzzleMonth);
@@ -1086,6 +1115,8 @@ export default function App() {
     setCurrentPuzzleDate(np.publishDate || '');
 
     if (np.source && np.publishDate) {
+      // Update recent puzzles list
+      addRecentPuzzle(np.source, np.publishDate);
       const puzzleMonth = np.publishDate.slice(0, 7); // YYYY-MM
       if (puzzleMonth !== monthForCalendar) {
         setMonthForCalendar(puzzleMonth);
@@ -3676,6 +3707,52 @@ export default function App() {
           </DialogContent>
         </Dialog>
 
+        {/* Recent Puzzles Dialog */}
+        <Dialog open={showRecentPuzzlesDialog} onOpenChange={setShowRecentPuzzlesDialog}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Recent Puzzles</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              {recentPuzzles.length === 0 && (
+                <div className="text-sm text-muted-foreground">No recent puzzles yet.</div>
+              )}
+              {recentPuzzles.map((rp) => {
+                const sourceLabel = PUZZLE_SOURCES.find(s => s.value === rp.source)?.label || rp.source;
+                let dow = '';
+                try { dow = new Date(rp.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' }); } catch {}
+                const display = `${sourceLabel} - ${rp.date}` + (dow ? ` (${dow})` : '');
+                return (
+                  <Button
+                    key={`${rp.source}-${rp.date}`}
+                    variant="outline"
+                    className="w-full justify-start"
+                    disabled={isDownloading}
+                    onClick={async () => {
+                      setIsDownloading(true);
+                      try {
+                        await downloadPuzzle(rp.source, rp.date);
+                        setShowRecentPuzzlesDialog(false);
+                      } catch {
+                        // handled elsewhere
+                      } finally {
+                        setIsDownloading(false);
+                      }
+                    }}
+                  >
+                    {display}
+                  </Button>
+                );
+              })}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setShowRecentPuzzlesDialog(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {/* About Puzzle Dialog */}
         <Dialog open={showAboutPuzzleDialog} onOpenChange={setShowAboutPuzzleDialog}>
           <DialogContent className="max-w-lg">
@@ -4185,6 +4262,14 @@ export default function App() {
                   </button>
                   <button
                     className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => { setShowRecentPuzzlesDialog(true); setShowSettingsMenu(false); }}
+                    role="menuitem"
+                  >
+                    <Search className="size-4 mr-2" />
+                    Recent puzzles
+                  </button>
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
                     onClick={() => {
                       setNewRoomName(room); // Prepopulate with current room name
                       setShowChangeRoomDialog(true);
@@ -4674,7 +4759,9 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
           )}
         </div>
       </DialogContent>
-    </Dialog>
+        </Dialog>
+
+        
   );
 }
 
