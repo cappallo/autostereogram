@@ -17,10 +17,9 @@ import { ThemeProvider } from './lib/theme.tsx'
 //   - We throttle duplicates to avoid alert storms.
 //   - We also mount an ErrorBoundary to catch React render errors.
 // ─────────────────────────────────────────────────────────────────────────────
-// const DEBUG_POPUPS =
-//   /(^|[?#&])debugPopup(=1|&|$)/.test(location.href) ||
-//   localStorage.getItem('debugPopups') === '1';
-const DEBUG_POPUPS = true;
+const DEBUG_POPUPS =
+  /(^|[?#&])debugPopup(=1|&|$)/.test(location.href) ||
+  localStorage.getItem('debugPopups') === '1';
 
 function installGlobalDebugPopups() {
   if (!DEBUG_POPUPS) return;

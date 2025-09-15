@@ -2294,6 +2294,11 @@ export default function App() {
   }, [puzzle, letters]);
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
+    // Block input while disconnected; show reconnect UI instead
+    if (!wsConnectedRef.current) {
+      console.log(`${DEBUG_PREFIX} Input blocked while reconnecting`);
+      return;
+    }
     // Don't allow input until we're synced with server epoch
     if (epochRef.current === null) {
       console.log(`${DEBUG_PREFIX} Ignoring input - not synced with server epoch yet`);
@@ -3040,8 +3045,18 @@ export default function App() {
         onTouchStart={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
-        onTouchCancel={(e) => e.stopPropagation()}
+    onTouchCancel={(e) => e.stopPropagation()}
       >
+        {/* Reconnecting overlay when WebSocket is down (after initial load) */}
+        {!wsConnected && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+              <p className="text-muted-foreground">Reconnecting to server…</p>
+              <p className="text-xs text-muted-foreground mt-1">Please wait — your puzzle will resume.</p>
+            </div>
+          </div>
+        )}
         <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
           {header()}
 
