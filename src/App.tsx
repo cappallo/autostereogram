@@ -241,17 +241,18 @@ async function saveUserDisplayName(userId: string, displayName: string): Promise
   }
 }
 
-async function loadUserDisplayName(userId: string): Promise<string | null> {
+type UserProfile = { display_name: string | null; color: string | null };
+async function loadUserProfile(userId: string): Promise<UserProfile> {
   try {
     const response = await fetch(`${API_BASE_URL}/api/user?user_id=${encodeURIComponent(userId)}`);
     if (response.ok) {
       const data = await response.json();
-      return data.display_name || null;
+      return { display_name: data.display_name || null, color: data.color || null };
     }
-    return null;
+    return { display_name: null, color: null };
   } catch (e) {
-    console.error('Failed to load user display name:', e);
-    return null;
+    console.error('Failed to load user profile:', e);
+    return { display_name: null, color: null };
   }
 }
 
@@ -754,11 +755,17 @@ export default function App() {
   useEffect(() => {
     const loadUserName = async () => {
       try {
-        const savedName = await loadUserDisplayName(selfId);
+        const profile = await loadUserProfile(selfId);
+        const savedName = profile.display_name;
         if (savedName && savedName.trim()) {
           setName(savedName.trim());
           setTempName(savedName.trim());
           setNameBook(prev => ({ ...prev, [selfId]: savedName.trim() }));
+          if (profile.color && /^#([0-9a-fA-F]{6})$/.test(profile.color)) {
+            // If there is a stored color and user hasn't set a custom one yet, keep local choice.
+            // We do not auto-override current color to avoid jarring changes.
+            setOfflineUserColors(prev => ({ ...prev, [selfId]: profile.color! }));
+          }
         } else {
           // If no saved name, use the full selfId as default
           setName(selfId);
@@ -2123,6 +2130,7 @@ export default function App() {
   const [playerContributions, setPlayerContributions] = useState<Array<{ id: string, name: string, count: number, pct: number }>>([]);
   // State to store offline user display names
   const [offlineUserNames, setOfflineUserNames] = useState<Record<string, string>>({});
+  const [offlineUserColors, setOfflineUserColors] = useState<Record<string, string>>({});
 
   // Calculate real-time player contributions for progress bar
   const currentPlayerContributions = useMemo(() => {
@@ -2152,17 +2160,16 @@ export default function App() {
       }
     }
 
-    // Fetch missing user names
+    // Fetch missing user profiles (names and colors)
     if (missingUserIds.size > 0) {
       Promise.all(
         Array.from(missingUserIds).map(async (userId) => {
           try {
-            const displayName = await loadUserDisplayName(userId);
-            if (displayName) {
-              setOfflineUserNames(prev => ({ ...prev, [userId]: displayName }));
-            }
+            const { display_name, color } = await loadUserProfile(userId);
+            if (display_name) setOfflineUserNames(prev => ({ ...prev, [userId]: display_name }));
+            if (color) setOfflineUserColors(prev => ({ ...prev, [userId]: color }));
           } catch (error) {
-            console.error(`Failed to load display name for user ${userId}:`, error);
+            console.error(`Failed to load profile for user ${userId}:`, error);
           }
         })
       );
@@ -2176,7 +2183,7 @@ export default function App() {
       return {
         id,
         name: resolvedName,
-        color: live?.color || randomColor(id),
+        color: live?.color || offlineUserColors[id] || randomColor(id),
         count,
         percentage: totalFilledCells > 0 ? (count / totalFilledCells) * 100 : 0
       };
@@ -2591,17 +2598,16 @@ export default function App() {
       }
     }
 
-    // Try to backfill any missing names from the server
+    // Try to backfill any missing profiles from the server
     if (missingUserIds.size > 0) {
       Promise.all(
         Array.from(missingUserIds).map(async (userId) => {
           try {
-            const displayName = await loadUserDisplayName(userId);
-            if (displayName) {
-              setOfflineUserNames(prev => ({ ...prev, [userId]: displayName }));
-            }
+            const { display_name, color } = await loadUserProfile(userId);
+            if (display_name) setOfflineUserNames(prev => ({ ...prev, [userId]: display_name }));
+            if (color) setOfflineUserColors(prev => ({ ...prev, [userId]: color }));
           } catch (error) {
-            console.error(`Failed to load display name for user ${userId}:`, error);
+            console.error(`Failed to load profile for user ${userId}:`, error);
           }
         })
       );

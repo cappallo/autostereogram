@@ -375,6 +375,8 @@ function ensureColumn(table, column) {
                 db.prepare(`ALTER TABLE solves ADD COLUMN owner_counts_json TEXT`).run();
             } else if (table === 'solves' && column === 'total_cells') {
                 db.prepare(`ALTER TABLE solves ADD COLUMN total_cells INTEGER`).run();
+            } else if (table === 'users' && column === 'color') {
+                db.prepare(`ALTER TABLE users ADD COLUMN color TEXT`).run();
             }
         }
     } catch (e) {
@@ -388,6 +390,7 @@ ensureColumn('user_puzzle_states', 'source');
 ensureColumn('user_puzzle_states', 'date');
 ensureColumn('solves', 'owner_counts_json');
 ensureColumn('solves', 'total_cells');
+ensureColumn('users', 'color');
 
 // in-memory presence only
 const rooms = new Map(); // roomId -> Set<Client>
@@ -397,7 +400,7 @@ function presenceList(roomId) {
     return Array.from(roomSet(roomId)).map(c => ({
         id: c.user?.id || c.id,
         name: c.user?.name || 'Player',
-        color: c.user?.color || '#0d9488',
+        color: c.user?.color || (getUserColorSync(c.user?.id || c.id) || '#0d9488'),
         ts: c.user?.ts || 0,
     }));
 }
@@ -409,7 +412,7 @@ function presenceState(roomId) {
         const userEntry = {
             id: u.id,
             name: (u.name || '').trim() || u.id,
-            color: u.color || '#0d9488',
+            color: u.color || (getUserColorSync(u.id) || '#0d9488'),
             ts: u.ts || Date.now(),
         };
 
@@ -518,15 +521,18 @@ function chatsForRoom(roomId, limit = 200) {
     // Reconstruct name field by looking up display names from users table
     return chats.map(chat => {
         let name = 'Player'; // default fallback
+        let color = null;
         if (chat.from) {
-            const user = db.prepare('SELECT display_name FROM users WHERE user_id = ?').get(chat.from);
+            const user = db.prepare('SELECT display_name, color FROM users WHERE user_id = ?').get(chat.from);
             if (user) {
                 name = user.display_name;
+                color = user.color || null;
             }
         }
         return {
             ...chat,
-            name
+            name,
+            color
         };
     });
 }
@@ -784,6 +790,36 @@ async function loadUserDisplayName(userId) {
     `).get(userId);
 
     return user ? user.display_name : null;
+}
+
+// Save user color (persist most recent custom color)
+async function saveUserColor(userId, color) {
+    if (!userId || !color) return;
+    const trimmed = String(color).trim();
+    // Only accept hex colors like #RRGGBB
+    if (!/^#([0-9a-fA-F]{6})$/.test(trimmed)) return;
+    db.prepare(`
+        INSERT INTO users(user_id, color, last_updated)
+        VALUES(?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            color = excluded.color,
+            last_updated = excluded.last_updated
+    `).run(userId, trimmed, Date.now());
+}
+
+// Load last known user color
+async function loadUserColor(userId) {
+    if (!userId) return null;
+    const row = db.prepare(`SELECT color FROM users WHERE user_id = ?`).get(userId);
+    return row?.color || null;
+}
+
+// Synchronous color lookup for presence fallback
+function getUserColorSync(userId) {
+    try {
+        const row = db.prepare(`SELECT color FROM users WHERE user_id = ?`).get(userId);
+        return row?.color || null;
+    } catch { return null; }
 }
 
 // Cache management functions
@@ -1277,7 +1313,8 @@ async function getSolves(req, res, query) {
                     const ids = JSON.parse(row.participants_ids);
                     participants = await Promise.all(ids.map(async (id) => ({
                         id,
-                        name: (await loadUserDisplayName(id)) || 'Unknown User'
+                        name: (await loadUserDisplayName(id)) || 'Unknown User',
+                        color: (await loadUserColor(id)) || null
                     })));
                 } catch (e) {
                     console.warn(`Failed to parse participants_ids for solve ${row.id}:`, e);
@@ -1663,12 +1700,18 @@ async function getPuzzleDayDetails(req, res, query) {
 
             // Filter participants by non-zero contribution to avoid phantom names
             const contributors = participants.filter(id => (countsMap.get(id) || 0) > 0);
-            const participantList = contributors.map(id => ({ id, name: nameFor(id) }));
+            const colorFor = (uid) => {
+                try {
+                    const row = db.prepare(`SELECT color FROM users WHERE user_id = ?`).get(uid);
+                    return row?.color || null;
+                } catch { return null; }
+            };
+            const participantList = contributors.map(id => ({ id, name: nameFor(id), color: colorFor(id) }));
 
             const contributions = contributors.map(id => {
                 const filled = countsMap.get(id) || 0;
                 const pct = cellsTotal > 0 ? Math.round((filled / cellsTotal) * 100) : 0;
-                return { user_id: id, display_name: nameFor(id), filled, percent: Math.min(100, pct) };
+                return { user_id: id, display_name: nameFor(id), color: colorFor(id), filled, percent: Math.min(100, pct) };
             }).sort((a, b) => b.filled - a.filled);
 
             const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions };
@@ -1747,8 +1790,10 @@ async function getUser(req, res, query) {
     try {
         const { user_id } = Object.fromEntries(query);
         if (!user_id) return sendJSON(res, 400, { error: 'Missing user_id parameter' });
-        const displayName = await loadUserDisplayName(String(user_id));
-        return sendJSON(res, 200, { user_id: String(user_id), display_name: displayName });
+        const uid = String(user_id);
+        const displayName = await loadUserDisplayName(uid);
+        const color = await loadUserColor(uid);
+        return sendJSON(res, 200, { user_id: uid, display_name: displayName, color });
     } catch (e) {
         return sendJSON(res, 500, { error: String(e?.message || e) });
     }
@@ -1759,11 +1804,17 @@ async function postUser(req, res) {
     try {
         const body = await readJSON(req);
         if (!body) return sendJSON(res, 400, { error: 'Invalid JSON' });
-        const { user_id, display_name } = body;
-        if (!user_id || !display_name) return sendJSON(res, 400, { error: 'Missing required fields' });
-
-        await saveUserDisplayName(String(user_id), String(display_name));
-        return sendJSON(res, 200, { success: true });
+        const { user_id, display_name, color } = body;
+        if (!user_id) return sendJSON(res, 400, { error: 'Missing required fields' });
+        const uid = String(user_id);
+        if (display_name) await saveUserDisplayName(uid, String(display_name));
+        if (color) await saveUserColor(uid, String(color));
+        const latest = {
+            user_id: uid,
+            display_name: await loadUserDisplayName(uid),
+            color: await loadUserColor(uid)
+        };
+        return sendJSON(res, 200, { success: true, user: latest });
     } catch (e) {
         return sendJSON(res, 500, { error: String(e?.message || e) });
     }
@@ -1862,10 +1913,20 @@ wss.on('connection', (ws, req) => {
             logger.debug('[hello]', `Generated+saved new name: ${userName}`);
         }
 
+        // Resolve color: prefer provided custom color, else last known from DB
+        let resolvedColor = null;
+        const provided = (user?.color || '').trim();
+        if (/^#([0-9a-fA-F]{6})$/.test(provided)) {
+            resolvedColor = provided;
+            try { await saveUserColor(userId, resolvedColor); } catch {}
+        } else {
+            try { resolvedColor = await loadUserColor(userId); } catch { resolvedColor = null; }
+        }
+
         client.user = {
             id: userId,
             name: userName.toString().slice(0, 50),
-            color: user?.color,
+            color: resolvedColor || undefined,
             ts: Date.now(),
         };
 
@@ -2102,6 +2163,9 @@ wss.on('connection', (ws, req) => {
         if (client.user?.id && client.user?.name && client.user.name.trim() !== client.user.id) {
             await saveUserDisplayName(client.user.id, client.user.name);
             logger.debug('[user_update]', `Saved display name: ${client.user.name} for userId: ${client.user.id}`);
+        }
+        if (client.user?.id && client.user?.color && /^#([0-9a-fA-F]{6})$/.test(client.user.color)) {
+            try { await saveUserColor(client.user.id, client.user.color); } catch { }
         }
         pushPresence(client.room);
         broadcast(client.room, { type: 'user_update', room: client.room, user: client.user });

@@ -147,6 +147,15 @@ export function CrosswordGrid({
 
           // Color by player logic
           const ownerId = cellOwners?.[key];
+          // Resolve the actual color for the cell owner, respecting custom colors
+          const resolvePlayerColor = (userId?: string) => {
+            if (!userId) return undefined;
+            if (userId === selfId) return color;
+            const rUser = roster.find(u => u.id === userId);
+            if (rUser?.color) return rUser.color;
+            return randomColor(userId);
+          };
+          const ownerColor = colorByPlayer ? resolvePlayerColor(ownerId) : undefined;
           // const letterStyle = colorByPlayer && ownerId ? { color: randomColor(ownerId) } : undefined;
           // Combine roster data with persistent cursors for badge persistence during disconnections
           const rosterPeersHere = roster.filter((u) => u.cursor && u.cursor.r === cell.r && u.cursor.c === cell.c);
@@ -244,9 +253,9 @@ export function CrosswordGrid({
                       "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
                       "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-none",
                       "caret-transparent",
-                      wrong && "text-red-600"
-                    )}
-                    style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal')}
+                  wrong && "text-red-600"
+                )}
+                    style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerColor, cellInks?.[key] || 'normal')}
                     maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
@@ -255,7 +264,7 @@ export function CrosswordGrid({
                     wrong && "text-red-600"
                   )}
                     style={{
-                      ...getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerId ? randomColor(ownerId) : undefined, cellInks?.[key] || 'normal'),
+                      ...getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerColor, cellInks?.[key] || 'normal'),
                       // userSelect: 'none',
                       // WebkitUserSelect: 'none',
                       // WebkitTouchCallout: 'none',
