@@ -366,15 +366,15 @@ export function MobileKeyboard({
             {/* Clue content - shrink-to-fit with wrapping (2–3 lines) */}
             <div className="flex-1 min-w-0">
               <FitText
-                className="h-12 w-full select-none"
+                className="h-14 w-full select-none py-1"
                 min={12}
                 max={18}
-                lineHeight={1.25}
+                lineHeight={1.3}
                 mode="multi-line"
                 deps={[clue.text]}
                 onClick={toggleDir}
               >
-                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity" style={{ lineHeight: 1.25 }}>
+                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity break-words" style={{ lineHeight: 1.3 }}>
                   {renderClueText(clue.text, puzzle, move)}
                 </div>
               </FitText>

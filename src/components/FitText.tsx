@@ -120,7 +120,8 @@ export function FitText({
         ...style,
         // Ensure we have a sizing context
         position: style?.position || 'relative',
-        overflow: 'hidden',
+        // Use visible to avoid clipping underline/descenders due to font metrics
+        overflow: 'visible',
         // Consumers should set explicit height/width via className/style
       }}
       {...rest}
