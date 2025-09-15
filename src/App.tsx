@@ -594,6 +594,8 @@ export default function App() {
   const [checkLive, setCheckLive] = useState<boolean>(false);
   const [chat, setChat] = useState<{ from: string; name: string; text: string; at: number }[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  // Only show reconnect UI when a user-initiated action needs network and fails
+  const [showReconnectOverlay, setShowReconnectOverlay] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
@@ -1275,6 +1277,7 @@ export default function App() {
       ws.addEventListener("open", () => {
         console.log("[DEBUG] WebSocket connected");
         setWsConnected(true);
+        setShowReconnectOverlay(false);
         setIsLoading(true);
         console.log(`[DEBUG] Set isLoading=true after WebSocket connection for room: ${roomRef.current}`);
         ws.send(JSON.stringify({
@@ -1412,15 +1415,31 @@ export default function App() {
 
   // Timer elapsed is managed in memory only (no persistence)
 
+  // Normal send: silent no-op if disconnected (no overlay)
   const send = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current; if (!ws || ws.readyState !== WebSocket.OPEN) return;
     payload.room = room; ws.send(JSON.stringify(payload));
   }, [room]);
 
+  // Critical send: show reconnect overlay if disconnected or send fails
+  const sendCritical = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setShowReconnectOverlay(true);
+      return;
+    }
+    try {
+      payload.room = room;
+      ws.send(JSON.stringify(payload));
+    } catch (e) {
+      setShowReconnectOverlay(true);
+    }
+  }, [room]);
+
   // Timer utility functions - now send timer_sync messages to server
   const startTimer = useCallback(() => {
     // Send timer sync to server - server will handle the state and broadcast back
-    send({
+    sendCritical({
       type: "timer_sync",
       action: "start"
     });
@@ -1428,7 +1447,7 @@ export default function App() {
 
   const pauseTimer = useCallback(() => {
     // Send timer sync to server - server will handle the state and broadcast back
-    send({
+    sendCritical({
       type: "timer_sync",
       action: "pause"
     });
@@ -2297,6 +2316,7 @@ export default function App() {
     // Block input while disconnected; show reconnect UI instead
     if (!wsConnectedRef.current) {
       console.log(`${DEBUG_PREFIX} Input blocked while reconnecting`);
+      setShowReconnectOverlay(true);
       return;
     }
     // Don't allow input until we're synced with server epoch
@@ -2385,13 +2405,13 @@ export default function App() {
     }
     // opId ensures idempotency if we retry
     const opId = nanoid();
-    wsRef.current?.send(JSON.stringify({
+    sendCritical({
       type: 'op:set_cell',
       opId,
       epoch: epochRef.current, // required; server will snapshot if stale
       r, c, val,
       ink: currentInkMode, // Include current ink type
-    }));
+    });
 
     // Check if this correction should trigger a star emoji
     // Only if puzzle was already filled and this cell was incorrect but is now correct
@@ -2406,13 +2426,13 @@ export default function App() {
 
         if (wasIncorrect && isNowCorrect) {
           // Send star emoji for this corrected cell
-          wsRef.current?.send(JSON.stringify({
+          sendCritical({
             type: 'emoji',
             emoji: '⭐',
             r,
             c,
             at: Date.now()
-          }));
+          });
         }
       }
     }
@@ -2703,7 +2723,7 @@ export default function App() {
           participants.push({ id: selfId, name: selfResolved });
         }
 
-        wsRef.current?.send(JSON.stringify({
+        send({
           type: 'solved',
           solveId,
           epoch,
@@ -2712,7 +2732,7 @@ export default function App() {
           seconds: timerElapsed,
           name,
           participants
-        }));
+        });
 
         // Refresh puzzle progress data to reflect the solve
         const puzzleMonth = date.slice(0, 7);
@@ -2860,17 +2880,17 @@ export default function App() {
     dirtyCluesRef.current = [];
     dirtyResumeRef.current = null;
     visitedRef.current = [];
-    send({ type: "op:reset_puzzle", opId: nanoid() });
+    sendCritical({ type: "op:reset_puzzle", opId: nanoid() });
   };
 
   const sendChat = (text: string) => {
     lastActivityRef.current = Date.now();
-    send({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
+    sendCritical({ type: "chat", opId: nanoid(), from: selfId, text, at: Date.now() });
   };
 
   const clearChat = () => {
     lastActivityRef.current = Date.now();
-    send({ type: "clear_chat", opId: nanoid(), from: selfId, at: Date.now() });
+    sendCritical({ type: "clear_chat", opId: nanoid(), from: selfId, at: Date.now() });
   };
 
 
@@ -3047,8 +3067,8 @@ export default function App() {
         onTouchEnd={(e) => e.stopPropagation()}
     onTouchCancel={(e) => e.stopPropagation()}
       >
-        {/* Reconnecting overlay when WebSocket is down (after initial load) */}
-        {!wsConnected && (
+        {/* Reconnecting overlay only when a user action needs network */}
+        {showReconnectOverlay && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
             <div className="text-center">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
@@ -3533,6 +3553,10 @@ export default function App() {
           currentInkMode={currentInkMode}
           setCurrentInkMode={setCurrentInkMode}
           onKeyInput={(key: string) => {
+            if (!wsConnectedRef.current) {
+              setShowReconnectOverlay(true);
+              return;
+            }
             const { r, c } = sel;
             const isOverwriting = isCellFilled(r, c, letters, true, currentInkMode, cellInks as Record<string, InkType>);
 
@@ -3603,6 +3627,10 @@ export default function App() {
             }
           }}
           onBackspace={() => {
+            if (!wsConnectedRef.current) {
+              setShowReconnectOverlay(true);
+              return;
+            }
             const { r, c } = sel;
             const currentLetter = get(r, c);
 
@@ -4085,7 +4113,7 @@ export default function App() {
           position={quickActionPosition}
           onEmojiSelect={(emoji) => {
 
-            if (quickActionPosition && wsRef.current) {
+            if (quickActionPosition) {
               const emojiMessage = {
                 type: 'emoji',
                 emoji,
@@ -4093,8 +4121,7 @@ export default function App() {
                 c: quickActionPosition.c,
                 at: Date.now()
               };
-              wsRef.current.send(JSON.stringify(emojiMessage));
-
+              sendCritical(emojiMessage);
             }
             setQuickActionPosition(null);
           }}
