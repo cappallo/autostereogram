@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback } from "./ui/avatar";
 import { cn } from "@/lib/utils";
 import type { PresenceUser, InkType, Puzzle, Dir } from "@/lib/types";
 import { WordPane } from "./WordPane";
+import FitText from "./FitText";
 
 interface ChatMessage {
   from: string;
@@ -362,19 +363,21 @@ export function MobileKeyboard({
               <ChevronLeft className="h-12 w-12 font-bold" />
             </Button>
 
-            {/* Clue content */}
+            {/* Clue content - shrink-to-fit with wrapping (2–3 lines) */}
             <div className="flex-1 min-w-0">
-              <div
-                className="clue-text text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity break-words select-none"
-                style={{
-                  fontSize: 'clamp(0.875rem, 4vw, 1.125rem)', // Responsive sizing: 14px to 18px (smaller to fit more text)
-                  lineHeight: '1.3',
-                  // userSelect: 'none'
-                }}
+              <FitText
+                className="h-12 w-full select-none"
+                min={12}
+                max={18}
+                lineHeight={1.25}
+                mode="multi-line"
+                deps={[clue.text]}
                 onClick={toggleDir}
               >
-                {renderClueText(clue.text, puzzle, move)}
-              </div>
+                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity" style={{ lineHeight: 1.25 }}>
+                  {renderClueText(clue.text, puzzle, move)}
+                </div>
+              </FitText>
             </div>
 
             {/* Next clue button */}

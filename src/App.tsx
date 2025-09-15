@@ -36,6 +36,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Input } from "./components/ui/input";
 import { Badge } from "./components/ui/badge";
 import { ScrollArea } from "./components/ui/scroll-area";
+import FitText from "./components/FitText";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import { Switch } from "./components/ui/switch";
@@ -3087,21 +3088,21 @@ export default function App() {
                   <span className="font-bold text-lg">{curClue?.label ?? ""}</span>
                 </div>
 
-                {/* Clue text - fixed height scrollable area */}
+                {/* Clue text - auto-fit within available space (no overflow or scroll) */}
                 <div className="px-2 pt-1 flex-1 min-h-0">
-                  <ScrollArea className="h-full">
-                    <p
-                      className="clue-text text-foreground text-xl leading-relaxed break-words pr-4 cursor-pointer hover:opacity-80 transition-opacity select-none"
-                      style={{
-                        fontSize: 'clamp(1.125rem, 2.5vw, 1.5rem)', // Responsive sizing: 18px to 24px
-                        lineHeight: '1.4',
-                        // userSelect: 'none'
-                      }}
-                      onClick={toggleDir}
-                    >
+                  <FitText
+                    className="h-full w-full pr-4 cursor-pointer hover:opacity-80 transition-opacity select-none"
+                    min={8}
+                    max={24}
+                    lineHeight={1.4}
+                    mode="multi-line"
+                    deps={[curClue?.text]}
+                    onClick={toggleDir}
+                  >
+                    <div className="clue-text text-foreground break-words" style={{ lineHeight: 1.4 }}>
                       {curClue?.text ? renderClueText(curClue.text, puzzle, move) : "Select a cell"}
-                    </p>
-                  </ScrollArea>
+                    </div>
+                  </FitText>
                 </div>
               </div>
 
