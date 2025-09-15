@@ -935,12 +935,12 @@ export default function App() {
   }, [clearStateFromLocalStorage, currentPuzzleDate, currentPuzzleSource, letters, selfId]);
 
   const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
-    // Ordered reconciliation
+    // Ordered reconciliation (be tolerant to out-of-order commits — request state but still apply)
     if ((seqRef.current ?? 0) + 1 !== msg.seq) {
-      ws.send(JSON.stringify({ type: 'state' }));
-      return;
+      try { ws.send(JSON.stringify({ type: 'state' })); } catch {}
+    } else {
+      seqRef.current = msg.seq;
     }
-    seqRef.current = msg.seq;
 
     if (msg.op.type === 'set_cell') {
       console.log(`${DEBUG_PREFIX} Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
@@ -2164,6 +2164,9 @@ export default function App() {
   const [hasUserInput, setHasUserInput] = useState(false);
   const [previouslyComplete, setPreviouslyComplete] = useState(false);
   const [cellOwners, setCellOwners] = useState<Record<string, string>>({});
+  // Live ref mirror for owners to avoid stale closure in waits
+  const ownersRef = useRef<Record<string, string>>({});
+  useEffect(() => { ownersRef.current = cellOwners; }, [cellOwners]);
   const [playerContributions, setPlayerContributions] = useState<Array<{ id: string, name: string, count: number, pct: number }>>([]);
   // State to store offline user display names
   const [offlineUserNames, setOfflineUserNames] = useState<Record<string, string>>({});
@@ -2750,14 +2753,16 @@ export default function App() {
   }, [soundEnabled]);
 
   // Wait for server to acknowledge owners for all filled cells to avoid transient 'unattributed'
-  const waitForOwnersCoverage = useCallback(async (timeoutMs: number = 2000, intervalMs: number = 40) => {
+  const waitForOwnersCoverage = useCallback(async (timeoutMs: number = 500, intervalMs: number = 30) => {
     const isCovered = () => {
       if (!puzzle) return true;
+      const L = lettersRef.current;
+      const O = ownersRef.current;
       for (const cell of puzzle.grid) {
         if (cell.block) continue;
         const k = `${cell.r},${cell.c}`;
-        const has = letters[k] && letters[k].trim() !== '';
-        if (has && !cellOwners[k]) return false;
+        const has = L[k] && L[k].trim() !== '';
+        if (has && !O[k]) return false;
       }
       return true;
     };
