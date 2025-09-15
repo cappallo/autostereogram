@@ -96,10 +96,10 @@ export function hasUnpairedLeadingAsterisk(text: string): boolean {
 }
 
 /**
- * Check if clue text contains "starred clues" (case insensitive)
+ * Check if clue text contains "starred clue" (case insensitive)
  */
 export function hasStarredCluesText(text: string): boolean {
-  return text.toLowerCase().includes('starred clues');
+  return text.toLowerCase().includes('starred clue');
 }
 
 /**
@@ -126,7 +126,7 @@ export function getStarredCells(puzzle: Puzzle): Set<string> {
 }
 
 /**
- * Get all cells that should have blue stars based on clues containing "starred clues" text
+ * Get all cells that should have blue stars based on clues containing "starred clue" text
  */
 export function getBlueStarredCells(puzzle: Puzzle): Set<string> {
   const blueStarredCells = new Set<string>();

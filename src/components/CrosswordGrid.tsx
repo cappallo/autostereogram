@@ -56,7 +56,7 @@ export function CrosswordGrid({
   // Calculate starred cells for clues with unpaired leading asterisks
   const starredCells = useMemo(() => getStarredCells(puzzle), [puzzle]);
 
-  // Calculate blue starred cells for clues containing "starred clues" text
+  // Calculate blue starred cells for clues containing "starred clue" text
   const blueStarredCells = useMemo(() => getBlueStarredCells(puzzle), [puzzle]);
 
   // Calculate responsive cell size based on screen width and grid dimensions
@@ -253,8 +253,8 @@ export function CrosswordGrid({
                       "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
                       "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-none",
                       "caret-transparent",
-                  wrong && "text-red-600"
-                )}
+                      wrong && "text-red-600"
+                    )}
                     style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerColor, cellInks?.[key] || 'normal')}
                     maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
@@ -353,7 +353,7 @@ export function CrosswordGrid({
                       </span>
                     </div>
                   )}
-                  {/* Blue star overlay for clues containing "starred clues" text */}
+                  {/* Blue star overlay for clues containing "starred clue" text */}
                   {blueStarredCells.has(`${cell.r},${cell.c}`) && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
                       <span
