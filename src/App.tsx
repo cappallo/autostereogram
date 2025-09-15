@@ -2749,8 +2749,29 @@ export default function App() {
     }
   }, [soundEnabled]);
 
-  const handleCorrectCompletion = useCallback(() => {
+  // Wait for server to acknowledge owners for all filled cells to avoid transient 'unattributed'
+  const waitForOwnersCoverage = useCallback(async (timeoutMs: number = 2000, intervalMs: number = 40) => {
+    const isCovered = () => {
+      if (!puzzle) return true;
+      for (const cell of puzzle.grid) {
+        if (cell.block) continue;
+        const k = `${cell.r},${cell.c}`;
+        const has = letters[k] && letters[k].trim() !== '';
+        if (has && !cellOwners[k]) return false;
+      }
+      return true;
+    };
+    if (isCovered()) return;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, intervalMs));
+      if (isCovered()) return;
+    }
+  }, [puzzle, letters, cellOwners]);
+
+  const handleCorrectCompletion = useCallback(async () => {
     if (hasUserInput) {
+      await waitForOwnersCoverage();
       const contributionsList = calculatePlayerContributions();
       setPlayerContributions(contributionsList);
       setShowCompletionFeedback('correct');
@@ -2775,7 +2796,7 @@ export default function App() {
         playCompletionFanfare(date);
       }
     }
-  }, [hasUserInput, calculatePlayerContributions, pauseTimer, currentPuzzleSource, currentPuzzleDate, puzzle, logPuzzleSolve, playCompletionFanfare]);
+  }, [hasUserInput, calculatePlayerContributions, pauseTimer, currentPuzzleSource, currentPuzzleDate, puzzle, logPuzzleSolve, playCompletionFanfare, waitForOwnersCoverage]);
 
   // Check for grid completion and show feedback
   useEffect(() => {
@@ -2788,6 +2809,7 @@ export default function App() {
 
     if (isCurrentlyComplete) {
       if (correct === total) {
+        // Trigger completion flow; async inside handles owner coverage
         handleCorrectCompletion();
       } else {
         if (!previouslyComplete) {
@@ -2803,6 +2825,14 @@ export default function App() {
 
     setLastCompletionCheck(currentLettersStr);
   }, [solvedPct, letters, lastCompletionCheck, puzzle, previouslyComplete, handleCorrectCompletion]);
+
+  // When completion overlay is visible, keep contributions in sync as owners resolve
+  useEffect(() => {
+    if (showCompletionFeedback === 'correct') {
+      const list = calculatePlayerContributions();
+      setPlayerContributions(list);
+    }
+  }, [showCompletionFeedback, cellOwners, letters, calculatePlayerContributions]);
 
   const curClue = useMemo(() => puzzle && clueFor(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
 
