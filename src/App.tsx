@@ -4456,9 +4456,20 @@ function startsForDir(p: Puzzle, dir: Dir) {
 }
 
 function clueFor(p: Puzzle, r: number, c: number, dir: Dir) {
-  const { cols, grid, clues } = p; if (grid[idx(r, c, cols)].block) return null;
-  let rr = r, cc = c; if (dir === "across") { while (cc - 1 >= 0 && !grid[idx(r, cc - 1, cols)].block) cc--; } else { while (rr - 1 >= 0 && !grid[idx(rr - 1, c, cols)].block) rr--; }
-  const n = grid[idx(rr, cc, cols)].num; if (!n) return null;
+  // Robust against transient out-of-bounds selections during room/puzzle switches
+  const { rows, cols, grid, clues } = p;
+  if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
+  const here = grid[idx(r, c, cols)];
+  if (!here || here.block) return null;
+  let rr = r, cc = c;
+  if (dir === "across") {
+    while (cc - 1 >= 0 && !grid[idx(r, cc - 1, cols)].block) cc--;
+  } else {
+    while (rr - 1 >= 0 && !grid[idx(rr - 1, c, cols)].block) rr--;
+  }
+  const anchor = grid[idx(rr, cc, cols)];
+  const n = anchor?.num;
+  if (!n) return null;
   return { label: `${n} ${dir === "across" ? "Across" : "Down"}`, text: clues[dir][n], r: rr, c: cc, dir: dir, num: n };
 }
 

@@ -19,9 +19,13 @@ export function idx(r: number, c: number, cols: number): number {
  * Get all cells that form a word starting from the given position
  */
 export function cellsForWord(p: Puzzle | null, r: number, c: number, dir: Dir): Array<{ r: number; c: number }> {
+  // Be defensive: room/puzzle changes can momentarily leave a stale selection
+  // that is out of bounds for the new grid. In those cases, just return [].
   if (!p) return [];
   const { rows, cols, grid } = p;
-  if (grid[idx(r, c, cols)].block) return [];
+  if (r < 0 || c < 0 || r >= rows || c >= cols) return [];
+  const startCell = grid[idx(r, c, cols)];
+  if (!startCell || startCell.block) return [];
   let startR = r, startC = c;
   if (dir === "across") {
     while (startC - 1 >= 0 && !grid[idx(r, startC - 1, cols)].block) startC--;
