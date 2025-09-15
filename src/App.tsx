@@ -3450,6 +3450,14 @@ export default function App() {
           cellOwners={cellOwners}
           cellInks={cellInks}
           color={color}
+          onSelectCell={(r: number, c: number) => {
+            cancelDirtyResume();
+            if (sel.r === r && sel.c === c) {
+              toggleDir();
+              return;
+            }
+            smartMove(r, c);
+          }}
           onPrevClue={() => jumpNextClue(-1)}
           onNextClue={() => jumpNextClue(1)}
           onSwipeLeft={() => moveCursorOne('left')}

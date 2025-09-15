@@ -17,6 +17,7 @@ interface WordPaneProps {
   cellOwners?: Record<string, string>;
   shouldColorByPlayer?: boolean;
   cellInks?: Record<string, InkType>;
+  onSelect?: (r: number, c: number) => void;
 }
 
 export function WordPane({
@@ -31,13 +32,14 @@ export function WordPane({
   color,
   cellOwners,
   shouldColorByPlayer,
-  cellInks
+  cellInks,
+  onSelect
 }: WordPaneProps) {
   const wordCells = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
   const starredCells = useMemo(() => getStarredCells(puzzle), [puzzle]);
   const blueStarredCells = useMemo(() => getBlueStarredCells(puzzle), [puzzle]);
 
-  // Determine clue id label prefix like "4-d:" or "101-a:"
+  // Determine clue id label prefix like "4-d" or "101-a"
   const label = useMemo(() => {
     const { grid, cols } = puzzle;
     // Find the anchor cell for the word (first in sequence)
@@ -46,24 +48,29 @@ export function WordPane({
     const firstCell = grid[idx(first.r, first.c, cols)];
     const num = firstCell?.num || "";
     const d = dir === 'across' ? 'a' : 'd';
-    return num ? `${num}-${d}:` : `${d}:`;
+    return num ? `${num}-${d}` : `${d}`;
   }, [puzzle, wordCells, dir]);
 
-  // Responsive scale to fit width
+  // Responsive cell size to fit width (no transform overflow)
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  const baseCellSize = 40; // px baseline before scaling
+  const [cellSize, setCellSize] = useState(40);
+  const baseCellSize = 40; // px upper bound
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const compute = () => {
+      const available = el.clientWidth; // remaining width next to label
+      const n = Math.max(1, wordCells.length);
+      // leave 2px headroom to account for borders/gaps
+      const px = Math.max(10, Math.min(baseCellSize, Math.floor((available - 2) / n)));
+      setCellSize(px);
+    };
     const ro = new ResizeObserver(() => {
-      const available = el.clientWidth;
-      const needed = Math.max(1, wordCells.length) * baseCellSize;
-      const s = Math.min(1, available / needed);
-      setScale(s);
+      compute();
     });
     ro.observe(el);
+    compute();
     return () => ro.disconnect();
   }, [wordCells.length]);
 
@@ -80,15 +87,13 @@ export function WordPane({
 
   return (
     <div className="w-full">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-sm text-muted-foreground whitespace-nowrap select-none">{label}</span>
-        <div ref={containerRef} className="flex-1">
+      <div className="flex items-center gap-3">
+        <span className="text-lg font-semibold text-foreground whitespace-nowrap select-none leading-none">{label}</span>
+        <div ref={containerRef} className="flex-1 overflow-hidden">
           <div
             className="inline-grid relative"
             style={{
-              gridTemplateColumns: `repeat(${Math.max(1, wordCells.length)}, ${baseCellSize}px)`,
-              transform: `scale(${scale})`,
-              transformOrigin: 'left center',
+              gridTemplateColumns: `repeat(${Math.max(1, wordCells.length)}, ${cellSize}px)`,
             }}
           >
             {wordCells.map((wc, i) => {
@@ -122,11 +127,12 @@ export function WordPane({
                     directionBorders
                   )}
                   style={{
-                    width: `${baseCellSize}px`,
-                    height: `${baseCellSize}px`,
+                    width: `${cellSize}px`,
+                    height: `${cellSize}px`,
                     backgroundColor: cell.block ? 'var(--color-block)' : 'var(--color-cell-background)', // no word highlight
                     ...gridLineStyles,
                   }}
+                  onClick={() => onSelect?.(wc.r, wc.c)}
                 >
                   {!cell.block && (
                     <>
@@ -136,7 +142,7 @@ export function WordPane({
                           'absolute inset-0 h-full w-full bg-transparent text-center flex items-center justify-center z-10 pt-1',
                           wrong && 'text-red-600'
                         )}
-                        style={getLetterStyles(baseCellSize, !!rebusEntry, shouldColorByPlayer, ownerColor, inkType)}
+                        style={getLetterStyles(cellSize, !!rebusEntry, shouldColorByPlayer, ownerColor, inkType)}
                       >
                         {displayText}
                       </div>
@@ -144,7 +150,7 @@ export function WordPane({
                       {cell.num && (
                         <span
                           className="absolute left-0 top-0 pl-0.5 pt-0.5 text-muted-foreground pointer-events-none z-30"
-                          style={getCellNumberStyles(baseCellSize, puzzle.cols)}
+                          style={getCellNumberStyles(cellSize, puzzle.cols)}
                         >
                           {cell.num}
                         </span>
@@ -169,7 +175,7 @@ export function WordPane({
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
                           <span
                             className="text-yellow-400/40 drop-shadow-lg"
-                            style={{ fontSize: `${baseCellSize * 0.8}px`, filter: 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.4))' }}
+                            style={{ fontSize: `${cellSize * 0.8}px`, filter: 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.4))' }}
                           >
                             ⭐
                           </span>
@@ -179,7 +185,7 @@ export function WordPane({
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-5">
                           <span
                             className="text-blue-400/40 drop-shadow-lg"
-                            style={{ fontSize: `${baseCellSize * 0.9}px`, filter: 'drop-shadow(0 0 4px rgba(59, 130, 246, 0.4))' }}
+                            style={{ fontSize: `${cellSize * 0.9}px`, filter: 'drop-shadow(0 0 4px rgba(59, 130, 246, 0.4))' }}
                           >
                             ✪
                           </span>

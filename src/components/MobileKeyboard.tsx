@@ -52,6 +52,7 @@ interface MobileKeyboardProps {
   cellOwners?: Record<string, string>;
   cellInks?: Record<string, InkType>;
   color?: string;
+  onSelectCell?: (r: number, c: number) => void;
 }
 
 function ChatInput({ onSend }: { onSend: (text: string) => void }) {
@@ -120,7 +121,8 @@ export function MobileKeyboard({
   shouldColorByPlayer,
   cellOwners,
   cellInks,
-  color
+  color,
+  onSelectCell
 }: MobileKeyboardProps) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -322,7 +324,7 @@ export function MobileKeyboard({
 
       {/* Word pane between chat and clue panel (if enabled) */}
       {showWordPane && puzzle && sel && dir && letters && rebusEntries && (
-        <div className="bg-background border-t px-4 py-2">
+        <div className="bg-background border-t px-4 pt-2 pb-0">
           <WordPane
             puzzle={puzzle}
             sel={sel}
@@ -336,13 +338,17 @@ export function MobileKeyboard({
             cellOwners={cellOwners}
             shouldColorByPlayer={shouldColorByPlayer}
             cellInks={cellInks}
+            onSelect={onSelectCell}
           />
         </div>
       )}
 
       {/* Clue panel above keyboard */}
       {clue && (
-        <div className="bg-background border-t border-b px-4 py-3">
+        <div className={cn(
+          "bg-background border-t border-b px-4",
+          showWordPane ? "pt-2 pb-3" : "py-3"
+        )}>
           <div className="flex items-center gap-3">
             {/* Previous clue button */}
             <Button
