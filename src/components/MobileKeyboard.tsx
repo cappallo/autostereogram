@@ -268,9 +268,12 @@ export function MobileKeyboard({
                     }
                   }, 100);
                 } else {
-                  // Scroll to bottom when closing to show keyboard
+                  // Scroll the mobile grid scroller to bottom when closing
                   setTimeout(() => {
-                    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                    const scroller = document.querySelector('[data-mobile-grid-scroll]') as HTMLElement | null;
+                    if (scroller) {
+                      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+                    }
                   }, 100);
                 }
               }}

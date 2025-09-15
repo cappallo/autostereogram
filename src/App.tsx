@@ -662,6 +662,9 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRefDesktop = useRef<HTMLDivElement>(null);
   const gridRefMobile = useRef<HTMLDivElement>(null);
+  const headerStickyRef = useRef<HTMLDivElement>(null);
+  const [mobileHeaderH, setMobileHeaderH] = useState(0);
+  const [mobileFooterH, setMobileFooterH] = useState(0);
   const chatScrollRefDesktop = useRef<HTMLDivElement>(null);
 
   // Sentinels that reliably autoscroll inside shadcn ScrollArea viewports
@@ -702,6 +705,28 @@ export default function App() {
 
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
+
+  // Measure header/footer heights on mobile to size scroll container correctly
+  useEffect(() => {
+    const measure = () => {
+      const h = headerStickyRef.current?.offsetHeight || 0;
+      const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
+      const f = footerEl?.offsetHeight || 0;
+      setMobileHeaderH(h);
+      setMobileFooterH(f);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    const headerEl = headerStickyRef.current;
+    const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
+    if (headerEl) ro.observe(headerEl);
+    if (footerEl) ro.observe(footerEl);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
   // Modification history for backspace functionality
   const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
@@ -2306,6 +2331,36 @@ export default function App() {
     try { localStorage.setItem('bossword-word-pane', showWordPane ? 'true' : 'false'); } catch {}
   }, [showWordPane]);
 
+  // Measure header/footer heights on mobile to size scroll container correctly
+  useEffect(() => {
+    const measure = () => {
+      const h = headerStickyRef.current?.offsetHeight || 0;
+      const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
+      const f = footerEl?.offsetHeight || 0;
+      setMobileHeaderH(h);
+      setMobileFooterH(f);
+    };
+    // measure now and on next tick to catch transitions
+    measure();
+    const raf = requestAnimationFrame(measure);
+    const timer = setTimeout(measure, 250);
+    // observe header + footer for live size changes
+    const ro = new ResizeObserver(measure);
+    const headerEl = headerStickyRef.current;
+    const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
+    if (headerEl) ro.observe(headerEl);
+    if (footerEl) ro.observe(footerEl);
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+    };
+  }, [isMobileChatOpen, showWordPane]);
+
   const solvedPct = useMemo(() => {
     const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
     for (const cell of puzzle?.grid || []) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
@@ -3061,7 +3116,7 @@ export default function App() {
   } else {
     return (
       <div
-        className="min-h-screen bg-gradient-to-b from-background to-muted text-foreground pb-72 md:pb-0"
+        className="lg:min-h-screen lg:h-auto lg:overflow-visible h-[100dvh] overflow-hidden bg-gradient-to-b from-background to-muted text-foreground"
         onTouchStart={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
@@ -3078,7 +3133,10 @@ export default function App() {
           </div>
         )}
         <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
-          {header()}
+          {/* Sticky header on all viewports to keep controls visible on mobile */}
+          <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+            {header()}
+          </div>
 
           {/* Wide screen layout with permanent side panel */}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
@@ -3283,49 +3341,59 @@ export default function App() {
                 </CardContent>
               </Card>
 
-              {/* Player progress bar for mobile - appears above grid when multiple players have contributed */}
-              <div className="lg:hidden">
-                <PlayerProgressBar
-                  contributions={currentPlayerContributions}
-                  gridWidth={gridRefMobile.current?.offsetWidth || 0}
-                  shouldShow={shouldShowProgressBar}
-                />
-              </div>
-
-              {/* Mobile-only grid without Card wrapper */}
-              <div className="lg:hidden flex justify-center relative mb-[20vh]">
-                <div ref={gridRefMobile} tabIndex={0} className="outline-none">
-                  <CrosswordGrid
-                    puzzle={puzzle}
-                    letters={letters}
-                    rebusEntries={rebusEntries}
-                    checkLive={checkLive}
-                    sel={sel}
-                    dir={dir}
-                    roster={roster}
-                    selfId={selfId}
-                    color={color}
-                    name={name}
-                    persistentCursors={persistentCursors}
-                    cellOwners={cellOwners}
-                    colorByPlayer={shouldColorByPlayer}
-                    referencedCells={referencedCells}
-                    activeEmojis={activeEmojis}
-                    cellInks={cellInks}
-                    onSelect={(r, c) => {
-                      // Toggle direction if clicking current selection
-                      if (sel.r === r && sel.c === c) {
-                        toggleDir();
-                        return;
-                      }
-                      smartMove(r, c);
-                    }}
-                    onType={onCellInput}
-                    onLongPress={(r, c, x, y) => {
-                      triggerHapticFeedback('light');
-                      setQuickActionPosition({ r, c, x, y });
-                    }}
+              {/* Mobile-only scrollable grid container sized between header and footer */}
+              <div
+                className="lg:hidden relative overflow-y-auto -mx-4 px-4"
+                data-mobile-grid-scroll
+                style={{
+                  height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px)`,
+                  overscrollBehavior: 'contain',
+                  WebkitOverflowScrolling: 'touch'
+                }}
+              >
+                {/* Player progress bar for mobile (scrolls with grid) */}
+                <div className="pt-2">
+                  <PlayerProgressBar
+                    contributions={currentPlayerContributions}
+                    gridWidth={gridRefMobile.current?.offsetWidth || 0}
+                    shouldShow={shouldShowProgressBar}
                   />
+                </div>
+
+                <div className="flex justify-center relative py-1">
+                  <div ref={gridRefMobile} tabIndex={0} className="outline-none">
+                    <CrosswordGrid
+                      puzzle={puzzle}
+                      letters={letters}
+                      rebusEntries={rebusEntries}
+                      checkLive={checkLive}
+                      sel={sel}
+                      dir={dir}
+                      roster={roster}
+                      selfId={selfId}
+                      color={color}
+                      name={name}
+                      persistentCursors={persistentCursors}
+                      cellOwners={cellOwners}
+                      colorByPlayer={shouldColorByPlayer}
+                      referencedCells={referencedCells}
+                      activeEmojis={activeEmojis}
+                      cellInks={cellInks}
+                      onSelect={(r, c) => {
+                        // Toggle direction if clicking current selection
+                        if (sel.r === r && sel.c === c) {
+                          toggleDir();
+                          return;
+                        }
+                        smartMove(r, c);
+                      }}
+                      onType={onCellInput}
+                      onLongPress={(r, c, x, y) => {
+                        triggerHapticFeedback('light');
+                        setQuickActionPosition({ r, c, x, y });
+                      }}
+                    />
+                  </div>
                 </div>
 
                 {/* Completion Feedback Overlay */}
