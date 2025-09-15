@@ -36,6 +36,7 @@ type Solve = {
   at: number; // epoch ms
   user_id?: string | null;
   name?: string;
+  participants?: Array<{ id: string; name?: string; color?: string | null }>;
 };
 
 function fmtMin(sec: number) { return (sec / 60); }
@@ -53,7 +54,7 @@ async function fetchJSONChecked(url: string) {
 }
 
 export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
-  const [scope, setScope] = useState<"global" | "me">("global");
+  const [scope, setScope] = useState<"global" | "team" | "solo">("global");
   const [allSolves, setAllSolves] = useState<Solve[]>([]);
   const [mySolves, setMySolves] = useState<Solve[]>([]);
   const [selectedSource, setSelectedSource] = useState<string>('all');
@@ -82,7 +83,29 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
     return () => { cancelled = true; };
   }, [open, selfId]);
 
-  const solves = scope === 'global' ? allSolves : mySolves;
+  // Pool of solves based on scope
+  const scopeSolves = useMemo(() => {
+    if (scope === 'global') return allSolves;
+    // Filter mySolves into team vs solo based on participants metadata
+    const withParticipants = (mySolves || []) as Array<Solve & { participants?: Array<{ id: string }> }>;
+    if (scope === 'team') {
+      return withParticipants.filter(s => {
+        const parts = s.participants || [];
+        return parts.length > 1 && parts.some(p => p.id === selfId);
+      });
+    }
+    // solo
+    return withParticipants.filter(s => {
+      const parts = s.participants || [];
+      if (parts.length === 1) return parts[0].id === selfId;
+      // Fallback for older rows without participants info
+      if (!parts.length && s.user_id) return s.user_id === selfId;
+      return false;
+    });
+  }, [scope, allSolves, mySolves, selfId]);
+
+  const solves = scopeSolves;
+  const usableSolves = useMemo(() => solves.filter(s => (s.seconds ?? 0) >= 5), [solves]);
 
   // Source options
   const sourceOptions = useMemo(() => {
@@ -94,7 +117,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
   }, [solves]);
 
   const filtered = useMemo(() => {
-    const bySource = selectedSource === 'all' ? solves : solves.filter(s => s.source === selectedSource);
+    const bySource = selectedSource === 'all' ? usableSolves : usableSolves.filter(s => s.source === selectedSource);
     if (selectedDow === 'all') return bySource;
     const dowNum = Number(selectedDow);
     return bySource.filter(r => {
@@ -102,7 +125,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
       const [Y,M,D] = r.date.split('-').map(Number);
       return new Date(Y, M-1, D).getDay() === dowNum;
     });
-  }, [solves, selectedSource, selectedDow]);
+  }, [usableSolves, selectedSource, selectedDow]);
 
   // Summary stats for current filter
   const summary = useMemo(() => {
@@ -120,7 +143,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
   // By Day of Week (using puzzle date’s DOW)
   const byDow = useMemo(() => {
     const data = new Map<number, { count: number; total: number; best: number }>();
-    for (const r of (selectedSource === 'all' ? solves : solves.filter(s => s.source === selectedSource))) {
+    for (const r of (selectedSource === 'all' ? usableSolves : usableSolves.filter(s => s.source === selectedSource))) {
       if (!r.date) continue;
       const [Y,M,D] = r.date.split('-').map(Number);
       const dow = new Date(Y, M-1, D).getDay();
@@ -132,11 +155,11 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
       const v = data.get(dow) || { count: 0, total: 0, best: Infinity };
       return { dow, label: DOW_LABELS[dow], avgMin: v.count ? fmtMin(v.total / v.count) : 0, bestMin: v.best===Infinity?0:fmtMin(v.best), count: v.count };
     });
-  }, [solves, selectedSource]);
+  }, [usableSolves, selectedSource]);
 
   // By Source
   const bySource = useMemo(() => {
-    const pool = selectedDow === 'all' ? solves : filtered; // if DOW selected, use filtered
+    const pool = selectedDow === 'all' ? usableSolves : filtered; // if DOW selected, use filtered
     const map = new Map<string, { count:number; total:number; best:number }>();
     for (const r of pool) {
       const v = map.get(r.source) || { count: 0, total: 0, best: Infinity };
@@ -150,12 +173,12 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
       bestMin: v.best===Infinity?0:fmtMin(v.best),
       count: v.count
     })).sort((a,b)=>a.label.localeCompare(b.label));
-  }, [solves, filtered, selectedDow]);
+  }, [usableSolves, filtered, selectedDow]);
 
   // Source x DOW matrix (avg minutes)
   const bothMatrix = useMemo(() => {
     const map = new Map<string, Map<number, number[]>>(); // source -> dow -> [secs]
-    for (const r of solves) {
+    for (const r of usableSolves) {
       if (selectedSource !== 'all' && r.source !== selectedSource) continue;
       if (!r.date) continue;
       const [Y,M,D] = r.date.split('-').map(Number);
@@ -180,44 +203,39 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
     });
     const max = Math.max(0, ...rows.flatMap(r => r.cells.map(c => c.avgMin)));
     return { rows, max };
-  }, [solves, selectedSource, selectedDow]);
+  }, [usableSolves, selectedSource, selectedDow]);
 
   // Trend: average minutes per solve-day (by real solved time) with moving averages
   const trendData = useMemo(() => {
-    const pool = solves.filter(r => (selectedSource === 'all' ? true : r.source === selectedSource)).filter(r => {
+    const pool = usableSolves.filter(r => (selectedSource === 'all' ? true : r.source === selectedSource)).filter(r => {
       if (selectedDow === 'all') return true;
       if (!r.date) return false;
       const [Y,M,D] = r.date.split('-').map(Number);
       return new Date(Y, M-1, D).getDay() === Number(selectedDow);
     });
-    const dayMap = new Map<string, number[]>();
-    for (const r of pool) {
-      const d = new Date(r.at || 0);
-      if (isNaN(d.getTime())) continue;
-      const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-      const arr = dayMap.get(key) || [];
-      arr.push(r.seconds || 0);
-      dayMap.set(key, arr);
-    }
-    const out = [...dayMap.entries()].map(([day, arr]) => ({ day, avgMin: fmtMin(arr.reduce((a,b)=>a+b,0)/arr.length), count: arr.length }))
+    // Build per-solve time series ordered by actual solve time
+    const out = pool
+      .map(r => ({
+        day: (() => { const d = new Date(r.at || 0); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })(),
+        avgMin: fmtMin(r.seconds || 0),
+      }))
       .sort((a,b)=> a.day.localeCompare(b.day));
-    // Compute moving averages on avgMin
+
+    // Compute moving averages (trailing) and stretch across full period
     const addMA = (window: number, key: 'ma5' | 'ma25') => {
-      if (out.length < window) return;
+      if (out.length === 0) return;
       let sum = 0;
       for (let i = 0; i < out.length; i++) {
         sum += out[i].avgMin;
         if (i >= window) sum -= out[i - window].avgMin;
-        if (i >= window - 1) {
-          // assign moving average ending at i
-          (out[i] as any)[key] = sum / window;
-        }
+        const denom = Math.min(window, i + 1);
+        (out[i] as any)[key] = sum / denom;
       }
     };
     addMA(5, 'ma5');
     addMA(25, 'ma25');
     return out;
-  }, [solves, selectedSource, selectedDow]);
+  }, [usableSolves, selectedSource, selectedDow]);
 
   const axisTick = { fill: 'var(--color-muted-foreground)', fontSize: 12 } as const;
   const axisStroke = 'var(--color-border)';
@@ -235,9 +253,10 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
         {/* Scope + Filters */}
         <div className="flex flex-col gap-4 items-center">
           <Tabs value={scope} onValueChange={(v)=> setScope(v as any)} className="w-full max-w-3xl">
-            <TabsList className="grid grid-cols-2 w-full">
+            <TabsList className="grid grid-cols-3 w-full">
               <TabsTrigger value="global">Global</TabsTrigger>
-              <TabsTrigger value="me">My Stats</TabsTrigger>
+              <TabsTrigger value="team">Team</TabsTrigger>
+              <TabsTrigger value="solo">Solo</TabsTrigger>
             </TabsList>
           </Tabs>
 
@@ -290,10 +309,10 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
 
         {/* KPI Summary */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-5xl mx-auto mt-4">
-          <Card><CardHeader className="py-3"><CardTitle className="text-xs text-muted-foreground">Solves</CardTitle></CardHeader><CardContent className="text-2xl font-semibold">{summary.count}</CardContent></Card>
-          <Card><CardHeader className="py-3"><CardTitle className="text-xs text-muted-foreground">Avg Time</CardTitle></CardHeader><CardContent className="text-2xl font-semibold">{round1(fmtMin(summary.avg))} min</CardContent></Card>
-          <Card><CardHeader className="py-3"><CardTitle className="text-xs text-muted-foreground">Median</CardTitle></CardHeader><CardContent className="text-2xl font-semibold">{round1(fmtMin(summary.med))} min</CardContent></Card>
-          <Card><CardHeader className="py-3"><CardTitle className="text-xs text-muted-foreground">Best</CardTitle></CardHeader><CardContent className="text-2xl font-semibold">{round1(fmtMin(summary.best))} min</CardContent></Card>
+          <Card className="py-2 gap-1"><CardHeader className="px-3 py-1"><CardTitle className="text-xs text-muted-foreground">Solves</CardTitle></CardHeader><CardContent className="px-3 py-1 text-2xl font-semibold">{summary.count}</CardContent></Card>
+          <Card className="py-2 gap-1"><CardHeader className="px-3 py-1"><CardTitle className="text-xs text-muted-foreground">Avg Time</CardTitle></CardHeader><CardContent className="px-3 py-1 text-2xl font-semibold">{round1(fmtMin(summary.avg))} min</CardContent></Card>
+          <Card className="py-2 gap-1"><CardHeader className="px-3 py-1"><CardTitle className="text-xs text-muted-foreground">Median</CardTitle></CardHeader><CardContent className="px-3 py-1 text-2xl font-semibold">{round1(fmtMin(summary.med))} min</CardContent></Card>
+          <Card className="py-2 gap-1"><CardHeader className="px-3 py-1"><CardTitle className="text-xs text-muted-foreground">Best</CardTitle></CardHeader><CardContent className="px-3 py-1 text-2xl font-semibold">{round1(fmtMin(summary.best))} min</CardContent></Card>
         </div>
 
         {/* Charts / Views */}
@@ -302,12 +321,12 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <Card>
                 <CardHeader><CardTitle className="text-base">Average by Day</CardTitle></CardHeader>
-                <CardContent className="h-64">
+                <CardContent className="h-64 px-0">
                   <ResponsiveContainer width="100%" height="100%">
-                    <RBarChart data={byDow} margin={{ left: 8, right: 8, top: 8, bottom: 8 }}>
+                    <RBarChart data={byDow} margin={{ left: 12, right: 12, top: 8, bottom: 8 }}>
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} />
-                      <YAxis tick={axisTick} stroke={axisStroke} unit="m" />
+                      <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
                       <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Avg']} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
                       <Bar dataKey="avgMin" name="Avg" fill={barFill1} radius={[6,6,0,0]} />
                     </RBarChart>
@@ -316,12 +335,12 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
               </Card>
               <Card>
                 <CardHeader><CardTitle className="text-base">Best by Day</CardTitle></CardHeader>
-                <CardContent className="h-64">
+                <CardContent className="h-64 px-0">
                   <ResponsiveContainer width="100%" height="100%">
-                    <RBarChart data={byDow} margin={{ left: 8, right: 8, top: 8, bottom: 8 }}>
+                    <RBarChart data={byDow} margin={{ left: 12, right: 12, top: 8, bottom: 8 }}>
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} />
-                      <YAxis tick={axisTick} stroke={axisStroke} unit="m" />
+                      <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
                       <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Best']} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
                       <Bar dataKey="bestMin" name="Best" fill={barFill2} radius={[6,6,0,0]} />
                     </RBarChart>
@@ -335,12 +354,12 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
             <div className="grid grid-cols-1 gap-6">
               <Card>
                 <CardHeader><CardTitle className="text-base">Average by Source {selectedDow !== 'all' ? `(DOW: ${DOW_LABELS[Number(selectedDow)]})` : ''}</CardTitle></CardHeader>
-                <CardContent className="h-80">
+                <CardContent className="h-80 px-0">
                   <ResponsiveContainer width="100%" height="100%">
-                    <RBarChart data={bySource} margin={{ left: 8, right: 8, top: 8, bottom: 40 }}>
+                    <RBarChart data={bySource} margin={{ left: 12, right: 12, top: 8, bottom: 40 }}>
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} interval={0} angle={-20} textAnchor="end" height={60} />
-                      <YAxis tick={axisTick} stroke={axisStroke} unit="m" />
+                      <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
                       <Tooltip formatter={(v, k)=>[`${round1(Number(v))} min`, k as string]} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
                       <Legend />
                       <Bar dataKey="avgMin" name="Avg" fill={barFill1} radius={[6,6,0,0]} />
@@ -398,23 +417,23 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
               <CardHeader>
                 <CardTitle className="text-base">Trend: Avg Solve Time over Solve Date {(selectedSource!=='all' || selectedDow!=='all') ? `(${selectedSource==='all' ? 'All Sources' : (PUZZLE_SOURCES.find(ps=>ps.value===selectedSource)?.label || selectedSource)} · ${selectedDow==='all' ? 'All Days' : DOW_LABELS[Number(selectedDow)]})` : '(All Sources · All Days)'}</CardTitle>
               </CardHeader>
-              <CardContent className="h-72">
+              <CardContent className="h-72 px-0">
                 {trendData.length === 0 ? (
                   <div className="text-center text-muted-foreground py-12">No trend data for current selection.</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={trendData} margin={{ left: 8, right: 8, top: 8, bottom: 8 }}>
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
-                      <XAxis dataKey="day" tick={axisTick} stroke={axisStroke} />
-                      <YAxis tick={axisTick} stroke={axisStroke} unit="m" />
-                      <Tooltip formatter={(v, n)=>[`${round1(Number(v))} min`, n as string]} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
+                      <XAxis dataKey="day" tick={axisTick} stroke={axisStroke} tickFormatter={(d: string) => d?.slice(5)} padding={{ left: 8, right: 8 }} />
+                      <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
+                      <Tooltip formatter={(v, n)=>[`${round1(Number(v))} min`, (n as string)]} labelFormatter={(l)=> `Date: ${String(l).slice(5)}`} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
                       <Legend />
-                      <Line type="monotone" dataKey="avgMin" name="Daily Avg" stroke={lineStroke1} strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="avgMin" name="Per-solve time" stroke={lineStroke1} strokeWidth={2} dot={false} />
                       {trendData.length >= 5 && (
-                        <Line type="monotone" dataKey="ma5" name="5-pt MA" stroke={'var(--color-chart-3)'} strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="ma5" name="5-solve moving avg" stroke={'var(--color-chart-3)'} strokeDasharray="6 4" strokeWidth={2} dot={false} />
                       )}
                       {trendData.length >= 25 && (
-                        <Line type="monotone" dataKey="ma25" name="25-pt MA" stroke={'var(--color-chart-5)'} strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="ma25" name="25-solve moving avg" stroke={'var(--color-chart-5)'} strokeDasharray="2 6" strokeWidth={2} dot={false} />
                       )}
                     </LineChart>
                   </ResponsiveContainer>

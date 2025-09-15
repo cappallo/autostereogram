@@ -4331,7 +4331,7 @@ export default function App() {
                     role="menuitem"
                   >
                     <BarChart3 className="size-4 mr-2" />
-                    Global stats
+                    Stats
                   </button>
                   <button
                     className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
