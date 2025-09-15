@@ -12,6 +12,7 @@ type PuzzleProgressData = {
   currentUserCollaborated: boolean;
   otherUsersSolved: boolean;
   otherUsersPartial: boolean;
+  solvesCount?: number;
 };
 
 // Helper function to format solve time
@@ -282,6 +283,7 @@ export function CalendarMini({
 
           // Get puzzle progress data for this date
           const progressData = d ? puzzleProgressData[dateStr] : null;
+          const solvesCount = progressData?.solvesCount || 0;
 
           // Determine what to display based on the new requirements
           let cellContent = '';
@@ -402,8 +404,11 @@ export function CalendarMini({
                     )
                   )}
 
-                  {showCooperationIcon && (
-                    <CooperationIcon className="w-2 h-2 mt-0.5" />
+                  {(showCooperationIcon || solvesCount > 1) && (
+                    <div className="mt-0.5 flex items-center gap-0.5">
+                      {showCooperationIcon && (<CooperationIcon className="w-2 h-2" />)}
+                      {solvesCount > 1 && (<span className="text-[8px] leading-none">{solvesCount}</span>)}
+                    </div>
                   )}
                 </div>
               </div>

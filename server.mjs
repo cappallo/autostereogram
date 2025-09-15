@@ -1324,7 +1324,8 @@ async function getPuzzleProgress(req, res, query) {
                 currentUserTime: null,
                 currentUserCollaborated: false,
                 otherUsersSolved: false,
-                otherUsersPartial: false
+                otherUsersPartial: false,
+                solvesCount: 0
             };
 
             // Check solves table for this puzzle
@@ -1333,6 +1334,9 @@ async function getPuzzleProgress(req, res, query) {
                 FROM solves 
                 WHERE source = ? AND date = ?
             `).all(source, date);
+
+            // Count unique solves for the day/source
+            progressData[date].solvesCount = (solveRows || []).length;
 
             let currentUserInSolve = false;
             let otherUsersInSolve = false;
