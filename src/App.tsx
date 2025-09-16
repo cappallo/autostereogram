@@ -2359,7 +2359,7 @@ export default function App() {
       window.removeEventListener('resize', measure);
       window.removeEventListener('orientationchange', measure);
     };
-  }, [isMobileChatOpen, showWordPane]);
+  }, [isMobileChatOpen, showWordPane, shouldShowProgressBar]);
 
   const solvedPct = useMemo(() => {
     const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
@@ -3132,12 +3132,24 @@ export default function App() {
             </div>
           </div>
         )}
-        <div className="mx-auto max-w-7xl p-4 sm:p-6 pt-4">
-          {/* Sticky header on all viewports to keep controls visible on mobile */}
-          <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        {/* Sticky full-width header */}
+        <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background border-b shadow-[0_3px_8px_rgba(0,0,0,0.10)]">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 pt-4">
             {header()}
+            {/* Mobile progress bar lives inside header to avoid clipping */}
+            {shouldShowProgressBar && (
+              <div className="lg:hidden pt-2 pb-2">
+                <PlayerProgressBar
+                  contributions={currentPlayerContributions}
+                  gridWidth={(gridRefMobile.current?.offsetWidth || (typeof window !== 'undefined' ? (puzzle ? (Math.floor(Math.min(window.innerWidth - 8, 600) / puzzle.cols) * puzzle.cols) : Math.min(window.innerWidth - 8, 600)) : 0))}
+                  shouldShow={true}
+                />
+              </div>
+            )}
           </div>
+        </div>
 
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 pb-4 sm:pb-6">
           {/* Wide screen layout with permanent side panel */}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr,400px] lg:grid-cols-[1fr,360px]">
             {/* Main crossword area */}
@@ -3343,23 +3355,14 @@ export default function App() {
 
               {/* Mobile-only scrollable grid container sized between header and footer */}
               <div
-                className="lg:hidden relative overflow-y-auto -mx-4 px-4"
+                className="lg:hidden relative overflow-y-auto -mx-4 px-4 pb-1 bg-background"
                 data-mobile-grid-scroll
                 style={{
-                  height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px)`,
+                  height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px - 8px)`,
                   overscrollBehavior: 'contain',
                   WebkitOverflowScrolling: 'touch'
                 }}
               >
-                {/* Player progress bar for mobile (scrolls with grid) */}
-                <div className="pt-2">
-                  <PlayerProgressBar
-                    contributions={currentPlayerContributions}
-                    gridWidth={gridRefMobile.current?.offsetWidth || 0}
-                    shouldShow={shouldShowProgressBar}
-                  />
-                </div>
-
                 <div className="flex justify-center relative py-1">
                   <div ref={gridRefMobile} tabIndex={0} className="outline-none">
                     <CrosswordGrid

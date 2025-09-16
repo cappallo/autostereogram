@@ -220,7 +220,7 @@ export function MobileKeyboard({
   };
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40" data-keyboard-container>
+    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-background border-t shadow-[0_-2px_6px_rgba(0,0,0,0.08)]" data-keyboard-container>
       {/* Chat section - shows above everything when open */}
       {isMobileChatOpen && (
         <div className="bg-background border-t px-3 py-3">
