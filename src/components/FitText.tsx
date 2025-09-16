@@ -7,6 +7,7 @@ interface FitTextProps extends React.HTMLAttributes<HTMLDivElement> {
   max?: number;           // max font size in px
   lineHeight?: number;    // unitless line-height multiplier
   mode?: FitMode;         // single-line shrinks to one line; multi-line shrinks to fit height
+  maxLines?: number;      // optional hard cap on number of lines (multi-line only)
   deps?: React.DependencyList; // optional dependencies to trigger re-measure
   children: React.ReactNode;
 }
@@ -16,6 +17,7 @@ export function FitText({
   max = 24,
   lineHeight = 1.3,
   mode = 'multi-line',
+  maxLines,
   deps = [],
   style,
   className,
@@ -52,8 +54,14 @@ export function FitText({
       // Force a reflow by reading scroll dims
       const sW = content.scrollWidth;
       const sH = content.scrollHeight;
-      // In multi-line mode, we primarily care that height fits; still make sure width isn't wider than container
+      // In multi-line mode, either fit to container height or respect maxLines if provided
       if (mode === 'multi-line') {
+        if (typeof maxLines === 'number' && isFinite(maxLines) && maxLines > 0) {
+          const linePx = size * lineHeight;
+          // Compute number of lines, guard small rounding mismatches
+          const lines = Math.ceil((sH + 0.5) / linePx);
+          return lines <= maxLines && sW <= cW;
+        }
         return sH <= cH && sW <= cW;
       } else {
         // single-line must fit horizontally and vertically
@@ -97,7 +105,7 @@ export function FitText({
     const id = requestAnimationFrame(measureAndFit);
     return () => cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memoChildren, min, max, lineHeight, mode, ...(deps || [])]);
+  }, [memoChildren, min, max, lineHeight, mode, maxLines, ...(deps || [])]);
 
   // Recompute on container resize
   useEffect(() => {
@@ -110,7 +118,7 @@ export function FitText({
     ro.observe(container);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [min, max, lineHeight, mode]);
+  }, [min, max, lineHeight, mode, maxLines]);
 
   return (
     <div
