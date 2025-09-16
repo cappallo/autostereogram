@@ -54,6 +54,9 @@ interface MobileKeyboardProps {
   cellInks?: Record<string, InkType>;
   color?: string;
   onSelectCell?: (r: number, c: number) => void;
+  // Follow/attach controls (optional)
+  attachedToUserId?: string | null;
+  onToggleAttach?: (userId: string) => void;
 }
 
 function ChatInput({ onSend }: { onSend: (text: string) => void }) {
@@ -123,7 +126,9 @@ export function MobileKeyboard({
   cellOwners,
   cellInks,
   color,
-  onSelectCell
+  onSelectCell,
+  attachedToUserId,
+  onToggleAttach
 }: MobileKeyboardProps) {
   const keys = [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -292,15 +297,24 @@ export function MobileKeyboard({
               {roster.map((u, index) => (
                 <span
                   key={`${u.id}-${index}`}
-                  className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs text-white font-medium shadow-sm",
+                    u.id !== selfId && "cursor-pointer",
+                    attachedToUserId === u.id && u.id !== selfId && "ring-2 ring-white/80"
+                  )}
                   style={{ backgroundColor: u.color }}
+                  title={u.id !== selfId ? (attachedToUserId === u.id ? "Detach from this cursor" : "Attach to this cursor") : undefined}
+                  onClick={() => { if (u.id !== selfId) onToggleAttach?.(u.id); }}
                 >
                   <Avatar className="h-3 w-3">
                     <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color, fontSize: '8px' }}>
                       {initials(u.id === selfId ? name : (nameBook[u.id] || u.name))}
                     </AvatarFallback>
                   </Avatar>
-                  <span className="select-none">{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
+                  <span className="select-none">
+                    {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                    {attachedToUserId === u.id && u.id !== selfId ? " • following" : ""}
+                  </span>
                 </span>
               ))}
               {roster.length === 0 && <p className="text-xs text-muted-foreground">Nobody here but you—share the link!</p>}

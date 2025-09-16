@@ -537,6 +537,8 @@ export default function App() {
   const [rebusInputValue, setRebusInputValue] = useState("");
   const [sel, setSel] = useState({ r: 0, c: 0 });
   const [dir, setDir] = useState<Dir>("across");
+  // Follow/attach to another user's cursor (null = not following)
+  const [attachedToUserId, setAttachedToUserId] = useState<string | null>(null);
 
   // localStorage persistence functions
   const saveStateToLocalStorage = useCallback((
@@ -1063,7 +1065,38 @@ export default function App() {
     const cursorData = { r: msg.r, c: msg.c, dir: msg.dir, ts: Date.now() };
     setRoster(prev => prev.map(u => u.id === msg.from ? { ...u, cursor: { r: msg.r, c: msg.c, dir: msg.dir } } : u));
     setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
-  }, []);
+
+    // If we are attached to this user's cursor, mirror their position and direction
+    if (attachedToUserId && msg.from === attachedToUserId) {
+      const d = msg.dir;
+      // Update our own cursor locally
+      setSel({ r: msg.r, c: msg.c });
+      setDir(prev => (prev !== d ? d : prev));
+      // Broadcast our cursor so others see us move as well
+      try {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const payload: Record<string, unknown> = { type: "cursor", from: selfId, r: msg.r, c: msg.c, dir: d, room };
+          ws.send(JSON.stringify(payload));
+        }
+      } catch { /* no-op */ }
+      setPersistentCursors(prev => ({ ...prev, [selfId]: { r: msg.r, c: msg.c, dir: d, ts: Date.now() } }));
+      // Optionally persist cursor state
+      try {
+        const pk = (currentPuzzleSource && currentPuzzleDate)
+          ? `${currentPuzzleSource}-${currentPuzzleDate}`
+          : (puzzle?.source && puzzle?.publishDate) ? `${puzzle.source}-${puzzle.publishDate}` : null;
+        saveStateToLocalStorage({ r: msg.r, c: msg.c }, d, visitedRef.current, dirtyCluesRef.current, room, { puzzleKey: pk, epoch: epochRef.current });
+      } catch { /* no-op */ }
+    }
+  }, [attachedToUserId, selfId, currentPuzzleSource, currentPuzzleDate, puzzle, saveStateToLocalStorage, room]);
+
+  // Auto-detach if the followed user leaves the roster
+  useEffect(() => {
+    if (attachedToUserId && !roster.some(u => u.id === attachedToUserId)) {
+      setAttachedToUserId(null);
+    }
+  }, [roster, attachedToUserId]);
 
   const handleChat = useCallback((msg: WSIncoming & { type: 'chat' }) => {
     const m = msg;
@@ -1601,6 +1634,38 @@ export default function App() {
 
     console.log(`mode= ${navMode}   visitedRef=${visitedRef.current}   prevClueId=${prevClueId}   nextClueId=${nextClueId}`);
   }, [dir, selfId, send, setPersistentCursors, puzzle, navMode, sel, temporaryPencil, saveStateToLocalStorage, room, currentPuzzleSource, currentPuzzleDate]);
+
+  // Toggle attaching to a user's cursor. If attaching, jump to their last known position immediately.
+  const toggleAttachToUser = useCallback((userId: string) => {
+    setAttachedToUserId(prev => {
+      const next = prev === userId ? null : userId;
+      if (next) {
+        // Try to jump immediately to their current cursor (live roster first, then persistent)
+        const live = rosterRef.current.find(u => u.id === userId);
+        const cur = live?.cursor || persistentCursors[userId];
+        if (cur) {
+          const d = cur.dir;
+          setSel({ r: cur.r, c: cur.c });
+          setDir(prevDir => (prevDir !== d ? d : prevDir));
+          try {
+            const ws = wsRef.current;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              const payload: Record<string, unknown> = { type: "cursor", from: selfId, r: cur.r, c: cur.c, dir: d, room: roomRef.current };
+              ws.send(JSON.stringify(payload));
+            }
+          } catch { /* no-op */ }
+          setPersistentCursors(prevPC => ({ ...prevPC, [selfId]: { r: cur.r, c: cur.c, dir: d, ts: Date.now() } }));
+          try {
+            const pk = (currentPuzzleSource && currentPuzzleDate)
+              ? `${currentPuzzleSource}-${currentPuzzleDate}`
+              : (puzzleRef.current?.source && puzzleRef.current?.publishDate) ? `${puzzleRef.current.source}-${puzzleRef.current.publishDate}` : null;
+            saveStateToLocalStorage({ r: cur.r, c: cur.c }, d, visitedRef.current, dirtyCluesRef.current, roomRef.current, { puzzleKey: pk, epoch: epochRef.current });
+          } catch { /* no-op */ }
+        }
+      }
+      return next;
+    });
+  }, [persistentCursors, saveStateToLocalStorage, selfId, currentPuzzleSource, currentPuzzleDate]);
 
   const goBackDirty = useCallback((eraseAfterMove = false) => {
     console.log("gobackdirty, visited was:", visitedRef.current);
@@ -3547,8 +3612,14 @@ export default function App() {
                   {roster.map((u, index) => (
                     <span
                       key={`${u.id}-${index}`}
-                      className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm text-white font-medium shadow-sm"
+                      className={clsx(
+                        "inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm text-white font-medium shadow-sm",
+                        u.id !== selfId && "cursor-pointer",
+                        attachedToUserId === u.id && u.id !== selfId && "ring-2 ring-white/80"
+                      )}
                       style={{ backgroundColor: u.color }}
+                      title={u.id !== selfId ? (attachedToUserId === u.id ? "Detach from this cursor" : "Attach to this cursor") : undefined}
+                      onClick={() => { if (u.id !== selfId) toggleAttachToUser(u.id); }}
                     >
                       <Avatar className="h-5 w-5">
                         <AvatarFallback className="text-white text-xs" style={{ backgroundColor: u.color }}>
@@ -3556,7 +3627,10 @@ export default function App() {
 
                         </AvatarFallback>
                       </Avatar>
-                      <span className="select-none">{u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}</span>
+                      <span className="select-none">
+                        {u.id === selfId ? name : u.name}{u.id === selfId ? " (you)" : ""}
+                        {attachedToUserId === u.id && u.id !== selfId ? " • following" : ""}
+                      </span>
                     </span>
                   ))}
                   {roster.length === 0 && <p className="text-sm text-muted-foreground">Nobody here but you—share the link!</p>}
@@ -3619,6 +3693,8 @@ export default function App() {
           cellOwners={cellOwners}
           cellInks={cellInks}
           color={color}
+          attachedToUserId={attachedToUserId}
+          onToggleAttach={toggleAttachToUser}
           onSelectCell={(r: number, c: number) => {
             cancelDirtyResume();
             if (sel.r === r && sel.c === c) {
