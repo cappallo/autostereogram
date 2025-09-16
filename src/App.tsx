@@ -195,12 +195,25 @@ type WSIncoming =
 
 
 function numberGrid(grid: Cell[], rows: number, cols: number): Cell[] {
-  let count = 0; const g = grid.map((cell) => ({ ...cell }));
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const i = idx(r, c, cols), cell = g[i]; if (cell.block) continue;
-    const startsAcross = c === 0 || g[idx(r, c - 1, cols)].block;
-    const startsDown = r === 0 || g[idx(r - 1, c, cols)].block;
-    if (startsAcross || startsDown) { count += 1; g[i].num = count; }
+  // Number only starts of words that are at least length 2 in their direction.
+  let count = 0;
+  const g = grid.map((cell) => ({ ...cell }));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = idx(r, c, cols);
+      const cell = g[i];
+      if (cell.block) continue;
+
+      const needsAcross = c === 0 || g[idx(r, c - 1, cols)].block;
+      const hasAcross = c < cols - 1 && !g[idx(r, c + 1, cols)].block;
+      const needsDown = r === 0 || g[idx(r - 1, c, cols)].block;
+      const hasDown = r < rows - 1 && !g[idx(r + 1, c, cols)].block;
+
+      if ((needsAcross && hasAcross) || (needsDown && hasDown)) {
+        count += 1;
+        g[i].num = count;
+      }
+    }
   }
   return g;
 }

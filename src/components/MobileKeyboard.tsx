@@ -370,7 +370,7 @@ export function MobileKeyboard({
             <div className="flex-1 min-w-0">
               <FitText
                 className="h-14 w-full select-none py-1"
-                min={9}
+                min={12}
                 max={18}
                 lineHeight={1.3}
                 mode="multi-line"

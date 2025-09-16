@@ -26,6 +26,8 @@ export function FitText({
 }: FitTextProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  // Hidden measurement node to size with a safety buffer (" something")
+  const measureRef = useRef<HTMLDivElement | null>(null);
   const [fontSize, setFontSize] = useState(max);
 
   // Ensure memoized children do not trigger layout thrash more than needed
@@ -35,7 +37,8 @@ export function FitText({
   const measureAndFit = () => {
     const container = containerRef.current;
     const content = contentRef.current;
-    if (!container || !content) return;
+    const measurer = measureRef.current;
+    if (!container || !content || !measurer) return;
 
     // Guard: container size must be available
     const cW = container.clientWidth;
@@ -45,15 +48,20 @@ export function FitText({
     let lo = min;
     let hi = max;
 
-    // Apply white-space depending on mode
-    content.style.whiteSpace = mode === 'single-line' ? 'nowrap' : 'normal';
-    content.style.lineHeight = String(lineHeight);
+    // Prepare measurer with the buffered text
+    const baseText = content.innerText || content.textContent || '';
+    const bufferedText = baseText ? baseText + ' something' : ' something';
+    measurer.textContent = bufferedText;
+    // Apply white-space depending on mode for measurement
+    measurer.style.whiteSpace = mode === 'single-line' ? 'nowrap' : 'normal';
+    measurer.style.lineHeight = String(lineHeight);
 
     const fits = (size: number) => {
-      content.style.fontSize = `${size}px`;
+      // Set size on measurer only; visible content stays original children
+      measurer.style.fontSize = `${size}px`;
       // Force a reflow by reading scroll dims
-      const sW = content.scrollWidth;
-      const sH = content.scrollHeight;
+      const sW = measurer.scrollWidth;
+      const sH = measurer.scrollHeight;
       // In multi-line mode, either fit to container height or respect maxLines if provided
       if (mode === 'multi-line') {
         if (typeof maxLines === 'number' && isFinite(maxLines) && maxLines > 0) {
@@ -134,9 +142,29 @@ export function FitText({
       }}
       {...rest}
     >
+      {/* Hidden measurer used only for sizing with a safety buffer */}
+      <div
+        ref={measureRef}
+        aria-hidden
+        style={{
+          position: 'absolute',
+          visibility: 'hidden',
+          pointerEvents: 'none',
+          width: '100%',
+          height: 'auto',
+          left: 0,
+          top: 0,
+        }}
+      />
       <div
         ref={contentRef}
-        style={{ fontSize, lineHeight, width: '100%', height: 'auto' }}
+        style={{
+          fontSize,
+          lineHeight,
+          width: '100%',
+          height: 'auto',
+          whiteSpace: mode === 'single-line' ? 'nowrap' : 'normal',
+        }}
         data-fit-fontsize={fontSize}
       >
         {memoChildren}
