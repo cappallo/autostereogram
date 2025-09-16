@@ -3225,7 +3225,7 @@ export default function App() {
           </div>
         )}
         {/* Sticky full-width header */}
-        <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background border-b shadow-[0_6px_16px_rgba(0,0,0,0.25)]">
+        <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background border-b">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 pt-4">
             {header()}
             {/* Mobile progress bar lives inside header to avoid clipping */}
@@ -3247,7 +3247,7 @@ export default function App() {
             {/* Main crossword area */}
             <div className="flex flex-col">
               {/* Sticky clue header - full width, hidden on mobile */}
-              <div className="hidden lg:flex flex-col gap-2 h-52 flex-shrink-0 sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b shadow-sm px-6 py-4">
+              <div className="hidden lg:flex flex-col gap-2 h-52 flex-shrink-0 sticky top-0 z-20 bg-background border-b px-6 py-4">
                 {/* Top row: Navigation buttons and clue label */}
                 <div className="flex items-center gap-4 flex-shrink-0">
                   <TooltipProvider>

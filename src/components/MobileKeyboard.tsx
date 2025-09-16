@@ -225,10 +225,10 @@ export function MobileKeyboard({
   };
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-background border-t shadow-[0_-8px_20px_rgba(0,0,0,0.25)]" data-keyboard-container>
+    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-background border-t" data-keyboard-container>
       {/* Chat section - shows above everything when open */}
       {isMobileChatOpen && (
-        <div className="bg-background border-t px-3 py-3">
+        <div className="bg-background px-3 py-3">
           {/* Chat messages */}
           <ScrollArea className="rounded-md border bg-card p-3 max-h-64 mb-3 overflow-auto">
             <div className="space-y-3">
@@ -251,7 +251,7 @@ export function MobileKeyboard({
       )}
 
       {/* Players row with chat toggle button and pencil button */}
-      <div className="bg-background border-t px-4 py-2">
+      <div className={cn("bg-background px-4 py-2", isMobileChatOpen && "border-t")}> 
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             {/* Chat toggle button */}
@@ -364,7 +364,7 @@ export function MobileKeyboard({
       {/* Clue panel above keyboard */}
       {clue && (
         <div className={cn(
-          "bg-background border-t border-b px-4",
+          "bg-background border-t px-4",
           showWordPane ? "pt-0 pb-1" : "py-1"
         )}>
           <div className="flex items-center gap-3">
