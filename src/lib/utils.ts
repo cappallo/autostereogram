@@ -361,8 +361,9 @@ function renderBasicMarkdown(text: string): React.ReactNode {
   if (!text) return text;
 
   // Split text by markdown patterns while preserving the delimiters
-  // Use stricter patterns to match proper markdown formatting
-  const parts = text.split(/(\*\*[^*\s][^*]*?[^*\s]\*\*|\b\*[^*\s][^*]*?[^*\s]\*\b|\b_[^_\s][^_]*?[^_\s]_\b)/g);
+  // Allow multi-line content and avoid over-constraining with word boundaries.
+  // Groups: **bold**, *italic*, _italic_
+  const parts = text.split(/(\*\*[^*\s][\s\S]*?[^*\s]\*\*|\*[^*\s][\s\S]*?[^*\s]\*|_[^_\s][\s\S]*?[^_\s]_)/g);
 
   return parts.map((part, index) => {
     // Bold: **text** (must have non-space content)

@@ -5184,13 +5184,21 @@ function validatePuzHeader(bytes: Uint8Array, dv: DataView, dec: TextDecoder) {
   return { cols, rows, nClues };
 }
 
-function readPuzStrings(bytes: Uint8Array, dec: TextDecoder, startOffset: number, nClues: number) {
+function readPuzStrings(bytes: Uint8Array, decLatin1: TextDecoder, startOffset: number, nClues: number) {
   let off = startOffset;
 
   const readCString = (): string => {
     let end = off;
     while (end < bytes.length && bytes[end] !== 0x00) end++;
-    const s = dec.decode(bytes.subarray(off, end));
+    const raw = bytes.subarray(off, end);
+    // Try UTF-8 first (many modern .puz use UTF-8 in practice); fallback to latin1
+    let s: string;
+    try {
+      // fatal=true throws on invalid sequences (classic latin1 bytes)
+      s = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+    } catch {
+      s = decLatin1.decode(raw);
+    }
     off = end + 1; // consume NUL
     return s;
   };
@@ -5205,7 +5213,7 @@ function readPuzStrings(bytes: Uint8Array, dec: TextDecoder, startOffset: number
   return { title, author, copyright, clueStrings, offset: off, readCString };
 }
 
-function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, startOffset: number, boardLen: number) {
+function parseExtraSections(bytes: Uint8Array, dv: DataView, decLatin1: TextDecoder, startOffset: number, boardLen: number) {
   let off = startOffset;
   type RebusTable = Record<number, string>;
   let rebusIndexBoard: Uint8Array | null = null;
@@ -5215,7 +5223,7 @@ function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, s
   const likelyTag = (s: string) => /^[A-Z]{4}$/.test(s);
 
   while (off + 8 <= bytes.length) {
-    const tag = dec.decode(bytes.subarray(off, off + 4));
+    const tag = decLatin1.decode(bytes.subarray(off, off + 4));
     if (!likelyTag(tag)) break;
     off += 4;
 
@@ -5232,7 +5240,13 @@ function parseExtraSections(bytes: Uint8Array, dv: DataView, dec: TextDecoder, s
     if (tag === "GRBS" && data.length === boardLen) {
       rebusIndexBoard = new Uint8Array(data);
     } else if (tag === "RTBL") {
-      const s = dec.decode(data);
+      // RTBL is nominally ASCII, but allow UTF-8 fallback
+      let s: string;
+      try {
+        s = new TextDecoder('utf-8', { fatal: true }).decode(data);
+      } catch {
+        s = decLatin1.decode(data);
+      }
       const parts = s.split(";").map((p) => p.trim()).filter(Boolean);
       for (const part of parts) {
         const [kRaw, val] = part.split(":");
@@ -5336,7 +5350,7 @@ function buildClueMap(numbered: Cell[], rows: number, cols: number, clueStrings:
 function parsePuz(buf: ArrayBuffer): Puzzle {
   const bytes = new Uint8Array(buf);
   const dv = new DataView(buf);
-  const dec = new TextDecoder("latin1");
+  const decLatin1 = new TextDecoder("latin1");
 
   // Helper for checking extra sections
   const looksLikeExtraAt = (off: number) => {
@@ -5351,16 +5365,16 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   };
 
   // Validate header and get dimensions
-  const { cols, rows, nClues } = validatePuzHeader(bytes, dv, dec);
+  const { cols, rows, nClues } = validatePuzHeader(bytes, dv, decLatin1);
   const boardLen = rows * cols;
 
   // Read solution board
   let off = 0x34;
-  const solStr = dec.decode(bytes.subarray(off, off + boardLen));
+  const solStr = decLatin1.decode(bytes.subarray(off, off + boardLen));
   off += boardLen * 2; // skip solution and state boards
 
   // Read strings
-  const { title, author, copyright, clueStrings, offset: newOffset, readCString } = readPuzStrings(bytes, dec, off, nClues);
+  const { title, author, copyright, clueStrings, offset: newOffset, readCString } = readPuzStrings(bytes, decLatin1, off, nClues);
   off = newOffset;
 
   // Handle notes
@@ -5384,7 +5398,7 @@ function parsePuz(buf: ArrayBuffer): Puzzle {
   const numbered = numberGrid(grid, rows, cols);
 
   // Parse extra sections
-  const { rebusIndexBoard, rebusTable, gext } = parseExtraSections(bytes, dv, dec, off, boardLen);
+  const { rebusIndexBoard, rebusTable, gext } = parseExtraSections(bytes, dv, decLatin1, off, boardLen);
 
   // Apply circles and rebus
   const circleMap = applyCirclesAndRebus(numbered, rebusIndexBoard, rebusTable, gext, cols, boardLen);
