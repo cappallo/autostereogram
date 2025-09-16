@@ -330,6 +330,12 @@ if (!fs.existsSync(CACHE_DIR)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
 }
 
+// Create uploads directory (for UP source)
+const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
 // Schema
 db.exec(`
 CREATE TABLE IF NOT EXISTS rooms (
@@ -1289,6 +1295,12 @@ const sendBytes = (res, bufLike) => {
     const buf = bufLike instanceof ArrayBuffer ? Buffer.from(bufLike) : bufLike;
     send(res, 200, { 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length }, buf);
 };
+const readBinary = (req) => new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+});
 const readBody = (req) =>
     new Promise((resolve, reject) => {
         let b = '';
@@ -1325,6 +1337,30 @@ async function postDownloadPuzzle(req, res, query) {
     if (!body) return sendJSON(res, 400, { error: 'Invalid request body' });
     const { source, date } = body;
 
+    const src = String(source || '').toLowerCase();
+    // Special handling for Uploads (UP) source: read from ./uploads instead of xword-dl
+    if (src === 'up' || src === 'upload' || src === 'uploads') {
+        try {
+            // First, serve from cache if present
+            const cached = getCachedPuzzle('up', date);
+            if (cached) {
+                logger.info('cache', `Serving cached uploaded puzzle: up ${date}`);
+                return sendBytes(res, cached);
+            }
+
+            const fileBuf = findUploadedPuzzleByDate(date);
+            if (!fileBuf) {
+                return sendJSON(res, 404, { error: `No uploaded puzzle found for date ${date}` });
+            }
+            // Cache for future
+            cachePuzzle('up', date, fileBuf);
+            try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch {}
+            return sendBytes(res, fileBuf);
+        } catch (e) {
+            return sendJSON(res, 500, { error: String(e?.message || e) });
+        }
+    }
+
     const cached = getCachedPuzzle(source, date);
     if (cached) {
         logger.info('cache', `Serving cached puzzle: ${source} ${date}`);
@@ -1341,6 +1377,76 @@ async function postDownloadPuzzle(req, res, query) {
                 .run(randomUUID(), String(source), String(date), Date.now());
         } catch { }
         return sendJSON(res, 500, { error: downloadError.message });
+    }
+}
+
+// Helper: normalize YYYY,MM,DD to YYYY-MM-DD
+function normalizeDate(parts) {
+    const [y, m, d] = parts.map((s) => String(s).padStart(2, '0'));
+    return `${y}-${m}-${d}`;
+}
+
+// Extract a date from filename if possible (YYYY-MM-DD, YYYYMMDD, YYYY_MM_DD)
+function extractDateFromFilename(name) {
+    if (!name) return null;
+    const base = String(name);
+    const m = base.match(/(20\d{2})[-_ ]?(\d{2})[-_ ]?(\d{2})/);
+    if (!m) return null;
+    const y = m[1], mo = m[2], d = m[3];
+    try { return normalizeDate([y, mo, d]); } catch { return null; }
+}
+
+// Find uploaded .puz buffer by date by scanning ./uploads
+function findUploadedPuzzleByDate(date) {
+    if (!date) return null;
+    const normDate = String(date);
+    if (!fs.existsSync(UPLOADS_DIR)) return null;
+    const files = fs.readdirSync(UPLOADS_DIR).filter(f => f.toLowerCase().endsWith('.puz'));
+    // First pass: filename contains date
+    for (const f of files) {
+        const d = extractDateFromFilename(f);
+        if (d === normDate) {
+            const p = path.join(UPLOADS_DIR, f);
+            try { return fs.readFileSync(p); } catch { /* ignore */ }
+        }
+    }
+    // Second pass: fallback to mtime day
+    for (const f of files) {
+        const p = path.join(UPLOADS_DIR, f);
+        try {
+            const st = fs.statSync(p);
+            const dt = new Date(st.mtime);
+            const d = dt.toISOString().slice(0, 10);
+            if (d === normDate) return fs.readFileSync(p);
+        } catch { /* ignore */ }
+    }
+    return null;
+}
+
+// POST /api/upload-puzzle — body is raw .puz bytes; ?date=&filename=
+async function postUploadPuzzle(req, res, query) {
+    try {
+        const raw = await readBinary(req);
+        if (!raw || raw.length === 0) return sendJSON(res, 400, { error: 'Empty upload body' });
+        const dateQ = (query.get('date') || '').trim();
+        const filenameQ = (query.get('filename') || '').trim();
+
+        // Resolve date: prefer explicit query param; else try filename; else today
+        const today = new Date().toISOString().slice(0, 10);
+        const inferred = extractDateFromFilename(filenameQ);
+        const date = (dateQ && /\d{4}-\d{2}-\d{2}/.test(dateQ)) ? dateQ : (inferred || today);
+
+        // Save as YYYY-MM-DD.puz (overwrite if exists)
+        const target = path.join(UPLOADS_DIR, `${date}.puz`);
+        fs.writeFileSync(target, raw);
+        logger.info('upload', `Saved uploaded puzzle to ${target}`);
+
+        // Cache the puzzle to DB
+        cachePuzzle('up', date, raw);
+        try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch {}
+        return sendJSON(res, 200, { success: true, source: 'up', date });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
     }
 }
 
@@ -1890,6 +1996,7 @@ async function postUser(req, res) {
 // ---------- tiny router ----------
 const ROUTES = new Map([
     ['POST /api/download-puzzle', postDownloadPuzzle],
+    ['POST /api/upload-puzzle', postUploadPuzzle],
     ['GET  /api/room-for-ip', getRoomForIP],
     ['GET  /api/solves', getSolves],
     ['GET  /api/puzzle-progress', getPuzzleProgress],

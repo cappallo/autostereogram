@@ -2985,16 +2985,30 @@ export default function App() {
       const buf = await file.arrayBuffer();
       const parsed = parsePuz(buf);
 
-      // For uploaded files, use 'upload' as source and today's date
-      const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+      // Infer date from filename (YYYY-MM-DD, YYYYMMDD, YYYY_MM_DD), else today
+      const name = file.name || '';
+      const m = name.match(/(20\d{2})[-_ ]?(\d{2})[-_ ]?(\d{2})/);
+      const today = new Date().toISOString().split('T')[0];
+      const inferred = m ? `${m[1]}-${m[2]}-${m[3]}` : today;
 
-      // Send op:load_puzzle message with opId and metadata
+      // Upload the raw file to server uploads dir (overwrite by date)
+      try {
+        await fetch(`/api/upload-puzzle?date=${encodeURIComponent(inferred)}&filename=${encodeURIComponent(name)}` , {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: buf,
+        });
+      } catch (e) {
+        console.warn('Failed to upload puzzle to server:', e);
+      }
+
+      // Send op:load_puzzle message with opId and metadata (source: UP)
       send({
         type: "op:load_puzzle",
         opId: nanoid(),
         puzzle: parsed,
-        source: "upload",
-        publishDate: today
+        source: "up",
+        publishDate: inferred
       });
       setHasUserInput(false); // Reset user input flag for new puzzle
     }

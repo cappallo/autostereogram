@@ -1,4 +1,5 @@
 export const PUZZLE_SOURCES = [
+  { value: "up", label: "Uploads" },
   { value: "atl", label: "Atlantic" },
   { value: "club", label: "Crossword Club" },
   { value: "lat", label: "Los Angeles Times" },
@@ -24,4 +25,3 @@ export const CUSTOMIZE_LONG_PRESS_DELAY = 400;
   // Long press detection - configurable parameters
 export const CROSSWORD_LONG_PRESS_DELAY = 400; // Duration in milliseconds for long press
 export const CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD = 20; // Movement threshold in pixels to cancel long press
-
