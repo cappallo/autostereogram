@@ -3447,7 +3447,7 @@ export default function App() {
 
               {/* Mobile-only scrollable grid container sized between header and footer */}
               <div
-                className="lg:hidden relative overflow-y-auto -mx-4 px-4 pb-1 bg-background"
+                className="lg:hidden relative overflow-y-auto overflow-x-hidden -mx-4 px-4 pb-1 bg-background"
                 data-mobile-grid-scroll
                 style={{
                   height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px + 2px)`,
