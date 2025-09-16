@@ -388,11 +388,10 @@ export function MobileKeyboard({
                 max={18}
                 lineHeight={1.3}
                 mode="multi-line"
-                maxLines={3}
                 deps={[clue.text]}
                 onClick={toggleDir}
               >
-                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity break-words" style={{ lineHeight: 1.3 }}>
+                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity break-words text-center" style={{ lineHeight: 1.3 }}>
                   {renderClueText(clue.text, puzzle, move)}
                 </div>
               </FitText>
