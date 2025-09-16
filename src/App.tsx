@@ -646,7 +646,7 @@ export default function App() {
     if (!source || !date) return;
     setRecentPuzzles(prev => {
       const next = [{ source, date }, ...prev.filter(p => !(p.source === source && p.date === date))].slice(0, 5);
-      try { localStorage.setItem('bossword-recent-puzzles', JSON.stringify(next)); } catch {}
+      try { localStorage.setItem('bossword-recent-puzzles', JSON.stringify(next)); } catch { }
       return next;
     });
   }, []);
@@ -965,7 +965,7 @@ export default function App() {
   const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
     // Ordered reconciliation (be tolerant to out-of-order commits — request state but still apply)
     if ((seqRef.current ?? 0) + 1 !== msg.seq) {
-      try { ws.send(JSON.stringify({ type: 'state' })); } catch {}
+      try { ws.send(JSON.stringify({ type: 'state' })); } catch { }
     } else {
       seqRef.current = msg.seq;
     }
@@ -2328,7 +2328,7 @@ export default function App() {
     localStorage.setItem('bossword-sound-enabled', soundEnabled.toString());
   }, [soundEnabled]);
   useEffect(() => {
-    try { localStorage.setItem('bossword-word-pane', showWordPane ? 'true' : 'false'); } catch {}
+    try { localStorage.setItem('bossword-word-pane', showWordPane ? 'true' : 'false'); } catch { }
   }, [showWordPane]);
 
   // Measure header/footer heights on mobile to size scroll container correctly
@@ -3120,7 +3120,7 @@ export default function App() {
         onTouchStart={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
-    onTouchCancel={(e) => e.stopPropagation()}
+        onTouchCancel={(e) => e.stopPropagation()}
       >
         {/* Reconnecting overlay only when a user action needs network */}
         {showReconnectOverlay && (
@@ -3133,7 +3133,7 @@ export default function App() {
           </div>
         )}
         {/* Sticky full-width header */}
-        <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background border-b shadow-[0_3px_8px_rgba(0,0,0,0.10)]">
+        <div ref={headerStickyRef} className="sticky top-0 z-30 bg-background border-b shadow-[0_6px_16px_rgba(0,0,0,0.25)]">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 pt-4">
             {header()}
             {/* Mobile progress bar lives inside header to avoid clipping */}
@@ -3358,7 +3358,7 @@ export default function App() {
                 className="lg:hidden relative overflow-y-auto -mx-4 px-4 pb-1 bg-background"
                 data-mobile-grid-scroll
                 style={{
-                  height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px - 8px)`,
+                  height: `calc(100dvh - ${mobileHeaderH}px - ${mobileFooterH}px + 2px)`,
                   overscrollBehavior: 'contain',
                   WebkitOverflowScrolling: 'touch'
                 }}
@@ -3901,7 +3901,7 @@ export default function App() {
               {recentPuzzles.map((rp) => {
                 const sourceLabel = PUZZLE_SOURCES.find(s => s.value === rp.source)?.label || rp.source;
                 let dow = '';
-                try { dow = new Date(rp.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' }); } catch {}
+                try { dow = new Date(rp.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short' }); } catch { }
                 const display = `${sourceLabel} - ${rp.date}` + (dow ? ` (${dow})` : '');
                 return (
                   <Button
@@ -5005,9 +5005,9 @@ function EmojiSelectionDialog({ open, onOpenChange, onEmojiSelect }: {
           )}
         </div>
       </DialogContent>
-        </Dialog>
+    </Dialog>
 
-        
+
   );
 }
 
