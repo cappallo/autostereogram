@@ -204,7 +204,9 @@ button, [role="button"], a, .btn {
 }
 
 /* keep Libre Franklin for grid; swap clue text only */
-.clue-text {
+/* ensure descendants (links, spans, strong/em) inherit the same family */
+.clue-text,
+.clue-text * {
   font-family: "Roboto Flex", "Inter", "Source Sans 3", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
   line-height: 1.35;
 }
