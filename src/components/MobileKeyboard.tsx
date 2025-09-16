@@ -380,10 +380,10 @@ export function MobileKeyboard({
               <ChevronLeft className="h-12 w-12 font-bold" />
             </Button>
 
-            {/* Clue content - shrink-to-fit with wrapping (2–3 lines) */}
+            {/* Clue content - shrink-to-fit with wrapping; vertically centered, left-aligned */}
             <div className="flex-1 min-w-0">
               <FitText
-                className="h-14 w-full select-none py-1"
+                className="h-14 w-full select-none py-1 flex items-center"
                 min={12}
                 max={18}
                 lineHeight={1.3}
@@ -391,7 +391,7 @@ export function MobileKeyboard({
                 deps={[clue.text]}
                 onClick={toggleDir}
               >
-                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity break-words text-center" style={{ lineHeight: 1.3 }}>
+                <div className="clue-text text-foreground cursor-pointer hover:opacity-80 transition-opacity break-words text-left" style={{ lineHeight: 1.3 }}>
                   {renderClueText(clue.text, puzzle, move)}
                 </div>
               </FitText>

@@ -83,6 +83,8 @@ export function FitText({
       let lo2 = 6; // hard lower bound for extreme cases
       let hi2 = min;
       if (!fits(lo2)) {
+        // Apply immediately to visible content to avoid any frame mismatch
+        if (contentRef.current) contentRef.current.style.fontSize = `${lo2}px`;
         setFontSize(lo2);
         return;
       }
@@ -90,12 +92,15 @@ export function FitText({
         const mid2 = (lo2 + hi2) / 2;
         if (fits(mid2)) lo2 = mid2; else hi2 = mid2;
       }
-      setFontSize(Math.floor(lo2));
+      const final = Math.floor(lo2);
+      if (contentRef.current) contentRef.current.style.fontSize = `${final}px`;
+      setFontSize(final);
       return;
     }
 
     // If max fits, just use it
     if (fits(max)) {
+      if (contentRef.current) contentRef.current.style.fontSize = `${max}px`;
       setFontSize(max);
       return;
     }
@@ -105,14 +110,14 @@ export function FitText({
       const mid = (lo + hi) / 2;
       if (fits(mid)) lo = mid; else hi = mid;
     }
-    setFontSize(Math.max(min, Math.min(max, Math.floor(lo))));
+    const final = Math.max(min, Math.min(max, Math.floor(lo)));
+    if (contentRef.current) contentRef.current.style.fontSize = `${final}px`;
+    setFontSize(final);
   };
 
-  // Measure after layout
+  // Measure after layout, synchronously before paint to avoid flicker
   useLayoutEffect(() => {
-    // Try on next frame to ensure DOM is painted
-    const id = requestAnimationFrame(measureAndFit);
-    return () => cancelAnimationFrame(id);
+    measureAndFit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memoChildren, min, max, lineHeight, mode, maxLines, ...(deps || [])]);
 
@@ -121,8 +126,7 @@ export function FitText({
     const container = containerRef.current;
     if (!container) return;
     const ro = new ResizeObserver(() => {
-      // Coalesce via rAF to avoid rapid reflows
-      requestAnimationFrame(measureAndFit);
+      measureAndFit();
     });
     ro.observe(container);
     return () => ro.disconnect();
@@ -135,13 +139,13 @@ export function FitText({
     // @ts-ignore
     const fonts = (document as any).fonts;
     if (fonts && typeof fonts.addEventListener === 'function') {
-      const onDone = () => requestAnimationFrame(measureAndFit);
+      const onDone = () => measureAndFit();
       try {
         fonts.addEventListener('loadingdone', onDone);
       } catch {}
       try {
         if (typeof fonts.ready?.then === 'function') {
-          fonts.ready.then(() => requestAnimationFrame(measureAndFit));
+          fonts.ready.then(() => measureAndFit());
         }
       } catch {}
       return () => {
@@ -159,7 +163,7 @@ export function FitText({
     const cbs: Array<() => void> = [];
     imgs.forEach((img) => {
       if (!img.complete) {
-        const cb = () => requestAnimationFrame(measureAndFit);
+        const cb = () => measureAndFit();
         img.addEventListener('load', cb, { once: true });
         cbs.push(() => img.removeEventListener('load', cb));
       }
