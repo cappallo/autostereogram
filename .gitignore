@@ -32,3 +32,4 @@ database_dump.txt
 puzzle_cache/*
 tools/
 reports/
+uploads/
