@@ -455,6 +455,7 @@ CREATE TABLE IF NOT EXISTS user_puzzle_states (
   timer_seconds INTEGER DEFAULT 0,
   owners_json TEXT,          -- JSON map "r,c" -> user_id
   last_updated INTEGER NOT NULL,
+  last_change_at INTEGER,    -- timestamp of most recent cell change/reset
   UNIQUE(user_id, source, date)
 );
 CREATE TABLE IF NOT EXISTS puzzle_cache (
@@ -484,6 +485,8 @@ function ensureColumn(table, column) {
                 db.prepare(`ALTER TABLE cells ADD COLUMN ink_type TEXT DEFAULT 'normal'`).run();
             } else if (table === 'user_puzzle_states' && column === 'owners_json') {
                 db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN owners_json TEXT`).run();
+            } else if (table === 'user_puzzle_states' && column === 'last_change_at') {
+                db.prepare(`ALTER TABLE user_puzzle_states ADD COLUMN last_change_at INTEGER`).run();
             } else if (table === 'solves' && column === 'owner_counts_json') {
                 db.prepare(`ALTER TABLE solves ADD COLUMN owner_counts_json TEXT`).run();
             } else if (table === 'solves' && column === 'total_cells') {
@@ -501,6 +504,7 @@ ensureColumn('cells', 'ink_type');
 ensureColumn('user_puzzle_states', 'owners_json');
 ensureColumn('user_puzzle_states', 'source');
 ensureColumn('user_puzzle_states', 'date');
+ensureColumn('user_puzzle_states', 'last_change_at');
 ensureColumn('solves', 'owner_counts_json');
 ensureColumn('solves', 'total_cells');
 ensureColumn('users', 'color');
@@ -673,6 +677,28 @@ function cellInksForRoom(roomId) {
     return inks;
 }
 
+// Determine the timestamp of the most recent actual board mutation for this room's
+// current puzzle epoch (either a cell change or an explicit reset).
+function lastChangeAtForRoom(roomId) {
+    try {
+        // Find the most recent epoch boundary (load/reset) and look for changes after it
+        const load = db.prepare(`
+            SELECT seq FROM ops
+            WHERE room_id = ? AND type IN ('load_puzzle','reset_puzzle')
+            ORDER BY seq DESC LIMIT 1
+        `).get(roomId);
+        const startSeq = load?.seq || 0;
+        const last = db.prepare(`
+            SELECT at FROM ops
+            WHERE room_id = ? AND seq >= ? AND type IN ('set_cell','reset_puzzle')
+            ORDER BY seq DESC LIMIT 1
+        `).get(roomId, startSeq);
+        return last?.at || null;
+    } catch {
+        return null;
+    }
+}
+
 function chatsForRoom(roomId, limit = 200) {
     const chats = db.prepare(`SELECT chat_id as id, user_id as "from", text, at
                      FROM chats WHERE room_id = ?
@@ -707,40 +733,58 @@ function chatsForRoom(roomId, limit = 200) {
 // }
 
 // Save current user's puzzle state
-function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = undefined) {
+// changeAt is the timestamp of the most recent real cell change or reset for this snapshot
+function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds = undefined, changeAt = undefined) {
     if (!userId || !source || !date) return;
 
     // Normalize inputs
     const incomingCells = cells && typeof cells === 'object' ? cells : {};
     const incomingOwners = owners && typeof owners === 'object' ? owners : {};
+    const incomingChangeAt = (typeof changeAt === 'number' && isFinite(changeAt)) ? Number(changeAt) : null;
 
     // Load any existing saved state for this user×puzzle
     const existing = db.prepare(`
-        SELECT cells_json, owners_json, timer_seconds FROM user_puzzle_states
+        SELECT cells_json, owners_json, timer_seconds, last_change_at FROM user_puzzle_states
         WHERE user_id = ? AND source = ? AND date = ?
     `).get(userId, source, date);
 
     let mergedCells = {};
     let mergedOwners = {};
     let finalTimerSeconds;
+    let prevChangeAt = 0;
+    let nextChangeAt = incomingChangeAt || 0;
 
     if (existing) {
         try {
             const prevCells = JSON.parse(existing.cells_json || '{}') || {};
             const prevOwners = existing.owners_json ? (JSON.parse(existing.owners_json) || {}) : {};
+            prevChangeAt = Number(existing.last_change_at || 0);
 
-            // Merge strategy: never lose non-empty cells; prefer existing when both non-empty
-            const keys = new Set([...Object.keys(prevCells), ...Object.keys(incomingCells)]);
-            for (const k of keys) {
-                const a = (incomingCells[k] || '').trim();
-                const b = (prevCells[k] || '').trim();
-                if (b) {
-                    mergedCells[k] = b;
-                    mergedOwners[k] = prevOwners[k] || null;
-                } else if (a) {
-                    mergedCells[k] = a;
-                    mergedOwners[k] = incomingOwners[k] || prevOwners[k] || null;
-                } // else leave empty
+            // Decide precedence: if incoming snapshot reflects a more recent actual change/reset,
+            // prefer incoming on conflicts (or wholesale overwrite).
+            const preferIncoming = incomingChangeAt != null && incomingChangeAt > prevChangeAt;
+
+            if (preferIncoming) {
+                // Overwrite with the newer snapshot
+                mergedCells = { ...incomingCells };
+                mergedOwners = { ...incomingOwners };
+                nextChangeAt = incomingChangeAt;
+            } else {
+                // Conservative merge: never lose filled cells; prefer existing when both non-empty
+                const keys = new Set([...Object.keys(prevCells), ...Object.keys(incomingCells)]);
+                for (const k of keys) {
+                    const a = (incomingCells[k] || '').trim();
+                    const b = (prevCells[k] || '').trim();
+                    if (b) {
+                        mergedCells[k] = b;
+                        mergedOwners[k] = prevOwners[k] || null;
+                    } else if (a) {
+                        mergedCells[k] = a;
+                        mergedOwners[k] = incomingOwners[k] || prevOwners[k] || null;
+                    } // else leave empty
+                }
+                // Keep previous change timestamp if we didn't take incoming precedence
+                nextChangeAt = prevChangeAt;
             }
 
             // Timer: only update if we were provided a numeric value; keep max
@@ -754,12 +798,14 @@ function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds =
             mergedCells = { ...incomingCells };
             mergedOwners = { ...incomingOwners };
             finalTimerSeconds = typeof timerSeconds === 'number' && isFinite(timerSeconds) ? Number(timerSeconds) : 0;
+            nextChangeAt = incomingChangeAt || Date.now();
         }
     } else {
         // First save for this user×puzzle
         mergedCells = { ...incomingCells };
         mergedOwners = { ...incomingOwners };
         finalTimerSeconds = typeof timerSeconds === 'number' && isFinite(timerSeconds) ? Number(timerSeconds) : 0;
+        nextChangeAt = incomingChangeAt || 0;
     }
 
     const stateId = randomUUID();
@@ -769,14 +815,15 @@ function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds =
 
     // Upsert with merged snapshot and safe timer handling
     db.prepare(`
-        INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated, last_change_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, source, date) DO UPDATE SET
             cells_json = excluded.cells_json,
             owners_json = excluded.owners_json,
             timer_seconds = excluded.timer_seconds,
-            last_updated = excluded.last_updated
-    `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now);
+            last_updated = excluded.last_updated,
+            last_change_at = excluded.last_change_at
+    `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now, nextChangeAt);
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
@@ -797,7 +844,16 @@ function persistTimerForUser(roomId, userId, seconds) {
     if (!roomRow || !roomRow.source || !roomRow.publish_date) return;
     const cells = lettersForRoom(roomId); // snapshot current letters
     const owners = ownersForRoom(roomId);
-    saveUserPuzzleState(userId, roomRow.source, roomRow.publish_date, cells, owners, Math.max(0, Number(seconds) | 0));
+    const changeAt = lastChangeAtForRoom(roomId);
+    saveUserPuzzleState(
+        userId,
+        roomRow.source,
+        roomRow.publish_date,
+        cells,
+        owners,
+        Math.max(0, Number(seconds) | 0),
+        changeAt
+    );
 }
 
 function persistTimerForAllPresentUsers(roomId, seconds) {
@@ -1413,7 +1469,16 @@ function commitOp(roomId, type, payload, userId, opId) {
 
                         // Only save timer if it's meaningful (> 0), otherwise don't overwrite existing timer
                         if (currentSource && currentPublishDate) {
-                            saveUserPuzzleState(userId, currentSource, currentPublishDate, currentCells, currentOwners, roomTimerSeconds > 0 ? roomTimerSeconds : undefined);
+                            const changeAt = lastChangeAtForRoom(roomId);
+                            saveUserPuzzleState(
+                                userId,
+                                currentSource,
+                                currentPublishDate,
+                                currentCells,
+                                currentOwners,
+                                roomTimerSeconds > 0 ? roomTimerSeconds : undefined,
+                                changeAt
+                            );
                         }
                     } catch (e) {
                         logger.error('commitOp', 'Error saving current puzzle state:', e);
@@ -2407,9 +2472,9 @@ wss.on('connection', (ws, req) => {
         const { opId } = msg;
         // Reset room timer to zero and persist reset for all present users
         resetRoomTimer(client.room);
+        // Also hard-reset saved timers for present users in user_puzzle_states now
+        // (letters will be cleared by the subsequent persist after the reset op commits)
         try {
-            persistTimerForAllPresentUsers(client.room, 0);
-            // Also hard-reset saved timers for present users in user_puzzle_states
             const roomRow = getRoomRow(client.room);
             if (roomRow && roomRow.source && roomRow.publish_date) {
                 const source = roomRow.source;
@@ -2423,7 +2488,10 @@ wss.on('connection', (ws, req) => {
                 }
             }
         } catch {}
+
+        // Commit reset to ops and clear cells, then persist blank snapshot with a fresh change timestamp
         commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
+        try { persistTimerForAllPresentUsers(client.room, 0); } catch {}
         const snap = await snapshot(client.room, client.user?.id);
         broadcast(client.room, { type: 'epoch', ...snap });
     }
