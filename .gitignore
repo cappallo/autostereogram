@@ -33,3 +33,5 @@ puzzle_cache/*
 tools/
 reports/
 uploads/
+bossword.err
+bossword.log

@@ -2119,22 +2119,41 @@ async function getPuzzleProgress(req, res, query) {
                 }
 
                 // Check if other users have partial progress using source/date
-                const otherUserStates = db.prepare(`
-                    SELECT cells_json, owners_json 
-                    FROM user_puzzle_states 
-                    WHERE source = ? AND date = ? AND user_id != ?
-                `).all(source, date, current_user_id || '');
+                let otherUserStates = [];
+                try {
+                    // Prefer newer schema with rebuses_json
+                    otherUserStates = db.prepare(`
+                        SELECT cells_json, owners_json, rebuses_json 
+                        FROM user_puzzle_states 
+                        WHERE source = ? AND date = ? AND user_id != ?
+                    `).all(source, date, current_user_id || '');
+                } catch (e) {
+                    // Backward-compat: schema without rebuses_json
+                    try {
+                        otherUserStates = db.prepare(`
+                            SELECT cells_json, owners_json 
+                            FROM user_puzzle_states 
+                            WHERE source = ? AND date = ? AND user_id != ?
+                        `).all(source, date, current_user_id || '');
+                        for (const s of otherUserStates) s.rebuses_json = null;
+                    } catch { otherUserStates = []; }
+                }
 
                 for (const state of otherUserStates) {
                     try {
-                        const cells = JSON.parse(state.cells_json);
-                        const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
+                        const cells = JSON.parse(state.cells_json || '{}') || {};
+                        const rebuses = state.rebuses_json ? (JSON.parse(state.rebuses_json) || {}) : {};
+                        // Merge rebuses into cells proxy for counting
+                        for (const [k, v] of Object.entries(rebuses)) {
+                            if (!cells[k] || !String(cells[k]).trim()) cells[k] = v;
+                        }
+                        const filledCells = Object.keys(cells).filter(key => cells[key] && String(cells[key]).trim() !== '').length;
                         if (filledCells > 0) {
                             progressData[date].otherUsersPartial = true;
                             break;
                         }
                     } catch (e) {
-                        console.warn('Failed to parse user state cells:', e);
+                        console.warn('Failed to parse user state cells for others:', e);
                     }
                 }
             }
