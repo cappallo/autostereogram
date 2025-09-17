@@ -123,7 +123,7 @@ function fixMojibakeString(str) {
         const repaired = Buffer.from(str, 'latin1').toString('utf8');
         // Avoid introducing replacement characters
         if (repaired && !repaired.includes('\uFFFD')) return repaired;
-    } catch {}
+    } catch { }
     return str;
 }
 
@@ -597,9 +597,9 @@ function getRoomRow(roomId) {
 async function loadDefaultPuzzleForDate(date) {
     const candidates = [
         { src: 'latm', name: 'LA Times Mini' },
-        { src: 'lat',  name: 'LA Times' },
-        { src: 'uni',  name: 'Universal' },
-        { src: 'usa',  name: 'USA Today' },
+        { src: 'lat', name: 'LA Times' },
+        { src: 'uni', name: 'Universal' },
+        { src: 'usa', name: 'USA Today' },
     ];
 
     for (const cand of candidates) {
@@ -717,7 +717,7 @@ function ownersForRoom(roomId) {
             const k = `${row.r},${row.c}`;
             if (!owners[k] && row.owner_user_id) owners[k] = row.owner_user_id;
         }
-    } catch {}
+    } catch { }
     return owners;
 }
 
@@ -730,7 +730,7 @@ function cellInksForRoom(roomId) {
 
 function rebusForRoom(roomId) {
     try {
-    const rows = db.prepare(`SELECT r, c, text FROM rebus WHERE room_id = ?`).all(roomId);
+        const rows = db.prepare(`SELECT r, c, text FROM rebus WHERE room_id = ?`).all(roomId);
         const out = {};
         for (const row of rows) {
             const t = (row.text || '').toString();
@@ -1023,7 +1023,7 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
             }
             return { elapsedSeconds: 0, isRunning: false };
         }
-    } catch {}
+    } catch { }
 
     // Collect all present user IDs
     const presentUserIds = [];
@@ -1287,10 +1287,10 @@ function downloadPuzzleWithXwordDl(source, date) {
             try {
                 // Remove any .puz artifacts inside tmpDir, then remove the directory
                 for (const f of fs.readdirSync(tmpDir)) {
-                    try { fs.unlinkSync(path.join(tmpDir, f)); } catch {}
+                    try { fs.unlinkSync(path.join(tmpDir, f)); } catch { }
                 }
                 fs.rmdirSync(tmpDir);
-            } catch {}
+            } catch { }
         };
 
         child.on('close', async (code) => {
@@ -1326,7 +1326,7 @@ function downloadPuzzleWithXwordDl(source, date) {
                                 cleanupTmp();
                                 return resolve(fileBuf);
                             }
-                        } catch {}
+                        } catch { }
                     }
 
                     // Nothing valid found
@@ -1653,8 +1653,8 @@ function commitOp(roomId, type, payload, userId, opId) {
             // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
-            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch {}
-            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch {}
+            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch { }
+            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch { }
             // Also clear per-letter owner cache for this room
             try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
@@ -1702,8 +1702,8 @@ function commitOp(roomId, type, payload, userId, opId) {
         } else if (type === 'reset_puzzle') {
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
-            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch {}
-            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch {}
+            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch { }
+            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch { }
             // Also clear per-letter owner cache for this room
             try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, updated_at = ? WHERE id = ?`)
@@ -1816,7 +1816,7 @@ async function postDownloadPuzzle(req, res, query) {
             }
             // Cache for future
             cachePuzzle('up', date, fileBuf);
-            try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch {}
+            try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch { }
             return sendBytes(res, fileBuf);
         } catch (e) {
             return sendJSON(res, 500, { error: String(e?.message || e) });
@@ -1905,7 +1905,7 @@ async function postUploadPuzzle(req, res, query) {
 
         // Cache the puzzle to DB
         cachePuzzle('up', date, raw);
-        try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch {}
+        try { db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`).run(randomUUID(), 'up', String(date), Date.now()); } catch { }
         return sendJSON(res, 200, { success: true, source: 'up', date });
     } catch (e) {
         return sendJSON(res, 500, { error: String(e?.message || e) });
@@ -2596,7 +2596,7 @@ wss.on('connection', (ws, req) => {
         const provided = (user?.color || '').trim();
         if (/^#([0-9a-fA-F]{6})$/.test(provided)) {
             resolvedColor = provided;
-            try { await saveUserColor(userId, resolvedColor); } catch {}
+            try { await saveUserColor(userId, resolvedColor); } catch { }
         } else {
             try { resolvedColor = await loadUserColor(userId); } catch { resolvedColor = null; }
         }
@@ -2709,7 +2709,7 @@ wss.on('connection', (ws, req) => {
                 const id = randomUUID();
                 db.prepare(`INSERT INTO cheat_actions(id, room_id, epoch, source, date, user_id, type, target_json, at)
                             VALUES(?,?,?,?,?,?,?,?,?)`)
-                  .run(id, roomId, epoch || '', source || '', date || '', userId, String(type), JSON.stringify(targetObj || null), now);
+                    .run(id, roomId, epoch || '', source || '', date || '', userId, String(type), JSON.stringify(targetObj || null), now);
             } catch (e) {
                 logger.warn('hint', 'failed to log cheat_action:', e?.message || e);
             }
@@ -2763,13 +2763,13 @@ wss.on('connection', (ws, req) => {
                     broadcast(roomId, flagsMsg);
                     send(ws, flagsMsg);
                     // bump ink to locked without attributing to participants
-                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: cur, ink: 'locked' }, '__system__', randomUUID());
+                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: cur, ink: 'locked' }, userId, randomUUID());
                     let resolvedOwnerUserId = null;
                     try {
                         const cellRow = db.prepare(`SELECT owner_user_id FROM cells WHERE room_id = ? AND r = ? AND c = ?`).get(roomId, t.r, t.c);
                         if (cellRow && cellRow.owner_user_id) resolvedOwnerUserId = cellRow.owner_user_id;
-                    } catch {}
-                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: cur, ink: 'locked', userId: '__system__', ownerUserId: resolvedOwnerUserId } };
+                    } catch { }
+                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: cur, ink: 'locked', userId: userId, ownerUserId: resolvedOwnerUserId } };
                     broadcast(roomId, cellMsg);
                     send(ws, cellMsg);
                 } else {
@@ -2782,13 +2782,13 @@ wss.on('connection', (ws, req) => {
             } else if (action === 'reveal') {
                 if (expected) {
                     // write solution letter; do not attribute to real users
-                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: expected, ink: 'locked' }, '__system__', randomUUID());
+                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: expected, ink: 'locked' }, userId, randomUUID());
                     let resolvedOwnerUserId = null;
                     try {
                         const cellRow = db.prepare(`SELECT owner_user_id FROM cells WHERE room_id = ? AND r = ? AND c = ?`).get(roomId, t.r, t.c);
                         if (cellRow && cellRow.owner_user_id) resolvedOwnerUserId = cellRow.owner_user_id;
-                    } catch {}
-                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: expected, ink: 'locked', userId: '__system__', ownerUserId: resolvedOwnerUserId } };
+                    } catch { }
+                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: expected, ink: 'locked', userId: userId, ownerUserId: resolvedOwnerUserId } };
                     broadcast(roomId, cellMsg);
                     send(ws, cellMsg);
                     setCellFlags(roomId, t.r, t.c, { locked: true, incorrect: false });
@@ -2819,7 +2819,7 @@ wss.on('connection', (ws, req) => {
         try {
             const row = db.prepare(`SELECT owner_user_id FROM rebus WHERE room_id = ? AND r = ? AND c = ?`).get(client.room, r, c);
             if (row && row.owner_user_id) resolvedOwnerUserId = row.owner_user_id;
-        } catch {}
+        } catch { }
 
         const commitMsg = {
             type: 'commit',
@@ -2871,15 +2871,15 @@ wss.on('connection', (ws, req) => {
                     const uid = c.user?.id || c.id;
                     try {
                         db.prepare(`UPDATE user_puzzle_states SET timer_seconds = 0 WHERE user_id = ? AND source = ? AND date = ?`)
-                          .run(uid, source, date);
-                    } catch {}
+                            .run(uid, source, date);
+                    } catch { }
                 }
             }
-        } catch {}
+        } catch { }
 
         // Commit reset to ops and clear cells, then persist blank snapshot with a fresh change timestamp
         commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
-        try { persistTimerForAllPresentUsers(client.room, 0); } catch {}
+        try { persistTimerForAllPresentUsers(client.room, 0); } catch { }
         const snap = await snapshot(client.room, client.user?.id);
         broadcast(client.room, { type: 'epoch', ...snap });
     }
@@ -2996,7 +2996,7 @@ wss.on('connection', (ws, req) => {
                 const t = String(a.type || '').toLowerCase();
                 if (t === 'rejection') rejections += 1; else hasCheated = 1;
             }
-        } catch {}
+        } catch { }
 
         db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids, owner_counts_json, total_cells, has_cheated, rejections)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
