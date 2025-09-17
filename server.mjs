@@ -1002,13 +1002,39 @@ function cachePuzzle(source, date, fileData) {
     }
 }
 
+// Heuristic: verify a buffer looks like an Across Lite .puz file
+function looksLikePuz(bufLike) {
+    try {
+        const buf = bufLike instanceof ArrayBuffer ? Buffer.from(bufLike) : Buffer.from(bufLike);
+        if (buf.length < 0x0E) return false;
+        const sig = buf.subarray(0x02, 0x0E).toString('latin1').replace(/\x00.*/s, '');
+        return sig === 'ACROSS&DOWN';
+    } catch {
+        return false;
+    }
+}
+
 // Shared function to download puzzle using xword-dl
 function downloadPuzzleWithXwordDl(source, date) {
     return new Promise((resolve, reject) => {
         logger.info('download', `Downloading puzzle: ${source} ${date}`);
+
+        // Create an isolated temp directory to avoid littering CWD with .puz files
+        let tmpDir = null;
+        try {
+            // mkdtemp requires a suffix with a trailing Xs pattern; emulate with randomUUID
+            const prefix = path.join(CACHE_DIR, 'dl-');
+            // ensure CACHE_DIR exists (should already be created at boot)
+            if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+            tmpDir = fs.mkdtempSync(prefix);
+        } catch (e) {
+            logger.warn('download', `Failed to create temp dir under CACHE_DIR, falling back to CACHE_DIR: ${e?.message || e}`);
+            tmpDir = CACHE_DIR;
+        }
+
         const child = spawn('xword-dl', [source, '--date', date], {
             stdio: ['pipe', 'pipe', 'pipe'],
-            cwd: process.cwd(),
+            cwd: tmpDir,
             env: {
                 ...process.env,
                 PATH: `${process.env.PATH || ''}:/home/tc/.local/bin:/usr/local/bin:/usr/bin`
@@ -1026,36 +1052,68 @@ function downloadPuzzleWithXwordDl(source, date) {
             errorData += data.toString();
         });
 
+        const cleanupTmp = () => {
+            if (!tmpDir || tmpDir === CACHE_DIR) return;
+            try {
+                // Remove any .puz artifacts inside tmpDir, then remove the directory
+                for (const f of fs.readdirSync(tmpDir)) {
+                    try { fs.unlinkSync(path.join(tmpDir, f)); } catch {}
+                }
+                fs.rmdirSync(tmpDir);
+            } catch {}
+        };
+
         child.on('close', async (code) => {
             if (code === 0) {
                 try {
-                    // Prefer stdout if provided (many xword-dl implementations output .puz to stdout)
-                    const buf = chunks.length ? Buffer.concat(chunks) : null;
-                    if (buf && buf.length > 0) {
-                        cachePuzzle(source, date, buf);
-                        return resolve(buf);
+                    // Prefer stdout only if it looks like a real .puz binary
+                    const stdoutBuf = chunks.length ? Buffer.concat(chunks) : null;
+                    if (stdoutBuf && stdoutBuf.length > 0 && looksLikePuz(stdoutBuf)) {
+                        cachePuzzle(source, date, stdoutBuf);
+                        cleanupTmp();
+                        return resolve(stdoutBuf);
                     }
 
-                    // Fallback: find a .puz file emitted to cwd
-                    const files = fs.readdirSync('.');
-                    const target = date.replace(/-/g, '');
-                    const puzzleFile = files.find(file => file.toLowerCase().endsWith('.puz') && file.includes(target));
-                    if (puzzleFile) {
-                        const puzzleData = fs.readFileSync(puzzleFile);
-                        cachePuzzle(source, date, puzzleData);
-                        try { fs.unlinkSync(puzzleFile); } catch {}
-                        return resolve(puzzleData);
+                    // Otherwise, find a .puz file emitted to tmpDir and verify header
+                    const files = fs.readdirSync(tmpDir).filter(f => f.toLowerCase().endsWith('.puz'));
+
+                    // Rank candidates: prefer matching YYYYMMDD, then YYYY-MM-DD, then most recent mtime
+                    const targetCompact = String(date).replace(/-/g, '');
+                    const targetDashed = String(date);
+                    const ranked = files
+                        .map(name => ({
+                            name,
+                            score: (name.includes(targetCompact) ? 2 : 0) + (name.includes(targetDashed) ? 1 : 0),
+                            path: path.join(tmpDir, name)
+                        }))
+                        .sort((a, b) => b.score - a.score || (fs.statSync(b.path).mtimeMs - fs.statSync(a.path).mtimeMs));
+
+                    for (const cand of ranked) {
+                        try {
+                            const fileBuf = fs.readFileSync(cand.path);
+                            if (looksLikePuz(fileBuf)) {
+                                cachePuzzle(source, date, fileBuf);
+                                cleanupTmp();
+                                return resolve(fileBuf);
+                            }
+                        } catch {}
                     }
 
-                    return reject(new Error('Puzzle data not found (no stdout and no .puz file)'));
+                    // Nothing valid found
+                    const stdoutPreview = stdoutBuf ? stdoutBuf.toString('utf8').slice(0, 200) : '';
+                    cleanupTmp();
+                    return reject(new Error(`Puzzle data not found or invalid. stdout preview: ${stdoutPreview}`));
                 } catch (fileError) {
+                    cleanupTmp();
                     return reject(new Error(`Failed to read puzzle data: ${fileError.message}`));
                 }
             }
+            cleanupTmp();
             return reject(new Error(`Failed to download puzzle: ${errorData || `exit ${code}`}`));
         });
 
         child.on('error', (err) => {
+            cleanupTmp();
             if (err && err.code === 'ENOENT') {
                 return reject(new Error(`xword-dl not found in PATH. Install it (e.g., \`pipx install xword-dl\` or \`pip3 install xword-dl\`) and ensure the service user can execute it.`));
             }
