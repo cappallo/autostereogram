@@ -1322,9 +1322,29 @@ const applyCORS = (req, res) => {
 };
 
 const getClientIP = (req) => {
-    let ip = req.connection?.remoteAddress ||
-        req.socket?.remoteAddress ||
-        req.connection?.socket?.remoteAddress || null;
+    // Prefer proxy headers if present (nginx sets these)
+    // x-forwarded-for can be a comma-separated list: client, proxy1, proxy2
+    const xffRaw = req.headers?.['x-forwarded-for'];
+    if (xffRaw) {
+        const first = Array.isArray(xffRaw) ? xffRaw[0] : String(xffRaw).split(',')[0].trim();
+        if (first) {
+            let ip = first;
+            if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+            if (!ip || ip === '::1') ip = '127.0.0.1';
+            return ip;
+        }
+    }
+
+    const xReal = req.headers?.['x-real-ip'];
+    if (xReal) {
+        let ip = Array.isArray(xReal) ? xReal[0] : String(xReal).trim();
+        if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+        if (!ip || ip === '::1') ip = '127.0.0.1';
+        return ip;
+    }
+
+    // Fallback to connection-derived addresses
+    let ip = req.connection?.remoteAddress || req.socket?.remoteAddress || req.connection?.socket?.remoteAddress || null;
     if (ip && ip.startsWith('::ffff:')) ip = ip.slice(7);
     if (!ip || ip === '127.0.0.1' || ip === '::1') ip = '127.0.0.1';
     return ip;
