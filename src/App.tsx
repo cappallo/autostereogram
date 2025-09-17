@@ -715,6 +715,9 @@ export default function App() {
   useEffect(() => { lettersRef.current = letters; }, [letters]);
   const rosterRef = useRef(roster);
   useEffect(() => { rosterRef.current = roster; }, [roster]);
+  // Track who we're following using a ref to avoid stale closures in WS handlers
+  const attachedToUserIdRef = useRef<string | null>(null);
+  useEffect(() => { attachedToUserIdRef.current = attachedToUserId; }, [attachedToUserId]);
   const puzzleRef = useRef(puzzle);
   useEffect(() => { puzzleRef.current = puzzle; }, [puzzle]);
   const monthForCalendarRef = useRef(monthForCalendar);
@@ -1077,7 +1080,7 @@ export default function App() {
     setPersistentCursors(prev => ({ ...prev, [msg.from]: cursorData }));
 
     // If we are attached to this user's cursor, mirror their position and direction
-    if (attachedToUserId && msg.from === attachedToUserId) {
+    if (attachedToUserIdRef.current && msg.from === attachedToUserIdRef.current) {
       const d = msg.dir;
       // Update our own cursor locally
       setSel({ r: msg.r, c: msg.c });
@@ -1086,7 +1089,7 @@ export default function App() {
       try {
         const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
-          const payload: Record<string, unknown> = { type: "cursor", from: selfId, r: msg.r, c: msg.c, dir: d, room };
+          const payload: Record<string, unknown> = { type: "cursor", from: selfId, r: msg.r, c: msg.c, dir: d, room: roomRef.current };
           ws.send(JSON.stringify(payload));
         }
       } catch { /* no-op */ }
@@ -1095,11 +1098,11 @@ export default function App() {
       try {
         const pk = (currentPuzzleSource && currentPuzzleDate)
           ? `${currentPuzzleSource}-${currentPuzzleDate}`
-          : (puzzle?.source && puzzle?.publishDate) ? `${puzzle.source}-${puzzle.publishDate}` : null;
-        saveStateToLocalStorage({ r: msg.r, c: msg.c }, d, visitedRef.current, dirtyCluesRef.current, room, { puzzleKey: pk, epoch: epochRef.current });
+          : (puzzleRef.current?.source && puzzleRef.current?.publishDate) ? `${puzzleRef.current.source}-${puzzleRef.current.publishDate}` : null;
+        saveStateToLocalStorage({ r: msg.r, c: msg.c }, d, visitedRef.current, dirtyCluesRef.current, roomRef.current, { puzzleKey: pk, epoch: epochRef.current });
       } catch { /* no-op */ }
     }
-  }, [attachedToUserId, selfId, currentPuzzleSource, currentPuzzleDate, puzzle, saveStateToLocalStorage, room]);
+  }, [selfId, currentPuzzleSource, currentPuzzleDate, saveStateToLocalStorage]);
 
   // Auto-detach if the followed user leaves the roster
   useEffect(() => {
@@ -1607,6 +1610,11 @@ export default function App() {
   const move = useCallback((r: number, c: number, effectiveDir: Dir) => {
     if (!puzzle) return;
     console.log("move", r, c, effectiveDir, dir);
+
+    // If user navigates manually while following someone, detach from following
+    if (attachedToUserIdRef.current) {
+      setAttachedToUserId(null);
+    }
 
     const d = effectiveDir ?? dir;
     const prevClueId = clueIdOf(puzzle, sel.r, sel.c, dir);
