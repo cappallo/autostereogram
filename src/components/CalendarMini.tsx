@@ -110,6 +110,8 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
     const c = solve.contributions.find((x) => x.user_id === p.id);
     return { label: p.name, filled: c?.filled || 0, percent: c?.percent || 0, color: randomColor(p.id) };
   });
+  const cheatEntries = Object.entries((solve as any).cheatCounts || {}).filter(([, n]) => (n as number) > 0);
+  const rejections = (solve as any).rejections as number | undefined;
   return (
     <div className="rounded-md border p-2">
       <div className="flex items-center justify-between">
@@ -119,7 +121,12 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
             {participants.map(p => p.name).join(' + ')}
           </div>
         </div>
-        <div className="text-xs text-muted-foreground">Solved in {formatSolveTime(solve.seconds || 0)}</div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          {typeof rejections === 'number' && rejections === 0 && (
+            <span title="Perfect — no rejections" className="animate-pulse">⭐</span>
+          )}
+          <span>Solved in {formatSolveTime(solve.seconds || 0)}</span>
+        </div>
       </div>
       <div className="mt-2 flex items-center gap-3">
         {hasCollab && (
@@ -140,6 +147,15 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
           ))}
         </div>
       </div>
+      {cheatEntries.length > 0 && (
+        <div className="mt-2 text-[11px] text-muted-foreground">
+          {cheatEntries.map(([k, n]) => (
+            <span key={k} className="mr-3">
+              {k.replace(/_/g, ' ')}: <span className="font-semibold text-foreground">{n as number}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -156,7 +172,7 @@ interface CalendarMiniProps {
 
 type SolveParticipant = { id: string; name: string };
 type SolveContribution = { user_id: string; display_name: string; filled: number; percent: number };
-type DaySolve = { seconds: number; at: number; participants: SolveParticipant[]; contributions: SolveContribution[] };
+type DaySolve = { seconds: number; at: number; participants: SolveParticipant[]; contributions: SolveContribution[]; cheatCounts?: Record<string, number>; rejections?: number };
 
 export function CalendarMini({
   month,

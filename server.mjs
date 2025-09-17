@@ -398,6 +398,14 @@ CREATE TABLE IF NOT EXISTS cells (
   owner_user_id TEXT,
   PRIMARY KEY(room_id, r, c)
 );
+CREATE TABLE IF NOT EXISTS cell_status (
+  room_id TEXT NOT NULL,
+  r INTEGER NOT NULL,
+  c INTEGER NOT NULL,
+  locked INTEGER DEFAULT 0,
+  incorrect INTEGER DEFAULT 0,
+  PRIMARY KEY(room_id, r, c)
+);
 CREATE TABLE IF NOT EXISTS rebus (
   room_id TEXT NOT NULL,
   r INTEGER NOT NULL,
@@ -431,6 +439,17 @@ CREATE TABLE IF NOT EXISTS chats (
   text TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cheat_actions (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  epoch TEXT NOT NULL,
+  source TEXT,
+  date TEXT,
+  user_id TEXT,
+  type TEXT NOT NULL,
+  target_json TEXT,
+  at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS solves (
   solve_id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
@@ -439,7 +458,11 @@ CREATE TABLE IF NOT EXISTS solves (
   date TEXT NOT NULL,        -- YYYY-MM-DD
   seconds INTEGER NOT NULL,  -- total solve time in seconds
   at INTEGER NOT NULL,
-  participants_ids TEXT      -- JSON array of user IDs
+  participants_ids TEXT,     -- JSON array of user IDs
+  has_cheated INTEGER DEFAULT 0,
+  rejections INTEGER DEFAULT 0,
+  owner_counts_json TEXT,
+  total_cells INTEGER
 );
 CREATE TABLE IF NOT EXISTS fetches (
   id TEXT PRIMARY KEY,
@@ -501,6 +524,10 @@ function ensureColumn(table, column) {
                 db.prepare(`ALTER TABLE solves ADD COLUMN owner_counts_json TEXT`).run();
             } else if (table === 'solves' && column === 'total_cells') {
                 db.prepare(`ALTER TABLE solves ADD COLUMN total_cells INTEGER`).run();
+            } else if (table === 'solves' && column === 'has_cheated') {
+                db.prepare(`ALTER TABLE solves ADD COLUMN has_cheated INTEGER DEFAULT 0`).run();
+            } else if (table === 'solves' && column === 'rejections') {
+                db.prepare(`ALTER TABLE solves ADD COLUMN rejections INTEGER DEFAULT 0`).run();
             } else if (table === 'users' && column === 'color') {
                 db.prepare(`ALTER TABLE users ADD COLUMN color TEXT`).run();
             }
@@ -520,6 +547,8 @@ ensureColumn('user_puzzle_states', 'last_change_at');
 ensureColumn('user_puzzle_states', 'rebuses_json');
 ensureColumn('solves', 'owner_counts_json');
 ensureColumn('solves', 'total_cells');
+ensureColumn('solves', 'has_cheated');
+ensureColumn('solves', 'rejections');
 ensureColumn('users', 'color');
 
 // in-memory presence only
@@ -711,6 +740,34 @@ function rebusForRoom(roomId) {
     } catch {
         return {};
     }
+}
+
+function cellFlagsForRoom(roomId) {
+    try {
+        const rows = db.prepare(`SELECT r, c, locked, incorrect FROM cell_status WHERE room_id = ?`).all(roomId);
+        const out = {};
+        for (const row of rows) {
+            const locked = Number(row.locked || 0) ? true : false;
+            const incorrect = Number(row.incorrect || 0) ? true : false;
+            if (locked || incorrect) out[`${row.r},${row.c}`] = { locked, incorrect };
+        }
+        return out;
+    } catch {
+        return {};
+    }
+}
+
+function setCellFlags(roomId, r, c, flags) {
+    const current = db.prepare(`SELECT locked, incorrect FROM cell_status WHERE room_id = ? AND r = ? AND c = ?`).get(roomId, r, c);
+    const locked = typeof flags.locked === 'boolean' ? (flags.locked ? 1 : 0) : (current?.locked || 0);
+    const incorrect = typeof flags.incorrect === 'boolean' ? (flags.incorrect ? 1 : 0) : (current?.incorrect || 0);
+    db.prepare(`
+      INSERT INTO cell_status(room_id, r, c, locked, incorrect)
+      VALUES(?,?,?,?,?)
+      ON CONFLICT(room_id, r, c) DO UPDATE SET
+        locked = excluded.locked,
+        incorrect = excluded.incorrect
+    `).run(roomId, r, c, locked, incorrect);
 }
 
 // Determine the timestamp of the most recent actual board mutation for this room's
@@ -1440,6 +1497,7 @@ async function snapshot(roomId, userId = null) {
         rebusEntries: rebusForRoom(roomId),
         cellOwners: ownersForRoom(roomId),
         cellInks: cellInksForRoom(roomId),
+        cellFlags: cellFlagsForRoom(roomId),
         chats: chatsForRoom(roomId),
         timerSeconds: timer.elapsedSeconds,
         timerIsRunning: timer.isRunning,
@@ -1595,6 +1653,7 @@ function commitOp(roomId, type, payload, userId, opId) {
             // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch {}
             try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch {}
             // Also clear per-letter owner cache for this room
             try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
@@ -1643,6 +1702,7 @@ function commitOp(roomId, type, payload, userId, opId) {
         } else if (type === 'reset_puzzle') {
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch {}
             try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch {}
             // Also clear per-letter owner cache for this room
             try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
@@ -2296,7 +2356,23 @@ async function getPuzzleDayDetails(req, res, query) {
                 return { user_id: id, display_name: nameFor(id), color: colorFor(id), filled, percent: Math.min(100, pct) };
             }).sort((a, b) => b.filled - a.filled);
 
-            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions };
+            // Load hint/cheat actions for this solve epoch
+            const cheatRows = db.prepare(`
+                SELECT type, COUNT(1) as n
+                FROM cheat_actions
+                WHERE room_id = ? AND epoch = ?
+                GROUP BY type
+            `).all(s.room_id, s.epoch);
+            const cheatCounts = {};
+            let rejections = 0;
+            for (const row of cheatRows) {
+                const t = String(row.type || '').toLowerCase();
+                const n = Number(row.n || 0) | 0;
+                if (t === 'rejection') rejections += n;
+                else cheatCounts[t] = n;
+            }
+
+            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions, cheatCounts, rejections };
             solves.push(entry);
         }
 
@@ -2447,7 +2523,7 @@ wss.on('connection', (ws, req) => {
     const sendSnapshot = async (ws, room, uid) => send(ws, await snapshot(room, uid));
 
     const REQUIRES_ROOM = new Set([
-        'op:set_cell', 'op:set_rebus', 'op:load_puzzle', 'op:reset_puzzle', 'state', 'cursor', 'chat', 'clear_chat',
+        'op:set_cell', 'op:set_rebus', 'op:load_puzzle', 'op:reset_puzzle', 'op:hint', 'state', 'cursor', 'chat', 'clear_chat',
         'solved', 'timer_update', 'timer_sync', 'emoji', 'user_update'
     ]);
 
@@ -2564,6 +2640,146 @@ wss.on('connection', (ws, req) => {
         };
         broadcast(client.room, commitMsg, ws);
         send(ws, commitMsg);
+    }
+
+    function getRoomPuzzle(roomId) {
+        const row = getRoomRow(roomId);
+        if (!row || !row.puzzle_json) return null;
+        try { return JSON.parse(row.puzzle_json); } catch { return null; }
+    }
+
+    function cellsForWordServer(puzzle, r, c, dir) {
+        if (!puzzle) return [];
+        const rows = puzzle.rows, cols = puzzle.cols, grid = puzzle.grid;
+        if (r < 0 || c < 0 || r >= rows || c >= cols) return [];
+        const startCell = grid[r * cols + c];
+        if (!startCell || startCell.block) return [];
+        let startR = r, startC = c;
+        if (dir === 'across') {
+            while (startC - 1 >= 0 && !grid[r * cols + (startC - 1)].block) startC--;
+        } else {
+            while (startR - 1 >= 0 && !grid[(startR - 1) * cols + c].block) startR--;
+        }
+        const out = [];
+        if (dir === 'across') {
+            for (let cc = startC; cc < cols && !grid[r * cols + cc].block; cc++) out.push({ r, c: cc });
+        } else {
+            for (let rr = startR; rr < rows && !grid[rr * cols + c].block; rr++) out.push({ r: rr, c });
+        }
+        return out;
+    }
+
+    async function handleHint(ctx, msg) {
+        const { ws, client, logger } = ctx;
+        const action = String(msg.action || '').toLowerCase();
+        const scope = String(msg.scope || '').toLowerCase(); // 'square'|'word'|'puzzle'
+        const enabled = msg.enabled === true; // for toggle_show_mistakes
+
+        const roomId = client.room;
+        const userId = client.user?.id || client.id;
+        const roomRow = getRoomRow(roomId);
+        const source = roomRow?.source || null;
+        const date = roomRow?.publish_date || null;
+        const epoch = roomRow?.epoch || null;
+
+        const now = Date.now();
+
+        // Always log the action first (except for no-op disable show mistakes)
+        const logAction = (type, targetObj) => {
+            try {
+                const id = randomUUID();
+                db.prepare(`INSERT INTO cheat_actions(id, room_id, epoch, source, date, user_id, type, target_json, at)
+                            VALUES(?,?,?,?,?,?,?,?,?)`)
+                  .run(id, roomId, epoch || '', source || '', date || '', userId, String(type), JSON.stringify(targetObj || null), now);
+            } catch (e) {
+                logger.warn('hint', 'failed to log cheat_action:', e?.message || e);
+            }
+        };
+
+        if (action === 'toggle_show_mistakes') {
+            if (enabled) logAction('toggle_show_mistakes', { enabled: true });
+            // nothing else to do; client-only visualization
+            return;
+        }
+        if (action === 'rejection') {
+            logAction('rejection', {});
+            return;
+        }
+
+        const puzzle = getRoomPuzzle(roomId);
+        if (!puzzle) return;
+
+        const targets = [];
+        if (scope === 'square') {
+            targets.push({ r: Number(msg.r), c: Number(msg.c) });
+        } else if (scope === 'word') {
+            const r = Number(msg.r), c = Number(msg.c);
+            const dir = String(msg.dir) === 'down' ? 'down' : 'across';
+            cellsForWordServer(puzzle, r, c, dir).forEach(t => targets.push(t));
+        } else if (scope === 'puzzle') {
+            for (const cell of puzzle.grid) {
+                if (!cell.block) targets.push({ r: cell.r, c: cell.c });
+            }
+        }
+
+        // Log the action with a concise target descriptor
+        logAction(`${action}_${scope}`, scope === 'word' ? { r: msg.r, c: msg.c, dir: msg.dir } : (scope === 'square' ? { r: msg.r, c: msg.c } : { all: true }));
+
+        const letters = lettersForRoom(roomId);
+        for (const t of targets) {
+            const key = `${t.r},${t.c}`;
+            const idx = t.r * puzzle.cols + t.c;
+            const cell = puzzle.grid[idx];
+            if (!cell || cell.block) continue;
+            const expected = (cell.rebus ? String(cell.rebus) : (cell.sol || '')).toUpperCase();
+            const cur = (letters[key] || '').toUpperCase().trim();
+
+            if (action === 'check') {
+                if (!cur) continue; // nothing to check
+                if (expected && cur === expected) {
+                    // mark locked true, incorrect false, and set ink to locked via a system commit to update client styling
+                    setCellFlags(roomId, t.r, t.c, { locked: true, incorrect: false });
+                    const flagsRes = commitOp(roomId, 'set_cell_flags', { r: t.r, c: t.c, locked: true, incorrect: false }, userId, randomUUID());
+                    const flagsMsg = { type: 'commit', room: roomId, seq: flagsRes.seq, op: { type: 'set_cell_flags', r: t.r, c: t.c, locked: true, incorrect: false } };
+                    broadcast(roomId, flagsMsg);
+                    send(ws, flagsMsg);
+                    // bump ink to locked without attributing to participants
+                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: cur, ink: 'locked' }, '__system__', randomUUID());
+                    let resolvedOwnerUserId = null;
+                    try {
+                        const cellRow = db.prepare(`SELECT owner_user_id FROM cells WHERE room_id = ? AND r = ? AND c = ?`).get(roomId, t.r, t.c);
+                        if (cellRow && cellRow.owner_user_id) resolvedOwnerUserId = cellRow.owner_user_id;
+                    } catch {}
+                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: cur, ink: 'locked', userId: '__system__', ownerUserId: resolvedOwnerUserId } };
+                    broadcast(roomId, cellMsg);
+                    send(ws, cellMsg);
+                } else {
+                    setCellFlags(roomId, t.r, t.c, { incorrect: true });
+                    const flagsRes = commitOp(roomId, 'set_cell_flags', { r: t.r, c: t.c, locked: false, incorrect: true }, userId, randomUUID());
+                    const flagsMsg = { type: 'commit', room: roomId, seq: flagsRes.seq, op: { type: 'set_cell_flags', r: t.r, c: t.c, locked: false, incorrect: true } };
+                    broadcast(roomId, flagsMsg);
+                    send(ws, flagsMsg);
+                }
+            } else if (action === 'reveal') {
+                if (expected) {
+                    // write solution letter; do not attribute to real users
+                    const cellRes = commitOp(roomId, 'set_cell', { r: t.r, c: t.c, val: expected, ink: 'locked' }, '__system__', randomUUID());
+                    let resolvedOwnerUserId = null;
+                    try {
+                        const cellRow = db.prepare(`SELECT owner_user_id FROM cells WHERE room_id = ? AND r = ? AND c = ?`).get(roomId, t.r, t.c);
+                        if (cellRow && cellRow.owner_user_id) resolvedOwnerUserId = cellRow.owner_user_id;
+                    } catch {}
+                    const cellMsg = { type: 'commit', room: roomId, seq: cellRes.seq, op: { type: 'set_cell', r: t.r, c: t.c, val: expected, ink: 'locked', userId: '__system__', ownerUserId: resolvedOwnerUserId } };
+                    broadcast(roomId, cellMsg);
+                    send(ws, cellMsg);
+                    setCellFlags(roomId, t.r, t.c, { locked: true, incorrect: false });
+                    const flagsRes = commitOp(roomId, 'set_cell_flags', { r: t.r, c: t.c, locked: true, incorrect: false }, userId, randomUUID());
+                    const flagsMsg = { type: 'commit', room: roomId, seq: flagsRes.seq, op: { type: 'set_cell_flags', r: t.r, c: t.c, locked: true, incorrect: false } };
+                    broadcast(roomId, flagsMsg);
+                    send(ws, flagsMsg);
+                }
+            }
+        }
     }
 
     async function handleSetRebus(ctx, msg) {
@@ -2752,9 +2968,20 @@ wss.on('connection', (ws, req) => {
             }
         }
 
-        db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids, owner_counts_json, total_cells)
-              VALUES (?,?,?,?,?,?,?,?,?,?)`)
-            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds), JSON.stringify(ownerCounts), totalCells || null);
+        // Compute cheat flags for this epoch
+        let hasCheated = 0;
+        let rejections = 0;
+        try {
+            const acts = db.prepare(`SELECT type FROM cheat_actions WHERE room_id = ? AND epoch = ?`).all(client.room, epoch);
+            for (const a of acts) {
+                const t = String(a.type || '').toLowerCase();
+                if (t === 'rejection') rejections += 1; else hasCheated = 1;
+            }
+        } catch {}
+
+        db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids, owner_counts_json, total_cells, has_cheated, rejections)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds), JSON.stringify(ownerCounts), totalCells || null, hasCheated, rejections);
 
         pauseRoomTimer(client.room);
         const t = getRoomTimer(client.room);
@@ -2834,6 +3061,7 @@ wss.on('connection', (ws, req) => {
         'op:set_rebus': handleSetRebus,
         'op:load_puzzle': handleLoadPuzzle,
         'op:reset_puzzle': handleResetPuzzle,
+        'op:hint': handleHint,
         state: handleState,
         cursor: handleCursor,
         chat: handleChat,
