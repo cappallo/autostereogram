@@ -122,9 +122,25 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {typeof rejections === 'number' && rejections === 0 && (
-            <span title="Perfect — no rejections" className="animate-pulse">⭐</span>
-          )}
+          {typeof rejections === 'number' ? (
+            rejections === 0 ? (
+              <span
+                title="Perfect — no rejections"
+                className="text-yellow-400 animate-pulse"
+                style={{ filter: 'drop-shadow(0 0 4px rgba(250, 204, 21, 0.9))' }}
+              >
+                ⭐
+              </span>
+            ) : (
+              <span
+                title={`${rejections} rejection${rejections === 1 ? '' : 's'}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted text-foreground border border-border"
+              >
+                <span className="text-[10px]">✖</span>
+                <span className="font-semibold tabular-nums">{rejections}</span>
+              </span>
+            )
+          ) : null}
           <span>Solved in {formatSolveTime(solve.seconds || 0)}</span>
         </div>
       </div>
