@@ -432,13 +432,23 @@ export default function App() {
     }
   }, [room]);
 
-  // Update URL and localStorage when room changes
+  // Update localStorage when room changes (URL kept clean without params)
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROOM_STORAGE_KEY, room);
+    } catch {}
+  }, [room]);
+
+  // On initial load, if ?room= is present, persist to localStorage and clean the URL
   useEffect(() => {
     const url = new URL(window.location.href);
-    url.searchParams.set("room", room);
-    history.replaceState(null, "", url.toString());
-    localStorage.setItem(ROOM_STORAGE_KEY, room);
-  }, [room]);
+    const urlRoom = url.searchParams.get("room");
+    if (urlRoom && urlRoom.trim()) {
+      try { localStorage.setItem(ROOM_STORAGE_KEY, urlRoom.trim()); } catch {}
+      url.searchParams.delete("room");
+      history.replaceState(null, "", url.toString());
+    }
+  }, []);
 
   // Load previous rooms from localStorage on mount
   useEffect(() => {
@@ -4298,7 +4308,10 @@ export default function App() {
                   <button
                     className="text-xs text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline truncate max-w-[45vw]"
                     onClick={() => {
-                      navigator.clipboard.writeText(window.location.href);
+                      // Build a shareable URL that includes the room param even if the address bar is clean
+                      const u = new URL(window.location.href);
+                      u.searchParams.set('room', room);
+                      navigator.clipboard.writeText(u.toString());
                       setShowRoomTooltip(false);
                     }}
                   >

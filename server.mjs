@@ -505,45 +505,63 @@ function getRoomRow(roomId) {
     return row || null;
 }
 
+// Try a set of default sources for a given date, returning first success
+async function loadDefaultPuzzleForDate(date) {
+    const candidates = [
+        { src: 'latm', name: 'LA Times Mini' },
+        { src: 'lat',  name: 'LA Times' },
+        { src: 'uni',  name: 'Universal' },
+        { src: 'usa',  name: 'USA Today' },
+    ];
+
+    for (const cand of candidates) {
+        try {
+            logger.info('room-creation', `Attempting default puzzle: ${cand.name} (${cand.src}) ${date}`);
+            let data = getCachedPuzzle(cand.src, date);
+            if (!data) data = await downloadPuzzleWithXwordDl(cand.src, date);
+            const puzzle = parsePuz(data);
+            const processed = processEmojiInPuzzle(puzzle);
+            logger.info('room-creation', `Loaded default puzzle: ${cand.name} — ${processed.title}`);
+            return { source: cand.src, processed };
+        } catch (e) {
+            logger.warn('room-creation', `Failed to load ${cand.name}: ${e?.message || e}`);
+        }
+    }
+    return null;
+}
+
 async function createRoomIfMissing(roomId) {
     const now = Date.now();
     let row = getRoomRow(roomId);
     if (!row) {
         const epoch = randomUUID();
         const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+        const loaded = await loadDefaultPuzzleForDate(today);
 
-        try {
-            // Try to fetch today's LA Times Mini
-            logger.info('room-creation', `Fetching today's LA Times Mini for new room: ${roomId}`);
-
-            // Check cache first
-            let puzzleData = getCachedPuzzle('latm', today);
-
-            if (!puzzleData) {
-                // Download using shared function
-                puzzleData = await downloadPuzzleWithXwordDl('latm', today);
-            }
-
-            // Parse the puzzle data
-            const puzzle = parsePuz(puzzleData);
-            const processedPuzzle = processEmojiInPuzzle(puzzle);
-
-            logger.info('room-creation', `Successfully loaded LA Times Mini: ${processedPuzzle.title}`);
-
-            db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                .run(roomId, epoch, JSON.stringify(processedPuzzle), now, 'latm', today, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '');
-
-        } catch (error) {
-            // Fallback to empty demo puzzle if LA Times Mini fetch fails
-            logger.warn('room-creation', `Failed to fetch LA Times Mini, falling back to demo puzzle: ${error.message}`);
-
+        if (loaded) {
+            db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date, title, author, copyright, notes)
+                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                .run(
+                    roomId,
+                    epoch,
+                    JSON.stringify(loaded.processed),
+                    now,
+                    loaded.source,
+                    today,
+                    loaded.processed.title || '',
+                    loaded.processed.author || '',
+                    loaded.processed.copyright || '',
+                    loaded.processed.notes || ''
+                );
+        } else {
+            // Last-resort demo grid if all downloads failed
+            logger.warn('room-creation', `All default puzzle downloads failed; using demo grid`);
             const rows = 9, cols = 10;
             const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
                 r: Math.floor(i / cols),
                 c: i % cols,
-                block: false,   // all white to start
+                block: false,
             }));
-
             const emptyPuzzle = {
                 title: "Realtime Demo",
                 author: "Bossword",
@@ -552,12 +570,41 @@ async function createRoomIfMissing(roomId) {
                 grid: emptyGrid,
                 clues: { across: {}, down: {} },
             };
-
             db.prepare(`INSERT INTO rooms(id, epoch, seq, puzzle_json, updated_at, source, publish_date) VALUES (?, ?, 0, ?, ?, ?, ?)`)
                 .run(roomId, epoch, JSON.stringify(emptyPuzzle), now, 'demo', today);
         }
 
         row = getRoomRow(roomId);
+    } else {
+        // Auto-upgrade preexisting demo rooms to a real daily puzzle for today
+        try {
+            const isDemo = !row.source || row.source === 'demo';
+            const hasEmptyMeta = !row.publish_date && !row.title && !row.author;
+            if (isDemo || hasEmptyMeta) {
+                const today = new Date().toISOString().split('T')[0];
+                const upgrade = await loadDefaultPuzzleForDate(today);
+                if (upgrade) {
+                    const nextEpoch = randomUUID();
+                    db.prepare(`UPDATE rooms SET epoch = ?, seq = 0, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
+                        .run(
+                            nextEpoch,
+                            JSON.stringify(upgrade.processed),
+                            Date.now(),
+                            upgrade.source,
+                            today,
+                            upgrade.processed.title || '',
+                            upgrade.processed.author || '',
+                            upgrade.processed.copyright || '',
+                            upgrade.processed.notes || '',
+                            roomId
+                        );
+                    row = getRoomRow(roomId);
+                    logger.info('room-creation', `Upgraded demo room ${roomId} to ${upgrade.source} ${today}`);
+                }
+            }
+        } catch (e) {
+            logger.warn('room-creation', `Demo upgrade check failed for ${roomId}: ${e?.message || e}`);
+        }
     }
     return row;
 }
@@ -940,10 +987,19 @@ function downloadPuzzleWithXwordDl(source, date) {
         logger.info('download', `Downloading puzzle: ${source} ${date}`);
         const child = spawn('xword-dl', [source, '--date', date], {
             stdio: ['pipe', 'pipe', 'pipe'],
-            cwd: process.cwd()
+            cwd: process.cwd(),
+            env: {
+                ...process.env,
+                PATH: `${process.env.PATH || ''}:/home/tc/.local/bin:/usr/local/bin:/usr/bin`
+            }
         });
 
         let errorData = '';
+        const chunks = [];
+
+        child.stdout.on('data', (data) => {
+            chunks.push(data);
+        });
 
         child.stderr.on('data', (data) => {
             errorData += data.toString();
@@ -952,30 +1008,37 @@ function downloadPuzzleWithXwordDl(source, date) {
         child.on('close', async (code) => {
             if (code === 0) {
                 try {
-                    // Find the downloaded .puz file
-                    const files = fs.readdirSync('.');
-                    const puzzleFile = files.find(file => file.endsWith('.puz') && file.includes(date.replace(/-/g, '')));
+                    // Prefer stdout if provided (many xword-dl implementations output .puz to stdout)
+                    const buf = chunks.length ? Buffer.concat(chunks) : null;
+                    if (buf && buf.length > 0) {
+                        cachePuzzle(source, date, buf);
+                        return resolve(buf);
+                    }
 
+                    // Fallback: find a .puz file emitted to cwd
+                    const files = fs.readdirSync('.');
+                    const target = date.replace(/-/g, '');
+                    const puzzleFile = files.find(file => file.toLowerCase().endsWith('.puz') && file.includes(target));
                     if (puzzleFile) {
                         const puzzleData = fs.readFileSync(puzzleFile);
-                        // Cache the puzzle
                         cachePuzzle(source, date, puzzleData);
-                        // Clean up the downloaded file
-                        fs.unlinkSync(puzzleFile);
-                        resolve(puzzleData);
-                    } else {
-                        reject(new Error('Puzzle file not found after download'));
+                        try { fs.unlinkSync(puzzleFile); } catch {}
+                        return resolve(puzzleData);
                     }
+
+                    return reject(new Error('Puzzle data not found (no stdout and no .puz file)'));
                 } catch (fileError) {
-                    reject(new Error(`Failed to read puzzle file: ${fileError.message}`));
+                    return reject(new Error(`Failed to read puzzle data: ${fileError.message}`));
                 }
-            } else {
-                reject(new Error(`Failed to download puzzle: ${errorData || 'Unknown error'}`));
             }
+            return reject(new Error(`Failed to download puzzle: ${errorData || `exit ${code}`}`));
         });
 
         child.on('error', (err) => {
-            reject(new Error(`xword-dl process error: ${err.message}`));
+            if (err && err.code === 'ENOENT') {
+                return reject(new Error(`xword-dl not found in PATH. Install it (e.g., \`pipx install xword-dl\` or \`pip3 install xword-dl\`) and ensure the service user can execute it.`));
+            }
+            return reject(new Error(`xword-dl process error: ${err.message}`));
         });
     });
 }
