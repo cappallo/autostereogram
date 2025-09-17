@@ -2710,10 +2710,10 @@ export default function App() {
     }
   }, [puzzle, dir, navMode, goBackDirty, move, get, onCellInput]);
 
-  const handleBackspaceInput = useCallback((r: number, c: number) => {
+  const handleBackspaceInput = useCallback((r: number, c: number, suppressHaptic?: boolean) => {
     const currentLetter = get(r, c);
 
-    triggerHapticFeedback('medium');
+    if (!suppressHaptic) triggerHapticFeedback('medium');
     if (currentLetter && currentLetter.trim() !== '') {
       // If there's a letter in current cell, delete it and don't move cursor
       onCellInput(r, c, "");
@@ -3834,7 +3834,7 @@ export default function App() {
               return;
             }
             const { r, c } = sel;
-            handleBackspaceInput(r, c);
+            handleBackspaceInput(r, c, true);
           }}
         />
 
