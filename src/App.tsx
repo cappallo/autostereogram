@@ -149,7 +149,7 @@ function PlayerProgressBar({
     </div>
   );
 }
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Share2, Check } from "lucide-react";
 import { ThemeToggle } from "./components/theme-toggle";
 import { StatsDialog } from "./components/StatsDialog";
 import { useTheme } from './lib/use-theme';
@@ -423,6 +423,31 @@ export default function App() {
       return () => clearTimeout(timer);
     }
   }, [showRoomTooltip]);
+
+  // Brief visual feedback when room URL is copied
+  const [roomCopied, setRoomCopied] = useState(false);
+  const roomCopiedTimerRef = useRef<number | null>(null);
+  const handleCopyRoomUrl = useCallback(() => {
+    const u = new URL(window.location.href);
+    u.searchParams.set('room', room);
+    navigator.clipboard.writeText(u.toString()).catch(() => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = u.toString();
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {}
+    }).finally(() => {
+      setShowRoomTooltip(false);
+      setRoomCopied(true);
+      if (roomCopiedTimerRef.current) window.clearTimeout(roomCopiedTimerRef.current);
+      roomCopiedTimerRef.current = window.setTimeout(() => setRoomCopied(false), 1500);
+    });
+  }, [room]);
 
   // Show tooltip when room changes to something different from localStorage
   useEffect(() => {
@@ -4309,24 +4334,25 @@ export default function App() {
         {/* Right of title: stack room/timer over source/date; keep compact so height <= title/buttons */}
         <div className="flex flex-col justify-center min-w-0 leading-tight space-y-0.5">
           {/* Row 1: room + timer */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-6 min-w-0">
             <TooltipProvider>
-              <Tooltip open={showRoomTooltip}>
+              <Tooltip open={showRoomTooltip || roomCopied}>
                 <TooltipTrigger asChild>
                   <button
-                    className="text-xs text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline truncate max-w-[45vw]"
-                    onClick={() => {
-                      // Build a shareable URL that includes the room param even if the address bar is clean
-                      const u = new URL(window.location.href);
-                      u.searchParams.set('room', room);
-                      navigator.clipboard.writeText(u.toString());
-                      setShowRoomTooltip(false);
-                    }}
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer underline-offset-4 hover:underline truncate max-w-[45vw]"
+                    onClick={handleCopyRoomUrl}
+                    aria-label="Copy room link"
+                    title="Copy room link"
                   >
-                    {room}
+                    <span className="truncate">{room}</span>
+                    <span className={cn("flex-shrink-0 transition-colors", roomCopied ? "text-emerald-500" : "text-muted-foreground")}
+                      aria-hidden="true"
+                    >
+                      {roomCopied ? <Check className="w-3 h-3" /> : <Share2 className="w-3 h-3" />}
+                    </span>
                   </button>
                 </TooltipTrigger>
-                <TooltipContent>Click to copy room URL</TooltipContent>
+                <TooltipContent>{roomCopied ? 'Copied!' : 'Click to copy room URL'}</TooltipContent>
               </Tooltip>
             </TooltipProvider>
             {/* Timer display */}
