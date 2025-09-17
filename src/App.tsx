@@ -2699,10 +2699,20 @@ export default function App() {
     if (currentLetter && currentLetter.trim() !== '') {
       // If there's a letter in current cell, delete it and don't move cursor
       onCellInput(r, c, "");
-    } else {
-      handleBackspaceNavigation(r, c);
+      return;
     }
-  }, [get, onCellInput, handleBackspaceNavigation]);
+
+    // Prefer typed-history traversal if available (mirrors Dirty/mobile behavior)
+    if (modificationHistory.current.length > 0) {
+      const lastModified = modificationHistory.current.pop()!;
+      move(lastModified.r, lastModified.c, lastModified.direction);
+      onCellInput(lastModified.r, lastModified.c, "");
+      return;
+    }
+
+    // Fallback to word-boundary navigation behavior
+    handleBackspaceNavigation(r, c);
+  }, [get, onCellInput, handleBackspaceNavigation, move]);
 
   const handleArrowKeys = useCallback((key: string, r: number, c: number) => {
     if (!puzzle) return;
@@ -3806,57 +3816,7 @@ export default function App() {
               return;
             }
             const { r, c } = sel;
-            const currentLetter = get(r, c);
-
-            if (currentLetter && currentLetter.trim() !== '') {
-              // If there's a letter in current cell, delete it and don't move cursor
-              onCellInput(r, c, "");
-            } else {
-              // Check if we have modification history to use
-              if (modificationHistory.current.length > 0) {
-                // Pop the last modified coordinate from history
-                const lastModified = modificationHistory.current.pop()!;
-
-                // Move to that coordinate and delete its value, restoring original direction
-                move(lastModified.r, lastModified.c, lastModified.direction);
-                onCellInput(lastModified.r, lastModified.c, "");
-                return;
-              }
-
-              // Fallback to original logic if no modification history
-              // Check if we're at the beginning of a word
-              const wordCells = cellsForWord(puzzle, r, c, dir);
-              const isAtWordStart = wordCells.length > 0 && wordCells[0].r === r && wordCells[0].c === c;
-
-              if (isAtWordStart) {
-                if (navMode === 'dirty') {
-                  if (goBackDirty(true)) { return; }  // erase after move
-                }
-                // At word start: jump to final letter of previous clue
-                const currentClue = clueFor(puzzle, r, c, dir);
-                if (currentClue) {
-                  const currentClueNum = parseInt(currentClue.label.split(' ')[0]);
-                  const prevClueEnd = findPreviousClue(puzzle, currentClueNum, dir);
-                  if (prevClueEnd) {
-                    move(prevClueEnd.r, prevClueEnd.c, dir);
-                    // Delete the letter in the previous cell if any
-                    const prevLetter = get(prevClueEnd.r, prevClueEnd.c);
-                    if (prevLetter && prevLetter.trim() !== '') {
-                      onCellInput(prevClueEnd.r, prevClueEnd.c, "");
-                    }
-                  }
-                }
-              } else {
-                // Not at word start: move back one cell
-                const prev = nextCoord(puzzle, r, c, dir, -1);
-                move(prev.r, prev.c, dir);
-                // Delete the letter in the previous cell if any
-                const prevLetter = get(prev.r, prev.c);
-                if (prevLetter && prevLetter.trim() !== '') {
-                  onCellInput(prev.r, prev.c, "");
-                }
-              }
-            }
+            handleBackspaceInput(r, c);
           }}
         />
 
