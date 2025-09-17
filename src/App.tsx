@@ -183,12 +183,17 @@ type WSIncoming =
   | { type: "clear_chat"; from: string; at: number }
   | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
   | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op: { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType } }
+  | { type: "commit"; seq: number; op:
+      | { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType }
+      | { type: "set_rebus"; r: number; c: number; text: string; ownerUserId?: string | null }
+    }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
   | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string }
   | { type: "emoji"; from: string; emoji: string; r: number; c: number; at: number };
+
+type CommitMsg = Extract<WSIncoming, { type: "commit" }>;
 
 // ──────────────────────────────────────────────────────────────────────────
 // Utils: numbering, indexing, clues, colors
@@ -1015,7 +1020,7 @@ export default function App() {
     setShouldMoveToFirstAcross(true);
   }, [clearStateFromLocalStorage, currentPuzzleDate, currentPuzzleSource, letters, selfId]);
 
-  const handleCommit = useCallback((msg: WSIncoming & { type: 'commit' }, ws: WebSocket) => {
+  const handleCommit = useCallback((msg: CommitMsg, ws: WebSocket) => {
     // Ordered reconciliation (be tolerant to out-of-order commits — request state but still apply)
     if ((seqRef.current ?? 0) + 1 !== msg.seq) {
       try { ws.send(JSON.stringify({ type: 'state' })); } catch { }
@@ -1024,21 +1029,22 @@ export default function App() {
     }
 
     if (msg.op.type === 'set_cell') {
-      console.log(`${DEBUG_PREFIX} Processing commit for cell (${msg.op.r},${msg.op.c}) = '${msg.op.val}' ink='${msg.op.ink}' in room ${room}`);
+      const op = msg.op;
+      console.log(`${DEBUG_PREFIX} Processing commit for cell (${op.r},${op.c}) = '${op.val}' ink='${op.ink}' in room ${room}`);
 
       setLetters(prev => {
         console.log(`${DEBUG_PREFIX} Previous letters state:`, prev);
-        const next = { ...prev, [`${msg.op.r},${msg.op.c}`]: msg.op.val };
+        const next = { ...prev, [`${op.r},${op.c}`]: op.val };
         console.log(`${DEBUG_PREFIX} New letters state:`, next);
         return next;
       });
 
       // Track owner from authoritative commit (prefer resolved ownerUserId from server)
       setCellOwners(prev => {
-        const k = `${msg.op.r},${msg.op.c}`;
+        const k = `${op.r},${op.c}`;
         const next = { ...prev };
-        if (msg.op.val && msg.op.val.trim()) {
-          const resolved = (msg.op.ownerUserId && msg.op.ownerUserId.trim()) ? msg.op.ownerUserId : (msg.op.userId || '');
+        if (op.val && op.val.trim()) {
+          const resolved = (op.ownerUserId && op.ownerUserId.trim()) ? op.ownerUserId : (op.userId || '');
           if (resolved) next[k] = resolved; else delete next[k];
         } else {
           delete next[k];
@@ -1048,10 +1054,25 @@ export default function App() {
 
       // Track ink from authoritative commit
       setCellInks(prev => {
-        const k = `${msg.op.r},${msg.op.c}`;
+        const k = `${op.r},${op.c}`;
         const next = { ...prev };
-        if (msg.op.val && msg.op.val.trim() && msg.op.ink) next[k] = msg.op.ink;
+        if (op.val && op.val.trim() && op.ink) next[k] = op.ink;
         else delete next[k];
+        return next;
+      });
+    } else if (msg.op.type === 'set_rebus') {
+      const { r, c, text } = msg.op;
+      const k = `${r},${c}`;
+      setRebusEntries(prev => {
+        const next = { ...prev };
+        const t = (text || '').toUpperCase().trim();
+        if (t) next[k] = t; else delete next[k];
+        return next;
+      });
+      setCellOwners(prev => {
+        const next = { ...prev };
+        const t = (text || '').trim();
+        if (t && msg.op.ownerUserId) next[k] = msg.op.ownerUserId; else if (!t) delete next[k];
         return next;
       });
     }
@@ -4099,7 +4120,7 @@ export default function App() {
         </Dialog>
 
         {/* Rebus Input Dialog */}
-        <Dialog open={rebusPopupOpen} onOpenChange={setRebusPopupOpen}>
+        <Dialog open={rebusPopupOpen} onOpenChange={setRebusPopupOpen} align="top">
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Enter Rebus</DialogTitle>
@@ -4107,18 +4128,21 @@ export default function App() {
             <div className="space-y-4">
               <Input
                 value={rebusInputValue}
-                onChange={(e) => setRebusInputValue(e.target.value)}
+                onChange={(e) => setRebusInputValue(e.target.value.toUpperCase())}
                 placeholder="Enter rebus text (e.g., HEART, STAR)"
+                autoCapitalize="characters"
+                className="uppercase"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     const cellKey = `${sel.r},${sel.c}`;
-                    const newRebusEntries = { ...rebusEntries };
-                    if (rebusInputValue.trim()) {
-                      newRebusEntries[cellKey] = rebusInputValue.trim();
-                    } else {
-                      delete newRebusEntries[cellKey];
-                    }
-                    setRebusEntries(newRebusEntries);
+                    const val = rebusInputValue.trim().toUpperCase();
+                    const opId = nanoid();
+                    sendCritical({ type: 'op:set_rebus', opId, epoch: epochRef.current, r: sel.r, c: sel.c, text: val });
+                    setRebusEntries(prev => {
+                      const next = { ...prev };
+                      if (val) next[cellKey] = val; else delete next[cellKey];
+                      return next;
+                    });
                     setRebusPopupOpen(false);
                     setRebusInputValue("");
                   }
@@ -4136,7 +4160,7 @@ export default function App() {
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          setRebusInputValue(entry);
+                          setRebusInputValue(entry.toUpperCase());
                         }}
                       >
                         {entry}
@@ -4146,26 +4170,41 @@ export default function App() {
                 </div>
               )}
             </div>
-            <DialogFooter>
+            <DialogFooter className="gap-2 sm:gap-0">
               <Button variant="outline" onClick={() => {
                 setRebusPopupOpen(false);
                 setRebusInputValue("");
               }}>
                 Cancel
               </Button>
-              <Button onClick={() => {
+              <Button variant="outline" onClick={() => {
                 const cellKey = `${sel.r},${sel.c}`;
-                const newRebusEntries = { ...rebusEntries };
-                if (rebusInputValue.trim()) {
-                  newRebusEntries[cellKey] = rebusInputValue.trim();
-                } else {
-                  delete newRebusEntries[cellKey];
-                }
-                setRebusEntries(newRebusEntries);
+                const opId = nanoid();
+                sendCritical({ type: 'op:set_rebus', opId, epoch: epochRef.current, r: sel.r, c: sel.c, text: '' });
+                setRebusEntries(prev => {
+                  const next = { ...prev };
+                  delete next[cellKey];
+                  return next;
+                });
                 setRebusPopupOpen(false);
                 setRebusInputValue("");
               }}>
-                {rebusInputValue.trim() ? 'Set Rebus' : 'Clear Rebus'}
+                Clear Rebus
+              </Button>
+              <Button onClick={() => {
+                const cellKey = `${sel.r},${sel.c}`;
+                const val = rebusInputValue.trim().toUpperCase();
+                const opId = nanoid();
+                sendCritical({ type: 'op:set_rebus', opId, epoch: epochRef.current, r: sel.r, c: sel.c, text: val });
+                setRebusEntries(prev => {
+                  const next = { ...prev };
+                  if (val) next[cellKey] = val; else delete next[cellKey];
+                  return next;
+                });
+                setRebusPopupOpen(false);
+                setRebusInputValue("");
+              }}>
+                Set Rebus
               </Button>
             </DialogFooter>
           </DialogContent>

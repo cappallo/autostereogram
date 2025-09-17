@@ -5,6 +5,7 @@ interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: React.ReactNode;
+  align?: 'center' | 'top';
 }
 
 interface DialogContentProps {
@@ -27,18 +28,21 @@ interface DialogFooterProps {
   children: React.ReactNode;
 }
 
-function Dialog({ open, onOpenChange, children }: DialogProps) {
+function Dialog({ open, onOpenChange, children, align = 'center' }: DialogProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className={cn(
+      "fixed inset-0 z-50 flex justify-center",
+      align === 'top' ? 'items-start' : 'items-center'
+    )}>
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50"
         onClick={() => onOpenChange(false)}
       />
       {/* Dialog content */}
-      <div className="relative z-50">
+      <div className={cn("relative z-50", align === 'top' ? 'mt-[20vh]' : undefined)}>
         {children}
       </div>
     </div>
