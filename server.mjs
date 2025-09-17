@@ -364,6 +364,14 @@ CREATE TABLE IF NOT EXISTS cells (
   owner_user_id TEXT,
   PRIMARY KEY(room_id, r, c)
 );
+CREATE TABLE IF NOT EXISTS cell_letter_owners (
+  room_id TEXT NOT NULL,
+  r INTEGER NOT NULL,
+  c INTEGER NOT NULL,
+  letter TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  PRIMARY KEY(room_id, r, c, letter)
+);
 CREATE TABLE IF NOT EXISTS ops (
   op_id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
@@ -1233,25 +1241,46 @@ function commitOp(roomId, type, payload, userId, opId) {
             let inkType = null;
             if (trimmed) {
                 const valU = String(trimmed).toUpperCase();
-                // Find the seq of the most recent load_puzzle for this room (start of current epoch)
-                const load = db.prepare(`
-                    SELECT seq FROM ops WHERE room_id = ? AND type = 'load_puzzle' ORDER BY seq DESC LIMIT 1
-                `).get(roomId);
-                const startSeq = load?.seq || 0;
-                // Earliest user who ever entered this same letter in this cell during current epoch
-                const earliest = db.prepare(`
-                    SELECT user_id FROM ops
-                    WHERE room_id = ?
-                      AND type = 'set_cell'
-                      AND seq >= ?
-                      AND TRIM(json_extract(payload_json,'$.val')) != ''
-                      AND CAST(json_extract(payload_json,'$.r') AS INTEGER) = ?
-                      AND CAST(json_extract(payload_json,'$.c') AS INTEGER) = ?
-                      AND UPPER(json_extract(payload_json,'$.val')) = ?
-                    ORDER BY seq ASC
-                    LIMIT 1
-                `).get(roomId, startSeq, Number(r), Number(c), valU);
-                resolvedOwner = earliest?.user_id || userId;
+                // First, consult per-letter owner cache for this room/cell/letter
+                const cached = db.prepare(`
+                    SELECT owner_user_id FROM cell_letter_owners
+                    WHERE room_id = ? AND r = ? AND c = ? AND letter = ?
+                `).get(roomId, Number(r), Number(c), valU);
+
+                if (cached && cached.owner_user_id) {
+                    resolvedOwner = cached.owner_user_id;
+                } else {
+                    // Fall back to scanning ops history within current epoch
+                    const load = db.prepare(`
+                        SELECT seq FROM ops 
+                        WHERE room_id = ? AND type IN ('load_puzzle','reset_puzzle') 
+                        ORDER BY seq DESC LIMIT 1
+                    `).get(roomId);
+                    const startSeq = load?.seq || 0;
+                    const earliest = db.prepare(`
+                        SELECT user_id FROM ops
+                        WHERE room_id = ?
+                          AND type = 'set_cell'
+                          AND seq >= ?
+                          AND TRIM(json_extract(payload_json,'$.val')) != ''
+                          AND CAST(json_extract(payload_json,'$.r') AS INTEGER) = ?
+                          AND CAST(json_extract(payload_json,'$.c') AS INTEGER) = ?
+                          AND UPPER(json_extract(payload_json,'$.val')) = ?
+                        ORDER BY seq ASC
+                        LIMIT 1
+                    `).get(roomId, startSeq, Number(r), Number(c), valU);
+                    resolvedOwner = earliest?.user_id || userId;
+
+                    // Seed cache for future lookups; do not overwrite existing
+                    try {
+                        db.prepare(`
+                            INSERT OR IGNORE INTO cell_letter_owners(room_id, r, c, letter, owner_user_id)
+                            VALUES(?,?,?,?,?)
+                        `).run(roomId, Number(r), Number(c), valU, resolvedOwner);
+                    } catch (e) {
+                        logger.warn('commitOp', 'Failed to seed cell_letter_owners:', e?.message || e);
+                    }
+                }
                 inkType = (ink || 'normal');
             }
             const result = db.prepare(`
@@ -1297,6 +1326,8 @@ function commitOp(roomId, type, payload, userId, opId) {
             // new epoch, clear letters, write puzzle with metadata
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            // Also clear per-letter owner cache for this room
+            try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
                 .run(epoch, nextSeq, JSON.stringify(processedPuzzle), Date.now(), source || null, publishDate || null, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '', roomId);
 
@@ -1327,6 +1358,8 @@ function commitOp(roomId, type, payload, userId, opId) {
         } else if (type === 'reset_puzzle') {
             const epoch = randomUUID();
             db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+            // Also clear per-letter owner cache for this room
+            try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
             db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, updated_at = ? WHERE id = ?`)
                 .run(epoch, nextSeq, Date.now(), roomId);
             db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at)
