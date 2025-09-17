@@ -797,6 +797,19 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
     const source = roomRow?.source;
     const publishDate = roomRow?.publish_date;
 
+    // If the board has no letters, keep timer at 0 and do not hydrate from user state/solves
+    try {
+        const letters = lettersForRoom(roomId);
+        const hasAnyLetter = Object.values(letters || {}).some(v => v && String(v).trim() !== '');
+        if (!hasAnyLetter) {
+            updateRoomTimer(roomId, 0, false, null);
+            if (shouldBroadcast) {
+                broadcast(roomId, { type: 'timer_sync', action: 'pause', seconds: 0, isRunning: false, from: 'server' });
+            }
+            return { elapsedSeconds: 0, isRunning: false };
+        }
+    } catch {}
+
     // Collect all present user IDs
     const presentUserIds = [];
     for (const c of roomSet(roomId)) {
@@ -2300,7 +2313,24 @@ wss.on('connection', (ws, req) => {
     async function handleResetPuzzle(ctx, msg) {
         const { ws, client } = ctx;
         const { opId } = msg;
+        // Reset room timer to zero and persist reset for all present users
         resetRoomTimer(client.room);
+        try {
+            persistTimerForAllPresentUsers(client.room, 0);
+            // Also hard-reset saved timers for present users in user_puzzle_states
+            const roomRow = getRoomRow(client.room);
+            if (roomRow && roomRow.source && roomRow.publish_date) {
+                const source = roomRow.source;
+                const date = roomRow.publish_date;
+                for (const c of roomSet(client.room)) {
+                    const uid = c.user?.id || c.id;
+                    try {
+                        db.prepare(`UPDATE user_puzzle_states SET timer_seconds = 0 WHERE user_id = ? AND source = ? AND date = ?`)
+                          .run(uid, source, date);
+                    } catch {}
+                }
+            }
+        } catch {}
         commitOp(client.room, 'reset_puzzle', {}, client.user?.id, opId);
         const snap = await snapshot(client.room, client.user?.id);
         broadcast(client.room, { type: 'epoch', ...snap });
