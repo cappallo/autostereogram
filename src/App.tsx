@@ -2504,10 +2504,19 @@ export default function App() {
   }, [isMobileChatOpen, showWordPane, shouldShowProgressBar]);
 
   const solvedPct = useMemo(() => {
-    const total = puzzle?.grid.filter((c) => !c.block).length; let filled = 0, correct = 0;
-    for (const cell of puzzle?.grid || []) { if (cell.block) continue; const k = keyOf(cell.r, cell.c); const l = letters[k]; if (l && l !== " ") filled++; if (l && cell.sol && l === cell.sol) correct++; }
+    if (!puzzle) return { filled: 0, total: 0, correct: 0 };
+    const total = puzzle.grid.filter((c) => !c.block).length;
+    let filled = 0, correct = 0;
+    for (const cell of puzzle.grid) {
+      if (cell.block) continue;
+      const k = `${cell.r},${cell.c}`;
+      const userStr = (rebusEntries[k] || letters[k] || '').trim().toUpperCase();
+      const expected = ((cell as any).rebus ? String((cell as any).rebus) : (cell.sol || '')).trim().toUpperCase();
+      if (userStr) filled++;
+      if (userStr && expected && userStr === expected) correct++;
+    }
     return { filled, total, correct };
-  }, [puzzle, letters]);
+  }, [puzzle, letters, rebusEntries]);
 
   const onCellInput = useCallback((r: number, c: number, raw: string) => {
     // Block input while disconnected; show reconnect UI instead
@@ -2860,7 +2869,7 @@ export default function App() {
     for (const cell of puzzle.grid) {
       if (cell.block) continue;
       const k = `${cell.r},${cell.c}`;
-      const has = letters[k] && letters[k].trim() !== '';
+      const has = ((rebusEntries[k] && rebusEntries[k].trim() !== '') || (letters[k] && letters[k].trim() !== ''));
       if (!has) continue;
       const uid = cellOwners[k];
       if (uid) {
@@ -2910,7 +2919,7 @@ export default function App() {
     }
 
     return contributionsList;
-  }, [puzzle, letters, cellOwners, solvedPct, nameBook, offlineUserNames, selfId, name, roster]);
+  }, [puzzle, letters, rebusEntries, cellOwners, solvedPct, nameBook, offlineUserNames, selfId, name, roster]);
 
   const logPuzzleSolve = useCallback((source: string, date: string) => {
     try {

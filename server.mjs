@@ -865,17 +865,31 @@ function saveUserPuzzleState(userId, source, date, cells, owners, timerSeconds =
     const now = Date.now();
 
     // Upsert with merged snapshot and safe timer handling
-    db.prepare(`
-        INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated, last_change_at, rebuses_json)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(user_id, source, date) DO UPDATE SET
-            cells_json = excluded.cells_json,
-            owners_json = excluded.owners_json,
-            timer_seconds = excluded.timer_seconds,
-            last_updated = excluded.last_updated,
-            last_change_at = excluded.last_change_at,
-            rebuses_json = excluded.rebuses_json
-    `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now, nextChangeAt, rebusesJson);
+    try {
+        db.prepare(`
+            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated, last_change_at, rebuses_json)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, source, date) DO UPDATE SET
+                cells_json = excluded.cells_json,
+                owners_json = excluded.owners_json,
+                timer_seconds = excluded.timer_seconds,
+                last_updated = excluded.last_updated,
+                last_change_at = excluded.last_change_at,
+                rebuses_json = excluded.rebuses_json
+        `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now, nextChangeAt, rebusesJson);
+    } catch (e) {
+        // Backward-compat: older DBs without rebuses_json column
+        db.prepare(`
+            INSERT INTO user_puzzle_states(id, user_id, source, date, cells_json, owners_json, timer_seconds, last_updated, last_change_at)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, source, date) DO UPDATE SET
+                cells_json = excluded.cells_json,
+                owners_json = excluded.owners_json,
+                timer_seconds = excluded.timer_seconds,
+                last_updated = excluded.last_updated,
+                last_change_at = excluded.last_change_at
+        `).run(stateId, userId, source, date, cellsJson, ownersJson, finalTimerSeconds, now, nextChangeAt);
+    }
 }
 
 // --- Helpers for user×puzzle timer persistence & sync ------------------------
@@ -1026,10 +1040,23 @@ function syncTimerToMaxAmongPresent(roomId, opts = {}) {
 function loadUserPuzzleState(userId, source, date) {
     if (!userId || !source || !date) return null;
 
-    const state = db.prepare(`
-        SELECT cells_json, timer_seconds, owners_json, rebuses_json FROM user_puzzle_states
-        WHERE user_id = ? AND source = ? AND date = ?
-    `).get(userId, source, date);
+    let state = null;
+    try {
+        // Prefer newer schema including rebuses_json
+        state = db.prepare(`
+            SELECT cells_json, timer_seconds, owners_json, rebuses_json FROM user_puzzle_states
+            WHERE user_id = ? AND source = ? AND date = ?
+        `).get(userId, source, date);
+    } catch (e) {
+        // Backward-compat: older DBs without rebuses_json
+        try {
+            state = db.prepare(`
+                SELECT cells_json, timer_seconds, owners_json FROM user_puzzle_states
+                WHERE user_id = ? AND source = ? AND date = ?
+            `).get(userId, source, date);
+            if (state) state.rebuses_json = null;
+        } catch { state = null; }
+    }
 
     if (!state) return null;
 
