@@ -183,11 +183,12 @@ type WSIncoming =
   | { type: "clear_chat"; from: string; at: number }
   | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; cellFlags?: Record<string, CellFlags>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
   | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; cellFlags?: Record<string, CellFlags>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op:
-      | { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType }
-      | { type: "set_rebus"; r: number; c: number; text: string; ownerUserId?: string | null }
-      | { type: "set_cell_flags"; r: number; c: number; locked?: boolean; incorrect?: boolean }
-    }
+  | {
+    type: "commit"; seq: number; op:
+    | { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType }
+    | { type: "set_rebus"; r: number; c: number; text: string; ownerUserId?: string | null }
+    | { type: "set_cell_flags"; r: number; c: number; locked?: boolean; incorrect?: boolean }
+  }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
@@ -446,7 +447,7 @@ export default function App() {
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-      } catch {}
+      } catch { }
     }).finally(() => {
       setShowRoomTooltip(false);
       setRoomCopied(true);
@@ -467,7 +468,7 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(ROOM_STORAGE_KEY, room);
-    } catch {}
+    } catch { }
   }, [room]);
 
   // On initial load, if ?room= is present, persist to localStorage and clean the URL
@@ -475,7 +476,7 @@ export default function App() {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
     if (urlRoom && urlRoom.trim()) {
-      try { localStorage.setItem(ROOM_STORAGE_KEY, urlRoom.trim()); } catch {}
+      try { localStorage.setItem(ROOM_STORAGE_KEY, urlRoom.trim()); } catch { }
       url.searchParams.delete("room");
       history.replaceState(null, "", url.toString());
     }
@@ -3112,7 +3113,7 @@ export default function App() {
         if (!previouslyComplete) {
           setShowCompletionFeedback('incorrect');
           // Log a rejection attempt for stats
-          try { sendCritical({ type: 'op:hint', action: 'rejection' }); } catch {}
+          try { sendCritical({ type: 'op:hint', action: 'rejection' }); } catch { }
           setTimeout(() => setShowCompletionFeedback(null), 2000);
         }
       }
@@ -3206,7 +3207,7 @@ export default function App() {
 
       // Upload the raw file to server uploads dir (overwrite by date)
       try {
-        await fetch(`/api/upload-puzzle?date=${encodeURIComponent(inferred)}&filename=${encodeURIComponent(name)}` , {
+        await fetch(`/api/upload-puzzle?date=${encodeURIComponent(inferred)}&filename=${encodeURIComponent(name)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: buf,
@@ -4447,8 +4448,14 @@ export default function App() {
     })();
 
     return <header className="flex items-center justify-between gap-4 pb-4">
-      <div className="flex items-center gap-3 min-w-0">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">CrossOff</h1>
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* App icon only, larger and aligned left */}
+        <img
+          src="/bossword.png"
+          alt="CrossOff app icon"
+          className="h-8 w-8 sm:h-9 sm:w-9 rounded object-contain shrink-0 select-none transform origin-left scale-[1.5] sm:scale-[1.6] mr-4"
+          draggable={false}
+        />
         {/* Right of title: stack room/timer over source/date; keep compact so height <= title/buttons */}
         <div className="flex flex-col justify-center min-w-0 leading-tight space-y-0.5">
           {/* Row 1: room + timer */}
