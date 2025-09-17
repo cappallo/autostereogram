@@ -114,10 +114,35 @@ function emojifyDeep(v) {
     return v;
 }
 
-// Process emoji shortcodes anywhere in the puzzle object
+// Attempt to repair common mojibake (UTF-8 interpreted as latin1) in strings
+function fixMojibakeString(str) {
+    if (typeof str !== 'string' || str.length === 0) return str;
+    // Heuristic: only attempt if we see telltale bytes rendered as chars
+    if (!(/[ÂÃ]|A~\(|A\^\(|A`\(|A¨\(|A¸\(/.test(str))) return str;
+    try {
+        const repaired = Buffer.from(str, 'latin1').toString('utf8');
+        // Avoid introducing replacement characters
+        if (repaired && !repaired.includes('\uFFFD')) return repaired;
+    } catch {}
+    return str;
+}
+
+function fixMojibakeDeep(v) {
+    if (typeof v === 'string') return fixMojibakeString(v);
+    if (Array.isArray(v)) return v.map(fixMojibakeDeep);
+    if (v && typeof v === 'object') {
+        const out = {};
+        for (const [k, val] of Object.entries(v)) out[k] = fixMojibakeDeep(val);
+        return out;
+    }
+    return v;
+}
+
+// Process emoji shortcodes anywhere in the puzzle object, after fixing mojibake
 function processEmojiInPuzzle(puzzle) {
     if (!puzzle || typeof puzzle !== 'object') return puzzle;
-    return emojifyDeep(puzzle);
+    const repaired = fixMojibakeDeep(puzzle);
+    return emojifyDeep(repaired);
 }
 
 // Server-side random name generation
@@ -192,6 +217,15 @@ function parsePuz(buf) {
     const bytes = new Uint8Array(buf);
     const dv = new DataView(buf);
     const dec = new TextDecoder("latin1");
+    const tryDecode = (raw) => {
+        // Many modern .puz files actually store UTF-8 in the string table.
+        // Try UTF-8 first (with fatal to catch true latin1), then fall back to latin1.
+        try {
+            return new TextDecoder('utf-8', { fatal: true }).decode(raw);
+        } catch {
+            return dec.decode(raw);
+        }
+    };
 
     // helper: does an extra section start at `off`?
     const looksLikeExtraAt = (off) => {
@@ -231,7 +265,7 @@ function parsePuz(buf) {
     const readCString = () => {
         let end = off;
         while (end < bytes.length && bytes[end] !== 0x00) end++;
-        const s = dec.decode(bytes.subarray(off, end));
+        const s = tryDecode(bytes.subarray(off, end));
         off = end + 1; // consume NUL
         return s;
     };
