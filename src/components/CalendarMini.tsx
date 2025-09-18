@@ -3,6 +3,7 @@ import { cn } from '../lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { PUZZLE_SOURCES, CROSSWORD_LONG_PRESS_DELAY, CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD } from '@/lib/constants';
 import { randomColor } from '@/lib/utils';
+import { HelpCircle } from 'lucide-react';
 
 // Types
 type PuzzleProgressData = {
@@ -106,12 +107,80 @@ function SharesDonut({ segments, size = 20, stroke = 5 }: { segments: Array<{ va
 function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number }) {
   const participants = solve.participants;
   const hasCollab = participants.length > 1;
+  const [legendOpen, setLegendOpen] = useState(false);
   const shares = participants.map((p) => {
     const c = solve.contributions.find((x) => x.user_id === p.id);
     return { label: p.name, filled: c?.filled || 0, percent: c?.percent || 0, color: randomColor(p.id) };
   });
-  const cheatEntries = Object.entries((solve as any).cheatCounts || {}).filter(([, n]) => (n as number) > 0);
-  const rejections = (solve as any).rejections as number | undefined;
+  const cheatCounts = (solve as any).cheatCounts || ({} as Record<string, number>);
+
+  // Star awarding logic
+  const now = new Date();
+  const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0).getTime();
+  const isTrackableSolve = typeof solve.at === 'number' && solve.at >= startOfYesterday;
+  // Sum 'count_mistakes' actions (any scope variants)
+  const countMistakes = Object.entries(cheatCounts).reduce((sum, [k, n]) => sum + (k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
+  const otherHintUses = Object.entries(cheatCounts).reduce((sum, [k, n]) => sum + (!k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
+  let starEl: React.ReactNode = null;
+  if (isTrackableSolve) {
+    if (otherHintUses === 0) {
+      if (countMistakes === 0) {
+        // Flashy star for zero hints used
+        starEl = (
+          <span
+            title="Perfect — no hints used"
+            className="text-yellow-400 animate-pulse"
+            style={{ filter: 'drop-shadow(0 0 6px rgba(250, 204, 21, 0.9))', fontSize: '16px' }}
+          >
+            🌟
+          </span>
+        );
+      } else if (countMistakes <= 3) {
+        // Regular star for up to 3 mistake counts
+        starEl = (
+          <span title={`${countMistakes} mistake count${countMistakes === 1 ? '' : 's'}`} className="text-yellow-400" style={{ fontSize: '16px' }}>⭐</span>
+        );
+      } else {
+        // Lesser star for >3 mistake counts
+        starEl = (
+          <span title={`${countMistakes} mistake counts`} className="text-muted-foreground" style={{ fontSize: '16px' }}>☆</span>
+        );
+      }
+    } else {
+      // Other hints used: no star
+      starEl = null;
+    }
+  } else {
+    // Not applicable for solves before tracking started — leave blank
+    starEl = null;
+  }
+
+  // Build compact badges for hint/review actions
+  const badges: Array<{ key: string; label: string; title?: string }> = [];
+  const scopeEmoji = { square: '◻️', word: '🔤', puzzle: '🧩' } as const;
+  // Count mistakes (aggregate any scoped variants)
+  const cmTotal = Object.entries(cheatCounts).reduce((sum, [k, n]) => sum + (k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
+  if (cmTotal > 0) badges.push({ key: 'count_mistakes', label: `🧮 ${cmTotal}`, title: 'Count mistakes' });
+  // Show mistakes toggle
+  if ((cheatCounts['toggle_show_mistakes'] || 0) > 0) badges.push({ key: 'toggle_show_mistakes', label: `👁 ${(cheatCounts['toggle_show_mistakes'] || 0)}`, title: 'Show mistakes' });
+  // Checks
+  const checkScopes: Array<{ key: 'check_square'|'check_word'|'check_puzzle'; label: string; title: string }> = [
+    { key: 'check_square', label: `☑️${scopeEmoji.square}`, title: 'Check square' },
+    { key: 'check_word',   label: `☑️${scopeEmoji.word}`,   title: 'Check word' },
+    { key: 'check_puzzle', label: `☑️${scopeEmoji.puzzle}`, title: 'Check puzzle' },
+  ];
+  for (const spec of checkScopes) {
+    const n = cheatCounts[spec.key] || 0; if (n > 0) badges.push({ key: spec.key, label: `${spec.label} ${n}`, title: spec.title });
+  }
+  // Reveals
+  const revealScopes: Array<{ key: 'reveal_square'|'reveal_word'|'reveal_puzzle'; label: string; title: string }> = [
+    { key: 'reveal_square', label: `🪄${scopeEmoji.square}`,   title: 'Reveal square' },
+    { key: 'reveal_word',   label: `🪄${scopeEmoji.word}`,     title: 'Reveal word' },
+    { key: 'reveal_puzzle', label: `🪄${scopeEmoji.puzzle}`,   title: 'Reveal puzzle' },
+  ];
+  for (const spec of revealScopes) {
+    const n = cheatCounts[spec.key] || 0; if (n > 0) badges.push({ key: spec.key, label: `${spec.label} ${n}`, title: spec.title });
+  }
   return (
     <div className="rounded-md border p-2">
       <div className="flex items-center justify-between">
@@ -122,25 +191,7 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {typeof rejections === 'number' ? (
-            rejections === 0 ? (
-              <span
-                title="Perfect — no rejections"
-                className="text-yellow-400 animate-pulse"
-                style={{ filter: 'drop-shadow(0 0 4px rgba(250, 204, 21, 0.9))' }}
-              >
-                ⭐
-              </span>
-            ) : (
-              <span
-                title={`${rejections} rejection${rejections === 1 ? '' : 's'}`}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted text-foreground border border-border"
-              >
-                <span className="text-[10px]">✖</span>
-                <span className="font-semibold tabular-nums">{rejections}</span>
-              </span>
-            )
-          ) : null}
+          {starEl}
           <span>Solved in {formatSolveTime(solve.seconds || 0)}</span>
         </div>
       </div>
@@ -163,13 +214,47 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
           ))}
         </div>
       </div>
-      {cheatEntries.length > 0 && (
-        <div className="mt-2 text-[11px] text-muted-foreground">
-          {cheatEntries.map(([k, n]) => (
-            <span key={k} className="mr-3">
-              {k.replace(/_/g, ' ')}: <span className="font-semibold text-foreground">{n as number}</span>
-            </span>
-          ))}
+      {badges.length > 0 && (
+        <div className="mt-2 text-[11px]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {badges.map(b => (
+                <span
+                  key={b.key}
+                  title={b.title || undefined}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted text-foreground border border-border"
+                >
+                  {b.label}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="shrink-0 text-muted-foreground hover:text-foreground px-1"
+              title="Hints legend"
+              onClick={() => setLegendOpen(true)}
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          </div>
+
+          <Dialog open={legendOpen} onOpenChange={setLegendOpen}>
+            <DialogContent className="max-w-sm">
+              <DialogHeader>
+                <DialogTitle>Hints legend</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-2 text-sm">
+                <div className="flex items-center justify-between"><span>🧮 Count mistakes</span><span className="text-muted-foreground">Shows how many are wrong</span></div>
+                <div className="flex items-center justify-between"><span>👁 Show mistakes</span><span className="text-muted-foreground">Highlights incorrect cells</span></div>
+                <div className="flex items-center justify-between"><span>☑️{scopeEmoji.square} Check square</span><span className="text-muted-foreground">Checks current cell</span></div>
+                <div className="flex items-center justify-between"><span>☑️{scopeEmoji.word} Check word</span><span className="text-muted-foreground">Checks current word</span></div>
+                <div className="flex items-center justify-between"><span>☑️{scopeEmoji.puzzle} Check puzzle</span><span className="text-muted-foreground">Checks every cell</span></div>
+                <div className="flex items-center justify-between"><span>🪄{scopeEmoji.square} Reveal square</span><span className="text-muted-foreground">Fills current cell</span></div>
+                <div className="flex items-center justify-between"><span>🪄{scopeEmoji.word} Reveal word</span><span className="text-muted-foreground">Fills current word</span></div>
+                <div className="flex items-center justify-between"><span>🪄{scopeEmoji.puzzle} Reveal puzzle</span><span className="text-muted-foreground">Fills the whole grid</span></div>
+              </div>
+            </DialogContent>
+          </Dialog>
         </div>
       )}
     </div>
@@ -188,7 +273,7 @@ interface CalendarMiniProps {
 
 type SolveParticipant = { id: string; name: string };
 type SolveContribution = { user_id: string; display_name: string; filled: number; percent: number };
-type DaySolve = { seconds: number; at: number; participants: SolveParticipant[]; contributions: SolveContribution[]; cheatCounts?: Record<string, number>; rejections?: number };
+type DaySolve = { seconds: number; at: number; participants: SolveParticipant[]; contributions: SolveContribution[]; cheatCounts?: Record<string, number> };
 
 export function CalendarMini({
   month,

@@ -2383,15 +2383,19 @@ async function getPuzzleDayDetails(req, res, query) {
                 GROUP BY type
             `).all(s.room_id, s.epoch);
             const cheatCounts = {};
-            let rejections = 0;
+            let rejections = 0; // legacy; no longer used
             for (const row of cheatRows) {
                 const t = String(row.type || '').toLowerCase();
                 const n = Number(row.n || 0) | 0;
-                if (t === 'rejection') rejections += n;
-                else cheatCounts[t] = n;
+                if (t === 'rejection') {
+                    // Treat legacy 'rejection' as a count_mistakes usage
+                    cheatCounts['count_mistakes'] = (cheatCounts['count_mistakes'] || 0) + n;
+                } else {
+                    cheatCounts[t] = n;
+                }
             }
 
-            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions, cheatCounts, rejections };
+            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions, cheatCounts };
             solves.push(entry);
         }
 
@@ -2721,7 +2725,8 @@ wss.on('connection', (ws, req) => {
             return;
         }
         if (action === 'rejection') {
-            logAction('rejection', {});
+            // Legacy: map to count_mistakes
+            logAction('count_mistakes', { via: 'rejection_legacy' });
             return;
         }
 
@@ -2989,18 +2994,19 @@ wss.on('connection', (ws, req) => {
 
         // Compute cheat flags for this epoch
         let hasCheated = 0;
-        let rejections = 0;
+        let rejections = 0; // legacy; no longer used
         try {
             const acts = db.prepare(`SELECT type FROM cheat_actions WHERE room_id = ? AND epoch = ?`).all(client.room, epoch);
             for (const a of acts) {
                 const t = String(a.type || '').toLowerCase();
-                if (t === 'rejection') rejections += 1; else hasCheated = 1;
+                if (t === 'rejection') { hasCheated = 1; /* map to count_mistakes conceptually */ }
+                else hasCheated = 1;
             }
         } catch { }
 
         db.prepare(`INSERT INTO solves(solve_id, room_id, epoch, source, date, seconds, at, participants_ids, owner_counts_json, total_cells, has_cheated, rejections)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds), JSON.stringify(ownerCounts), totalCells || null, hasCheated, rejections);
+            .run(solveId, client.room, epoch, source, date, seconds, Date.now(), JSON.stringify(participantIds), JSON.stringify(ownerCounts), totalCells || null, hasCheated, 0);
 
         pauseRoomTimer(client.room);
         const t = getRoomTimer(client.room);

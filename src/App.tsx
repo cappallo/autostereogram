@@ -2670,29 +2670,7 @@ export default function App() {
       ink: currentInkMode, // Include current ink type
     });
 
-    // Check if this correction should trigger a star emoji
-    // Only if puzzle was already filled and this cell was incorrect but is now correct
-    if (val && val.trim() !== '') {
-      const { filled, total } = solvedPct;
-      const wasPuzzleFilled = filled === total && total > 0;
-
-      if (wasPuzzleFilled) {
-        const cell = puzzle.grid.find(cell => cell.r === r && cell.c === c);
-        const wasIncorrect = currentVal && currentVal !== cell?.sol;
-        const isNowCorrect = val === cell?.sol;
-
-        if (wasIncorrect && isNowCorrect) {
-          // Send star emoji for this corrected cell
-          sendCritical({
-            type: 'emoji',
-            emoji: '⭐',
-            r,
-            c,
-            at: Date.now()
-          });
-        }
-      }
-    }
+    // Removed automatic star emoji when correcting a letter on a full board
   }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning, cellFlags]);
 
   useEffect(() => {
@@ -3110,12 +3088,7 @@ export default function App() {
         // Trigger completion flow; async inside handles owner coverage
         handleCorrectCompletion();
       } else {
-        if (!previouslyComplete) {
-          setShowCompletionFeedback('incorrect');
-          // Log a rejection attempt for stats
-          try { sendCritical({ type: 'op:hint', action: 'rejection' }); } catch { }
-          setTimeout(() => setShowCompletionFeedback(null), 2000);
-        }
+        // Do not automatically show or log when full-but-incorrect anymore
       }
       setPreviouslyComplete(true);
     } else {
@@ -3495,12 +3468,14 @@ export default function App() {
                         className={cn(
                           "absolute inset-0 flex items-center justify-center z-50",
                           "transition-all duration-500 ease-in-out",
-                          showCompletionFeedback === 'correct' ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                          "pointer-events-auto cursor-pointer"
                         )}
                         onClick={() => {
                           if (showCompletionFeedback === 'correct') {
                             setShowCompletionFeedback(null);
                             setHasUserInput(false); // Reset for next puzzle
+                          } else if (showCompletionFeedback === 'incorrect') {
+                            setShowCompletionFeedback(null);
                           }
                         }}
                       >
@@ -3561,16 +3536,27 @@ export default function App() {
                               "text-center space-y-2",
                               "animate-in slide-in-from-left-1 duration-300"
                             )}>
-                              <div className="text-3xl">🤔</div>
-                              <div className="font-semibold text-lg">Almost there!</div>
-                              <div className="text-sm opacity-80">
-                                {(() => {
-                                  const incorrectCount = solvedPct.filled - solvedPct.correct;
-                                  return incorrectCount === 1
-                                    ? "1 cell needs checking"
-                                    : `${incorrectCount} cells need checking`;
-                                })()}
-                              </div>
+                              {(() => {
+                                const incorrectCount = solvedPct.filled - solvedPct.correct;
+                                if (incorrectCount === 0) {
+                                  return (
+                                    <>
+                                      <div className="text-3xl">✅</div>
+                                      <div className="font-semibold text-lg">No mistakes found</div>
+                                      <div className="text-sm opacity-80">Looking good so far!</div>
+                                    </>
+                                  );
+                                }
+                                return (
+                                  <>
+                                    <div className="text-3xl">🤔</div>
+                                    <div className="font-semibold text-lg">Almost there!</div>
+                                    <div className="text-sm opacity-80">
+                                      {incorrectCount === 1 ? "1 cell needs checking" : `${incorrectCount} cells need checking`}
+                                    </div>
+                                  </>
+                                );
+                              })()}
                             </div>
                           )}
                         </div>
@@ -3635,12 +3621,14 @@ export default function App() {
                     className={cn(
                       "absolute inset-0 flex items-center justify-center z-50",
                       "transition-all duration-500 ease-in-out",
-                      showCompletionFeedback === 'correct' ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                      "pointer-events-auto cursor-pointer"
                     )}
                     onClick={() => {
                       if (showCompletionFeedback === 'correct') {
                         setShowCompletionFeedback(null);
                         setHasUserInput(false); // Reset for next puzzle
+                      } else if (showCompletionFeedback === 'incorrect') {
+                        setShowCompletionFeedback(null);
                       }
                     }}
                   >
@@ -3700,16 +3688,27 @@ export default function App() {
                           "text-center space-y-2",
                           "animate-in slide-in-from-left-1 duration-300"
                         )}>
-                          <div className="text-3xl">🤔</div>
-                          <div className="font-semibold text-lg">Almost there!</div>
-                          <div className="text-sm opacity-80">
-                            {(() => {
-                              const incorrectCount = solvedPct.filled - solvedPct.correct;
-                              return incorrectCount === 1
-                                ? "1 cell needs checking"
-                                : `${incorrectCount} cells need checking`;
-                            })()}
-                          </div>
+                          {(() => {
+                            const incorrectCount = solvedPct.filled - solvedPct.correct;
+                            if (incorrectCount === 0) {
+                              return (
+                                <>
+                                  <div className="text-3xl">✅</div>
+                                  <div className="font-semibold text-lg">No mistakes found</div>
+                                  <div className="text-sm opacity-80">Looking good so far!</div>
+                                </>
+                              );
+                            }
+                            return (
+                              <>
+                                <div className="text-3xl">🤔</div>
+                                <div className="font-semibold text-lg">Almost there!</div>
+                                <div className="text-sm opacity-80">
+                                  {incorrectCount === 1 ? "1 cell needs checking" : `${incorrectCount} cells need checking`}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -4570,6 +4569,23 @@ export default function App() {
               <div className="fixed inset-0 z-40" onClick={() => setShowHintMenu(false)} />
               <div className="absolute right-0 mt-2 w-56 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
                 <div className="py-1" role="menu">
+                  <button
+                    className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+                    onClick={() => {
+                      // Track usage
+                      try { sendCritical({ type: 'op:hint', action: 'count_mistakes', scope: 'puzzle' }); } catch {}
+                      // Show the mistakes count popup for 4 seconds or until dismissed
+                      setShowCompletionFeedback('incorrect');
+                      setShowHintMenu(false);
+                      setTimeout(() => {
+                        setShowCompletionFeedback((cur) => cur === 'incorrect' ? null : cur);
+                      }, 4000);
+                    }}
+                    role="menuitem"
+                  >
+                    Count mistakes
+                  </button>
+                  <div className="border-t border-border my-1"></div>
                   <div
                     className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
                     onClick={() => { const v = !checkLive; setCheckLive(v); if (v) sendCritical({ type: 'op:hint', action: 'toggle_show_mistakes', enabled: true }); }}
