@@ -44,3 +44,8 @@ export type PresenceUser = {
   ts: number;
   cursor?: { r: number; c: number; dir: Dir };
 };
+
+export type CellFlags = {
+  locked?: boolean;
+  incorrect?: boolean;
+};

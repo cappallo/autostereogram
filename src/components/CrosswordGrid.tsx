@@ -2,7 +2,7 @@ import React, { useMemo, useRef } from "react";
 import { clsx } from "clsx";
 import { cn } from "../lib/utils";
 import { getLetterStyles, getCellNumberStyles, getGridLineStyles } from "../lib/styles";
-import type { Dir, Puzzle, PresenceUser, ActiveEmoji, InkType } from "../lib/types";
+import type { Dir, Puzzle, PresenceUser, ActiveEmoji, InkType, CellFlags } from "../lib/types";
 import { cellsForWord, randomColor, initials, getStarredCells, getBlueStarredCells, triggerHapticFeedback } from "../lib/utils";
 import { CROSSWORD_LONG_PRESS_DELAY, CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD } from "@/lib/constants";
 
@@ -27,6 +27,7 @@ interface CrosswordGridProps {
   onLongPress?: (r: number, c: number, x: number, y: number) => void;
   activeEmojis?: ActiveEmoji[];
   cellInks?: Record<string, InkType>;
+  cellFlags?: Record<string, CellFlags>;
 }
 
 export function CrosswordGrid({
@@ -48,7 +49,8 @@ export function CrosswordGrid({
   referencedCells,
   onLongPress,
   activeEmojis,
-  cellInks
+  cellInks,
+  cellFlags
 }: CrosswordGridProps) {
   const { cols, grid } = puzzle;
   const word = useMemo(() => cellsForWord(puzzle, sel.r, sel.c, dir), [puzzle, sel, dir]);
@@ -144,6 +146,9 @@ export function CrosswordGrid({
           const isSel = sel.r === cell.r && sel.c === cell.c;
           const inWord = word.some((w) => w.r === cell.r && w.c === cell.c);
           const isReferenced = referencedCells?.some((ref) => ref.r === cell.r && ref.c === cell.c) || false;
+          const flags = (cellFlags && cellFlags[key]) || {};
+          const isLocked = !!flags.locked;
+          const isIncorrect = !!flags.incorrect;
 
           // Color by player logic
           const ownerId = cellOwners?.[key];
@@ -253,9 +258,11 @@ export function CrosswordGrid({
                       "absolute inset-0 h-full w-full bg-transparent text-center focus:outline-none z-10 pt-1",
                       "md:opacity-100 opacity-0 md:pointer-events-auto pointer-events-none",
                       "caret-transparent",
-                      wrong && "text-red-600"
+                      wrong && "text-red-600",
+                      isLocked && "pointer-events-none"
                     )}
-                    style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerColor, cellInks?.[key] || 'normal')}
+                    style={getLetterStyles(cellSize, !!rebusEntry, colorByPlayer, ownerColor, (cellInks?.[key] || (isLocked ? 'locked' : 'normal')))}
+                    disabled={isLocked}
                     maxLength={rebusEntry ? 10 : 1} />
                   {/* Mobile display div */}
                   <div className={clsx(
@@ -338,6 +345,14 @@ export function CrosswordGrid({
                         backgroundColor: 'transparent'
                       }}
                     />
+                  )}
+                  {isIncorrect && (
+                    <div className="absolute inset-0 pointer-events-none z-40 flex items-center justify-center">
+                      <svg width={cellSize} height={cellSize} viewBox="0 0 100 100" className="opacity-60">
+                        <circle cx="50" cy="50" r="42" stroke="rgba(220,38,38,0.9)" strokeWidth="8" fill="none" />
+                        <line x1="25" y1="75" x2="75" y2="25" stroke="rgba(220,38,38,0.9)" strokeWidth="8" />
+                      </svg>
+                    </div>
                   )}
                   {/* Star overlay for clues with unpaired leading asterisk */}
                   {starredCells.has(`${cell.r},${cell.c}`) && (

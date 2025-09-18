@@ -149,7 +149,7 @@ function PlayerProgressBar({
     </div>
   );
 }
-import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Share2, Check } from "lucide-react";
+import { Users, MessageSquare, Upload, ChevronLeft, ChevronRight, Menu, RotateCcw, Home, Info, Search, BarChart3, Trash2, Settings, Share2, Check, Lightbulb } from "lucide-react";
 import { ThemeToggle } from "./components/theme-toggle";
 import { StatsDialog } from "./components/StatsDialog";
 import { useTheme } from './lib/use-theme';
@@ -157,7 +157,7 @@ import { DEBUG_PREFIX, PUZZLE_SOURCES, CUSTOMIZE_LONG_PRESS_DELAY, ROOM_NAMES, R
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "./components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "./components/ui/select";
 import { CalendarMini, type PuzzleProgressData } from "./components/CalendarMini";
-import type { Dir, Cell, Puzzle, PresenceUser, ActiveEmoji, InkType } from "./lib/types";
+import type { Dir, Cell, Puzzle, PresenceUser, ActiveEmoji, InkType, CellFlags } from "./lib/types";
 import { idx, cellsForWord, randomColor, initials, triggerHapticFeedback, renderClueText } from "./lib/utils";
 
 interface ImportMeta {
@@ -181,12 +181,14 @@ type WSIncoming =
   | { type: "cursor"; from: string; r: number; c: number; dir: Dir }
   | ({ type: "chat" } & ChatWire)
   | { type: "clear_chat"; from: string; at: number }
-  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
-  | { type: "commit"; seq: number; op:
-      | { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType }
-      | { type: "set_rebus"; r: number; c: number; text: string; ownerUserId?: string | null }
-    }
+  | { type: "snapshot"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; cellFlags?: Record<string, CellFlags>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | { type: "epoch"; puzzle: Puzzle; letters: Record<string, string>; rebusEntries?: Record<string, string>; cellOwners?: Record<string, string>; cellInks?: Record<string, InkType>; cellFlags?: Record<string, CellFlags>; epoch: string; seq: number; chats?: ChatWire[]; source?: string; publishDate?: string, author?: string, copyright?: string, title?: string, notes?: string; timerSeconds?: number; timerIsRunning?: boolean }
+  | {
+    type: "commit"; seq: number; op:
+    | { type: "set_cell"; r: number; c: number; val: string; userId?: string; ownerUserId?: string | null; ink?: InkType }
+    | { type: "set_rebus"; r: number; c: number; text: string; ownerUserId?: string | null }
+    | { type: "set_cell_flags"; r: number; c: number; locked?: boolean; incorrect?: boolean }
+  }
   | { type: "puzzle"; puzzle: Puzzle }
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
@@ -445,7 +447,7 @@ export default function App() {
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-      } catch {}
+      } catch { }
     }).finally(() => {
       setShowRoomTooltip(false);
       setRoomCopied(true);
@@ -466,7 +468,7 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(ROOM_STORAGE_KEY, room);
-    } catch {}
+    } catch { }
   }, [room]);
 
   // On initial load, if ?room= is present, persist to localStorage and clean the URL
@@ -474,7 +476,7 @@ export default function App() {
     const url = new URL(window.location.href);
     const urlRoom = url.searchParams.get("room");
     if (urlRoom && urlRoom.trim()) {
-      try { localStorage.setItem(ROOM_STORAGE_KEY, urlRoom.trim()); } catch {}
+      try { localStorage.setItem(ROOM_STORAGE_KEY, urlRoom.trim()); } catch { }
       url.searchParams.delete("room");
       history.replaceState(null, "", url.toString());
     }
@@ -571,6 +573,7 @@ export default function App() {
   const [rebusEntries, setRebusEntries] = useState<Record<string, string>>({});
   const [letters, setLetters] = useState<Record<string, string>>({});
   const [cellInks, setCellInks] = useState<Record<string, InkType>>({});
+  const [cellFlags, setCellFlags] = useState<Record<string, CellFlags>>({});
   const [currentInkMode, setCurrentInkMode] = useState<InkType>("normal");
   const [shouldMoveToFirstAcross, setShouldMoveToFirstAcross] = useState(false);
   const [rebusPopupOpen, setRebusPopupOpen] = useState(false);
@@ -653,6 +656,8 @@ export default function App() {
   const [showReconnectOverlay, setShowReconnectOverlay] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showHintMenu, setShowHintMenu] = useState(false);
+  const [confirmRevealAllOpen, setConfirmRevealAllOpen] = useState(false);
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
   const [showChangeRoomDialog, setShowChangeRoomDialog] = useState(false);
   const [showFetchPuzzleDialog, setShowFetchPuzzleDialog] = useState(false);
@@ -928,6 +933,7 @@ export default function App() {
     setRebusEntries(msg.rebusEntries || {});
     setCellOwners(msg.cellOwners || {});
     setCellInks(msg.cellInks || {});
+    setCellFlags(msg.cellFlags || {});
 
     // Reset dirty clues when receiving snapshot/epoch from server
     dirtyCluesRef.current = [];
@@ -1038,14 +1044,31 @@ export default function App() {
         console.log(`${DEBUG_PREFIX} New letters state:`, next);
         return next;
       });
+      // Clear incorrect flag if any letter is set/changed
+      const k = `${op.r},${op.c}`;
+      setCellFlags(prev => {
+        if (!prev[k]?.incorrect) return prev;
+        const next = { ...prev };
+        const updated = { ...(next[k] || {}) } as CellFlags;
+        delete updated.incorrect;
+        if (Object.keys(updated).length) next[k] = updated; else delete next[k];
+        return next;
+      });
 
       // Track owner from authoritative commit (prefer resolved ownerUserId from server)
+      const resolvedOwnerId = (() => {
+        if (op.val && op.val.trim()) {
+          const fromServer = (op as any).ownerUserId as string | undefined;
+          const chosen = fromServer && fromServer.trim() ? fromServer : (op.userId || '');
+          return chosen || '';
+        }
+        return '';
+      })();
       setCellOwners(prev => {
         const k = `${op.r},${op.c}`;
-        const next = { ...prev };
+        const next = { ...prev } as Record<string, string>;
         if (op.val && op.val.trim()) {
-          const resolved = (op.ownerUserId && op.ownerUserId.trim()) ? op.ownerUserId : (op.userId || '');
-          if (resolved) next[k] = resolved; else delete next[k];
+          if (resolvedOwnerId) next[k] = resolvedOwnerId; else delete next[k];
         } else {
           delete next[k];
         }
@@ -1069,10 +1092,24 @@ export default function App() {
         if (t) next[k] = t; else delete next[k];
         return next;
       });
+      const rebusOwnerId = (msg.op as any).ownerUserId as string | undefined;
       setCellOwners(prev => {
         const next = { ...prev };
         const t = (text || '').trim();
-        if (t && msg.op.ownerUserId) next[k] = msg.op.ownerUserId; else if (!t) delete next[k];
+        if (t && rebusOwnerId) next[k] = rebusOwnerId; else if (!t) delete next[k];
+        return next;
+      });
+    } else if (msg.op.type === 'set_cell_flags') {
+      const { r, c, locked, incorrect } = msg.op;
+      const k = `${r},${c}`;
+      setCellFlags(prev => {
+        const next = { ...prev };
+        const cur = next[k] || {};
+        const updated: CellFlags = { ...cur };
+        if (typeof locked === 'boolean') updated.locked = locked;
+        if (typeof incorrect === 'boolean') updated.incorrect = incorrect;
+        // prune empty objects
+        if (updated.locked || updated.incorrect) next[k] = updated; else delete next[k];
         return next;
       });
     }
@@ -1565,6 +1602,14 @@ export default function App() {
       setShowReconnectOverlay(true);
     }
   }, [room]);
+
+  const sendHint = useCallback((action: 'check' | 'reveal', scope: 'square' | 'word' | 'puzzle') => {
+    if (!puzzle) return;
+    const payload: any = { type: 'op:hint', action, scope };
+    if (scope === 'square' || scope === 'word') { payload.r = sel.r; payload.c = sel.c; }
+    if (scope === 'word') payload.dir = dir;
+    sendCritical(payload);
+  }, [puzzle, sel, dir, sendCritical]);
 
   // Timer utility functions - now send timer_sync messages to server
   const startTimer = useCallback(() => {
@@ -2531,6 +2576,12 @@ export default function App() {
       return;
     }
     if (!puzzle) return;
+    const k = `${r},${c}`;
+    if (cellFlags[k]?.locked) {
+      // prevent edits to locked cells
+      triggerHapticFeedback('light');
+      return;
+    }
 
     const val = (raw || '').toUpperCase().replace(/[^A-Z]/g, '');
     const currentVal = get(r, c) || '';
@@ -2642,7 +2693,7 @@ export default function App() {
         }
       }
     }
-  }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning]);
+  }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning, cellFlags]);
 
   useEffect(() => {
     onCellInputRef.current = onCellInput;
@@ -3061,6 +3112,8 @@ export default function App() {
       } else {
         if (!previouslyComplete) {
           setShowCompletionFeedback('incorrect');
+          // Log a rejection attempt for stats
+          try { sendCritical({ type: 'op:hint', action: 'rejection' }); } catch { }
           setTimeout(() => setShowCompletionFeedback(null), 2000);
         }
       }
@@ -3154,7 +3207,7 @@ export default function App() {
 
       // Upload the raw file to server uploads dir (overwrite by date)
       try {
-        await fetch(`/api/upload-puzzle?date=${encodeURIComponent(inferred)}&filename=${encodeURIComponent(name)}` , {
+        await fetch(`/api/upload-puzzle?date=${encodeURIComponent(inferred)}&filename=${encodeURIComponent(name)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: buf,
@@ -3417,6 +3470,7 @@ export default function App() {
                         referencedCells={referencedCells}
                         activeEmojis={activeEmojis}
                         cellInks={cellInks}
+                        cellFlags={cellFlags}
                         onSelect={(r, c) => {
                           cancelDirtyResume();
                           // Toggle direction if clicking current selection
@@ -3557,6 +3611,7 @@ export default function App() {
                       referencedCells={referencedCells}
                       activeEmojis={activeEmojis}
                       cellInks={cellInks}
+                      cellFlags={cellFlags}
                       onSelect={(r, c) => {
                         // Toggle direction if clicking current selection
                         if (sel.r === r && sel.c === c) {
@@ -4070,6 +4125,22 @@ export default function App() {
           </DialogContent>
         </Dialog>
 
+        {/* Confirm reveal-all dialog */}
+        <Dialog open={confirmRevealAllOpen} onOpenChange={setConfirmRevealAllOpen}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Reveal the entire puzzle?</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-2 text-sm">
+              <p>This will fill in all letters and lock them. Are you sure?</p>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setConfirmRevealAllOpen(false)}>Cancel</Button>
+              <Button onClick={() => { sendHint('reveal', 'puzzle'); setConfirmRevealAllOpen(false); }}>Reveal Puzzle</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {/* About Puzzle Dialog */}
         <Dialog open={showAboutPuzzleDialog} onOpenChange={setShowAboutPuzzleDialog}>
           <DialogContent className="max-w-lg">
@@ -4377,8 +4448,14 @@ export default function App() {
     })();
 
     return <header className="flex items-center justify-between gap-4 pb-4">
-      <div className="flex items-center gap-3 min-w-0">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">CrossOff</h1>
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* App icon only, larger and aligned left */}
+        <img
+          src="/bossword.png"
+          alt="CrossOff app icon"
+          className="h-8 w-8 sm:h-9 sm:w-9 rounded object-contain shrink-0 select-none transform origin-left scale-[1.5] sm:scale-[1.6] mr-4"
+          draggable={false}
+        />
         {/* Right of title: stack room/timer over source/date; keep compact so height <= title/buttons */}
         <div className="flex flex-col justify-center min-w-0 leading-tight space-y-0.5">
           {/* Row 1: room + timer */}
@@ -4478,6 +4555,45 @@ export default function App() {
           </TooltipTrigger>
           <TooltipContent>About puzzle</TooltipContent>
         </Tooltip></TooltipProvider>
+        {/* Hints menu */}
+        <div className="relative">
+          <TooltipProvider><Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="outline" size="sm" onClick={() => setShowHintMenu(!showHintMenu)} aria-haspopup="menu" aria-expanded={showHintMenu}>
+                <Lightbulb className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Hints</TooltipContent>
+          </Tooltip></TooltipProvider>
+          {showHintMenu && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setShowHintMenu(false)} />
+              <div className="absolute right-0 mt-2 w-56 z-50 rounded-md border bg-popover text-popover-foreground shadow-md">
+                <div className="py-1" role="menu">
+                  <div
+                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    onClick={() => { const v = !checkLive; setCheckLive(v); if (v) sendCritical({ type: 'op:hint', action: 'toggle_show_mistakes', enabled: true }); }}
+                    role="menuitemcheckbox"
+                    aria-checked={checkLive}
+                  >
+                    <span>Show mistakes</span>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch checked={checkLive} onCheckedChange={(v) => { setCheckLive(v); if (v) sendCritical({ type: 'op:hint', action: 'toggle_show_mistakes', enabled: true }); }} className="ml-2" />
+                    </div>
+                  </div>
+                  <div className="border-t border-border my-1"></div>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { sendHint('check', 'square'); setShowHintMenu(false); }} role="menuitem">Check Square</button>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { sendHint('check', 'word'); setShowHintMenu(false); }} role="menuitem">Check Word</button>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { sendHint('check', 'puzzle'); setShowHintMenu(false); }} role="menuitem">Check Puzzle</button>
+                  <div className="border-t border-border my-1"></div>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { sendHint('reveal', 'square'); setShowHintMenu(false); }} role="menuitem">Reveal Square</button>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { sendHint('reveal', 'word'); setShowHintMenu(false); }} role="menuitem">Reveal Word</button>
+                  <button className="flex items-center w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground" onClick={() => { setShowHintMenu(false); setConfirmRevealAllOpen(true); }} role="menuitem">Reveal Puzzle…</button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
         {/* Settings menu */}
         <div className="relative">
           <TooltipProvider><Tooltip>
@@ -4609,18 +4725,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Autocheck toggle */}
-                  <div
-                    className="flex items-center justify-between w-full px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-                    onClick={() => setCheckLive(!checkLive)}
-                    role="menuitemcheckbox"
-                    aria-checked={checkLive}
-                  >
-                    <span>Show mistakes</span>
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <Switch checked={checkLive} onCheckedChange={setCheckLive} className="ml-2" />
-                    </div>
-                  </div>
                   <div className="flex items-center justify-between w-full px-3 py-2 text-sm" role="menuitem">
                     <span>Dark mode</span>
                     <ThemeToggle />
