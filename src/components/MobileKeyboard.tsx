@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { ChevronLeft, ChevronRight, MessageSquare, Pencil } from "lucide-react";
 import { triggerHapticFeedback, renderClueText, initials } from "@/lib/utils";
@@ -59,12 +59,13 @@ interface MobileKeyboardProps {
   onToggleAttach?: (userId: string) => void;
 }
 
-function ChatInput({ onSend }: { onSend: (text: string) => void }) {
+function ChatInput({ onSend, inputRef }: { onSend: (text: string) => void; inputRef?: React.RefObject<HTMLInputElement | null> }) {
   const [text, setText] = useState("");
   return (
     <div className="flex gap-2">
       <input
         type="text"
+        ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -139,6 +140,16 @@ export function MobileKeyboard({
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
   const swipeDetectedRef = useRef(false);
   const [pressedKey, setPressedKey] = useState<string | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Focus chat input whenever the chat pane opens
+  useEffect(() => {
+    if (isMobileChatOpen) {
+      // Delay slightly to ensure the input is mounted and visible
+      const id = setTimeout(() => chatInputRef.current?.focus(), 120);
+      return () => clearTimeout(id);
+    }
+  }, [isMobileChatOpen]);
 
   // Reusable function to handle key press interactions
   const createKeyPressHandlers = (keyValue: string, onAction: () => void, hapticStrength: 'light' | 'medium' | 'heavy' = 'light') => {
@@ -246,7 +257,7 @@ export function MobileKeyboard({
           </ScrollArea>
 
           {/* Chat input */}
-          <ChatInput onSend={onSendChat} />
+          <ChatInput onSend={onSendChat} inputRef={chatInputRef} />
         </div>
       )}
 
@@ -272,6 +283,10 @@ export function MobileKeyboard({
                       keyboardElement.scrollIntoView({ behavior: 'smooth', block: 'end' });
                     }
                   }, 100);
+                  // Also focus the chat input after it appears
+                  setTimeout(() => {
+                    chatInputRef.current?.focus();
+                  }, 140);
                 } else {
                   // Scroll the mobile grid scroller to bottom when closing
                   setTimeout(() => {
