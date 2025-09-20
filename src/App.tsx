@@ -3253,7 +3253,23 @@ export default function App() {
       });
 
       if (!response.ok) {
-        throw new Error(`Failed to download puzzle: ${response.statusText}`);
+        const errorPayload = await response.text();
+        let message = 'Failed to download puzzle.';
+        if (errorPayload) {
+          try {
+            const parsed = JSON.parse(errorPayload);
+            if (typeof parsed?.error === 'string' && parsed.error.trim().length > 0) {
+              message = parsed.error.trim();
+            }
+          } catch {
+            if (errorPayload.trim().length > 0) {
+              message = errorPayload.trim();
+            }
+          }
+        }
+        const err: any = new Error(message);
+        err.status = response.status;
+        throw err;
       }
 
       const puzzleData = await response.arrayBuffer();
@@ -3292,8 +3308,19 @@ export default function App() {
       setShowFetchPuzzleDialog(false);
       setSelectedSource("");
       setSelectedDate("");
-    } catch {
-      alert("Failed to download puzzle. Please check your selection and try again.");
+    } catch (error) {
+      console.error("Manual puzzle download failed:", error);
+      const status = (error as any)?.status;
+      if (status === 404) {
+        alert("That day is unavailable. Please choose a different date.");
+      } else {
+        const fallbackMessage = "Failed to download puzzle. Please check your selection and try again.";
+        if (error instanceof Error && error.message && error.message !== 'Failed to download puzzle.') {
+          alert(error.message);
+        } else {
+          alert(fallbackMessage);
+        }
+      }
     } finally {
       setIsDownloading(false);
     }

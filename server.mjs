@@ -1247,6 +1247,28 @@ function looksLikePuz(bufLike) {
     }
 }
 
+const PUZZLE_UNAVAILABLE_CODE = 'PUZZLE_UNAVAILABLE';
+
+const createPuzzleUnavailableError = (source, date, message = 'Puzzle unavailable for the selected date.', details = null) => {
+    const err = new Error(message);
+    err.code = PUZZLE_UNAVAILABLE_CODE;
+    err.statusCode = 404;
+    err.source = source;
+    err.date = date;
+    if (details) err.details = details;
+    return err;
+};
+
+const stderrImpliesPuzzleUnavailable = (stderr) => {
+    if (!stderr) return false;
+    const lower = String(stderr).toLowerCase();
+    if (lower.includes('keyerror') && lower.includes('clue') && lower.includes('amuselabs')) return true;
+    if (lower.includes('puzzle data not found')) return true;
+    if (lower.includes('puzzle is not available')) return true;
+    if (lower.includes('no puzzle found')) return true;
+    return false;
+};
+
 // Shared function to download puzzle using xword-dl
 function downloadPuzzleWithXwordDl(source, date) {
     return new Promise((resolve, reject) => {
@@ -1335,13 +1357,20 @@ function downloadPuzzleWithXwordDl(source, date) {
                     // Nothing valid found
                     const stdoutPreview = stdoutBuf ? stdoutBuf.toString('utf8').slice(0, 200) : '';
                     cleanupTmp();
-                    return reject(new Error(`Puzzle data not found or invalid. stdout preview: ${stdoutPreview}`));
+                    const unavailableError = createPuzzleUnavailableError(source, date, 'Puzzle unavailable for the selected date.', stdoutPreview);
+                    logger.warn('download', `Puzzle unavailable (invalid stdout): ${source} ${date} — ${stdoutPreview}`);
+                    return reject(unavailableError);
                 } catch (fileError) {
                     cleanupTmp();
                     return reject(new Error(`Failed to read puzzle data: ${fileError.message}`));
                 }
             }
             cleanupTmp();
+            if (stderrImpliesPuzzleUnavailable(errorData)) {
+                const unavailableError = createPuzzleUnavailableError(source, date, 'Puzzle unavailable for the selected date.', errorData);
+                logger.warn('download', `Puzzle unavailable (stderr): ${source} ${date} — ${errorData.trim()}`);
+                return reject(unavailableError);
+            }
             return reject(new Error(`Failed to download puzzle: ${errorData || `exit ${code}`}`));
         });
 
@@ -1883,7 +1912,10 @@ async function postDownloadPuzzle(req, res, query) {
             db.prepare(`INSERT INTO fetches(id, source, date, at) VALUES(?,?,?,?)`)
                 .run(randomUUID(), String(source), String(date), Date.now());
         } catch { }
-        return sendJSON(res, 500, { error: downloadError.message });
+        const isUnavailable = downloadError && (downloadError.statusCode === 404 || downloadError.code === PUZZLE_UNAVAILABLE_CODE);
+        const status = isUnavailable ? 404 : 500;
+        const message = isUnavailable ? 'Puzzle unavailable for the selected date.' : (downloadError?.message || 'Failed to download puzzle.');
+        return sendJSON(res, status, { error: message });
     }
 }
 
