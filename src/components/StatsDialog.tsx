@@ -206,6 +206,8 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
   }, [usableSolves, selectedSource, selectedDow]);
 
   // Trend: average minutes per solve-day (by real solved time) with moving averages
+  type TrendPoint = { day: string; avgMin: number; ma5?: number; ma25?: number };
+
   const trendData = useMemo(() => {
     const pool = usableSolves.filter(r => (selectedSource === 'all' ? true : r.source === selectedSource)).filter(r => {
       if (selectedDow === 'all') return true;
@@ -214,7 +216,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
       return new Date(Y, M-1, D).getDay() === Number(selectedDow);
     });
     // Build per-solve time series ordered by actual solve time
-    const out = pool
+    const out: TrendPoint[] = pool
       .map(r => ({
         day: (() => { const d = new Date(r.at || 0); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })(),
         avgMin: fmtMin(r.seconds || 0),
@@ -222,14 +224,14 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
       .sort((a,b)=> a.day.localeCompare(b.day));
 
     // Compute moving averages (trailing) and stretch across full period
-    const addMA = (window: number, key: 'ma5' | 'ma25') => {
+    const addMA = (window: number, key: keyof Pick<TrendPoint, 'ma5' | 'ma25'>) => {
       if (out.length === 0) return;
       let sum = 0;
       for (let i = 0; i < out.length; i++) {
         sum += out[i].avgMin;
         if (i >= window) sum -= out[i - window].avgMin;
         const denom = Math.min(window, i + 1);
-        (out[i] as any)[key] = sum / denom;
+        out[i][key] = sum / denom;
       }
     };
     addMA(5, 'ma5');
@@ -242,6 +244,23 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
   const barFill1 = 'var(--color-chart-2)';
   const barFill2 = 'var(--color-chart-4)';
   const lineStroke1 = 'var(--color-chart-1)';
+  const COLOR_FOREGROUND = 'var(--color-foreground)';
+  const COLOR_BORDER = 'var(--color-border)';
+  const COLOR_CARD = 'var(--color-card)';
+  const tooltipLabelStyle = { color: COLOR_FOREGROUND } as const;
+  const tooltipContentStyle = { background: COLOR_CARD, border: `1px solid ${COLOR_BORDER}`, color: COLOR_FOREGROUND } as const;
+
+  const handleScopeChange = (value: string) => {
+    if (value === 'global' || value === 'team' || value === 'solo') {
+      setScope(value);
+    }
+  };
+
+  const handleViewChange = (value: string) => {
+    if (value === 'day' || value === 'source' || value === 'both' || value === 'trend') {
+      setView(value);
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -252,7 +271,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
 
         {/* Scope + Filters */}
         <div className="flex flex-col gap-4 items-center">
-          <Tabs value={scope} onValueChange={(v)=> setScope(v as any)} className="w-full max-w-3xl">
+          <Tabs value={scope} onValueChange={handleScopeChange} className="w-full max-w-3xl">
             <TabsList className="grid grid-cols-3 w-full">
               <TabsTrigger value="global">Global</TabsTrigger>
               <TabsTrigger value="team">Team</TabsTrigger>
@@ -292,7 +311,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
 
             <div>
               <label className="text-xs text-muted-foreground block mb-1">View</label>
-              <Select value={view} onValueChange={(v)=> setView(v as any)}>
+              <Select value={view} onValueChange={handleViewChange}>
                 <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -327,7 +346,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} />
                       <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
-                      <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Avg']} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
+                      <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Avg']} labelStyle={tooltipLabelStyle} contentStyle={tooltipContentStyle} />
                       <Bar dataKey="avgMin" name="Avg" fill={barFill1} radius={[6,6,0,0]} />
                     </RBarChart>
                   </ResponsiveContainer>
@@ -341,7 +360,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} />
                       <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
-                      <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Best']} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
+                      <Tooltip formatter={(v)=>[`${round1(Number(v))} min`, 'Best']} labelStyle={tooltipLabelStyle} contentStyle={tooltipContentStyle} />
                       <Bar dataKey="bestMin" name="Best" fill={barFill2} radius={[6,6,0,0]} />
                     </RBarChart>
                   </ResponsiveContainer>
@@ -360,7 +379,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="label" tick={axisTick} stroke={axisStroke} interval={0} angle={-20} textAnchor="end" height={60} />
                       <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
-                      <Tooltip formatter={(v, k)=>[`${round1(Number(v))} min`, k as string]} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
+                      <Tooltip formatter={(v, k)=>[`${round1(Number(v))} min`, k as string]} labelStyle={tooltipLabelStyle} contentStyle={tooltipContentStyle} />
                       <Legend />
                       <Bar dataKey="avgMin" name="Avg" fill={barFill1} radius={[6,6,0,0]} />
                       <Bar dataKey="bestMin" name="Best" fill={barFill2} radius={[6,6,0,0]} />
@@ -426,7 +445,7 @@ export function StatsDialog({ open, onOpenChange, selfId }: StatsDialogProps) {
                       <CartesianGrid stroke={axisStroke} strokeDasharray="3 3" opacity={0.4} />
                       <XAxis dataKey="day" tick={axisTick} stroke={axisStroke} tickFormatter={(d: string) => d?.slice(5)} padding={{ left: 8, right: 8 }} />
                       <YAxis width={36} tick={axisTick} stroke={axisStroke} unit="m" />
-                      <Tooltip formatter={(v, n)=>[`${round1(Number(v))} min`, (n as string)]} labelFormatter={(l)=> `Date: ${String(l).slice(5)}`} labelStyle={{ color: 'var(--color-foreground)' }} contentStyle={{ background: 'var(--color-card)', border: '1px solid var(--color-border)', color: 'var(--color-foreground)' }} />
+                      <Tooltip formatter={(v, n)=>[`${round1(Number(v))} min`, (n as string)]} labelFormatter={(l)=> `Date: ${String(l).slice(5)}`} labelStyle={tooltipLabelStyle} contentStyle={tooltipContentStyle} />
                       <Legend />
                       <Line type="monotone" dataKey="avgMin" name="Per-solve time" stroke={lineStroke1} strokeWidth={2} dot={false} />
                       {trendData.length >= 5 && (

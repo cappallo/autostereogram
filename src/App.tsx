@@ -769,28 +769,6 @@ export default function App() {
   const [activeEmojis, setActiveEmojis] = useState<ActiveEmoji[]>([]);
   const [quickActionPosition, setQuickActionPosition] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
 
-  // Measure header/footer heights on mobile to size scroll container correctly
-  useEffect(() => {
-    const measure = () => {
-      const h = headerStickyRef.current?.offsetHeight || 0;
-      const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
-      const f = footerEl?.offsetHeight || 0;
-      setMobileHeaderH(h);
-      setMobileFooterH(f);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    const headerEl = headerStickyRef.current;
-    const footerEl = document.querySelector('[data-keyboard-container]') as HTMLElement | null;
-    if (headerEl) ro.observe(headerEl);
-    if (footerEl) ro.observe(footerEl);
-    window.addEventListener('resize', measure);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-
   // Modification history for backspace functionality
   const modificationHistory = useRef<Array<{ r: number; c: number; direction: 'across' | 'down' }>>([]);
 
@@ -1024,7 +1002,7 @@ export default function App() {
     setIsLoading(false);
     console.log(`[DEBUG] Set isLoading=false after processing ${msg.type} message for room: ${roomRef.current}`);
     setShouldMoveToFirstAcross(true);
-  }, [clearStateFromLocalStorage, currentPuzzleDate, currentPuzzleSource, letters, selfId]);
+  }, [addRecentPuzzle, clearStateFromLocalStorage, currentPuzzleDate, currentPuzzleSource, letters, selfId]);
 
   const handleCommit = useCallback((msg: CommitMsg, ws: WebSocket) => {
     // Ordered reconciliation (be tolerant to out-of-order commits — request state but still apply)
@@ -1058,8 +1036,8 @@ export default function App() {
       // Track owner from authoritative commit (prefer resolved ownerUserId from server)
       const resolvedOwnerId = (() => {
         if (op.val && op.val.trim()) {
-          const fromServer = (op as any).ownerUserId as string | undefined;
-          const chosen = fromServer && fromServer.trim() ? fromServer : (op.userId || '');
+          const fromServer = op.ownerUserId && op.ownerUserId.trim() ? op.ownerUserId : undefined;
+          const chosen = fromServer ?? (op.userId || '');
           return chosen || '';
         }
         return '';
@@ -1092,7 +1070,7 @@ export default function App() {
         if (t) next[k] = t; else delete next[k];
         return next;
       });
-      const rebusOwnerId = (msg.op as any).ownerUserId as string | undefined;
+      const rebusOwnerId = msg.op.ownerUserId && msg.op.ownerUserId.trim() ? msg.op.ownerUserId : undefined;
       setCellOwners(prev => {
         const next = { ...prev };
         const t = (text || '').trim();
@@ -1298,7 +1276,7 @@ export default function App() {
     setShouldMoveToFirstAcross(true);
     setIsLoading(false);
     console.log(`${DEBUG_PREFIX} Set isLoading=false after processing puzzle message for room: ${roomRef.current}`);
-  }, [monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room, clearStateFromLocalStorage]);
+  }, [addRecentPuzzle, monthForCalendar, refreshPuzzleProgress, loadStateFromLocalStorage, room, clearStateFromLocalStorage]);
 
   // Error recovery mechanism
   const clearLoadingState = useCallback(() => {
@@ -1605,7 +1583,7 @@ export default function App() {
 
   const sendHint = useCallback((action: 'check' | 'reveal', scope: 'square' | 'word' | 'puzzle') => {
     if (!puzzle) return;
-    const payload: any = { type: 'op:hint', action, scope };
+    const payload: Record<string, unknown> = { type: 'op:hint', action, scope };
     if (scope === 'square' || scope === 'word') { payload.r = sel.r; payload.c = sel.c; }
     if (scope === 'word') payload.dir = dir;
     sendCritical(payload);
@@ -1618,7 +1596,7 @@ export default function App() {
       type: "timer_sync",
       action: "start"
     });
-  }, [send]);
+  }, [sendCritical]);
 
   const pauseTimer = useCallback(() => {
     // Send timer sync to server - server will handle the state and broadcast back
@@ -1626,7 +1604,7 @@ export default function App() {
       type: "timer_sync",
       action: "pause"
     });
-  }, [send]);
+  }, [sendCritical]);
 
   // Do NOT try to pause the timer client-side based on a transient roster.
   // The server already pauses when the last user leaves the room.
@@ -2361,7 +2339,7 @@ export default function App() {
       move(nextClue.r, nextClue.c, nextClue.dir);
     }
     return true;
-  }, [puzzle, dir, navMode, cancelDirtyResume, filterOccupiedCluesWithDir, setDir, move]);
+  }, [cancelDirtyResume, dir, filterOccupiedCluesWithDir, letters, move, navMode, puzzle, setDir]);
 
   const jumpNextClue = useCallback((delta: 1 | -1, lettersSnapshot?: Record<string, string>) => {
     if (!puzzle) return;
@@ -2463,7 +2441,7 @@ export default function App() {
 
     // Sort by player ID lexicographically for stable ordering
     return result.sort((a, b) => a.id.localeCompare(b.id));
-  }, [puzzle, letters, cellOwners, nameBook, offlineUserNames, selfId, name, roster]);
+  }, [cellOwners, letters, name, nameBook, offlineUserColors, offlineUserNames, puzzle, roster, selfId]);
 
   // Determine if progress bar should be shown
   const shouldShowProgressBar = useMemo(() => {
@@ -2556,7 +2534,8 @@ export default function App() {
       if (cell.block) continue;
       const k = `${cell.r},${cell.c}`;
       const userStr = (rebusEntries[k] || letters[k] || '').trim().toUpperCase();
-      const expected = ((cell as any).rebus ? String((cell as any).rebus) : (cell.sol || '')).trim().toUpperCase();
+      const expectedBase = cell.rebus ? String(cell.rebus) : (cell.sol || '');
+      const expected = expectedBase.trim().toUpperCase();
       if (userStr) filled++;
       if (userStr && expected && userStr === expected) correct++;
     }
@@ -2683,7 +2662,7 @@ export default function App() {
     });
 
     // Removed automatic star emoji when correcting a letter on a full board
-  }, [selfId, startTimer, solvedPct, hasUserInput, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, letters, puzzle, room, timerIsRunning, cellFlags]);
+  }, [cellFlags, currentInkMode, currentPuzzleDate, currentPuzzleSource, dir, get, hasUserInput, letters, puzzle, room, selfId, sendCritical, solvedPct, startTimer, timerIsRunning]);
 
   useEffect(() => {
     onCellInputRef.current = onCellInput;
@@ -3008,7 +2987,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to log solve:', err);
     }
-  }, [roster, selfId, name, timerElapsed, refreshPuzzleProgress, nameBook, offlineUserNames]);
+  }, [name, nameBook, offlineUserNames, refreshPuzzleProgress, roster, selfId, send, timerElapsed]);
 
   const playCompletionFanfare = useCallback((date: string) => {
     if (!soundEnabled) return;
@@ -3064,7 +3043,7 @@ export default function App() {
       await new Promise(r => setTimeout(r, intervalMs));
       if (isCovered()) return;
     }
-  }, [puzzle, letters, cellOwners]);
+  }, [puzzle]);
 
   const handleCorrectCompletion = useCallback(async () => {
     if (hasUserInput) {

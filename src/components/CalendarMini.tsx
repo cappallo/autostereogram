@@ -104,6 +104,12 @@ function SharesDonut({ segments, size = 20, stroke = 5 }: { segments: Array<{ va
 
 // Removed custom palette in favor of global randomColor(seed)
 
+type LongPressButton = HTMLButtonElement & {
+  _lpStart?: { x: number; y: number };
+  _lpTimer?: number;
+  _lpMoved?: boolean;
+};
+
 function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number }) {
   const participants = solve.participants;
   const hasCollab = participants.length > 1;
@@ -112,7 +118,7 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
     const c = solve.contributions.find((x) => x.user_id === p.id);
     return { label: p.name, filled: c?.filled || 0, percent: c?.percent || 0, color: randomColor(p.id) };
   });
-  const cheatCounts = (solve as any).cheatCounts || ({} as Record<string, number>);
+  const cheatCounts = solve.cheatCounts ?? {};
 
   // Star awarding logic
   const now = new Date();
@@ -452,12 +458,12 @@ export function CalendarMini({
               }}
               onPointerDown={(e) => {
                 if (!d || isFuture) return;
-                // start long-press timer
-                (e.currentTarget as any)._lpMoved = false;
+                const target = e.currentTarget as LongPressButton;
+                target._lpMoved = false;
                 const startX = e.clientX;
                 const startY = e.clientY;
-                (e.currentTarget as any)._lpStart = { x: startX, y: startY };
-                (e.currentTarget as any)._lpTimer = window.setTimeout(async () => {
+                target._lpStart = { x: startX, y: startY };
+                target._lpTimer = window.setTimeout(async () => {
                   const hasAny = !!progressData && (
                     progressData.currentUserSolved ||
                     (progressData.currentUserProgress !== null && progressData.currentUserProgress > 0) ||
@@ -472,30 +478,31 @@ export function CalendarMini({
                 }, CROSSWORD_LONG_PRESS_DELAY);
               }}
               onPointerMove={(e) => {
-                const st = (e.currentTarget as any)._lpStart;
+                const target = e.currentTarget as LongPressButton;
+                const st = target._lpStart;
                 if (!st) return;
                 const dx = Math.abs(e.clientX - st.x);
                 const dy = Math.abs(e.clientY - st.y);
                 if (dx > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD || dy > CROSSWORD_LONG_PRESS_MOVEMENT_THRESHOLD) {
-                  (e.currentTarget as any)._lpMoved = true;
-                  if ((e.currentTarget as any)._lpTimer) {
-                    clearTimeout((e.currentTarget as any)._lpTimer);
-                    (e.currentTarget as any)._lpTimer = null;
+                  target._lpMoved = true;
+                  if (typeof target._lpTimer === 'number') {
+                    clearTimeout(target._lpTimer);
+                    delete target._lpTimer;
                   }
                 }
               }}
               onPointerUp={(e) => {
-                const t = (e.currentTarget as any)._lpTimer;
-                if (t) {
-                  clearTimeout(t);
-                  (e.currentTarget as any)._lpTimer = null;
+                const target = e.currentTarget as LongPressButton;
+                if (typeof target._lpTimer === 'number') {
+                  clearTimeout(target._lpTimer);
+                  delete target._lpTimer;
                 }
               }}
               onPointerCancel={(e) => {
-                const t = (e.currentTarget as any)._lpTimer;
-                if (t) {
-                  clearTimeout(t);
-                  (e.currentTarget as any)._lpTimer = null;
+                const target = e.currentTarget as LongPressButton;
+                if (typeof target._lpTimer === 'number') {
+                  clearTimeout(target._lpTimer);
+                  delete target._lpTimer;
                 }
               }}
               className={cn(

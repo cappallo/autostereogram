@@ -104,6 +104,7 @@ const logger = {
     debug: (tag, message, ...args) => log('debug', tag, message, ...args),
     warn: (tag, message, ...args) => log('warn', tag, message, ...args)
 };
+const ROOM_CREATION_TAG = 'room-creation';
 // Deep emojify helper using robust shortcode replacement
 function emojifyDeep(v) {
     if (typeof v === 'string') return emojifyShortcodes(v);
@@ -606,15 +607,15 @@ async function loadDefaultPuzzleForDate(date) {
 
     for (const cand of candidates) {
         try {
-            logger.info('room-creation', `Attempting default puzzle: ${cand.name} (${cand.src}) ${date}`);
+            logger.info(ROOM_CREATION_TAG, `Attempting default puzzle: ${cand.name} (${cand.src}) ${date}`);
             let data = getCachedPuzzle(cand.src, date);
             if (!data) data = await downloadPuzzleWithXwordDl(cand.src, date);
             const puzzle = parsePuz(data);
             const processed = processEmojiInPuzzle(puzzle);
-            logger.info('room-creation', `Loaded default puzzle: ${cand.name} — ${processed.title}`);
+            logger.info(ROOM_CREATION_TAG, `Loaded default puzzle: ${cand.name} — ${processed.title}`);
             return { source: cand.src, processed };
         } catch (e) {
-            logger.warn('room-creation', `Failed to load ${cand.name}: ${e?.message || e}`);
+            logger.warn(ROOM_CREATION_TAG, `Failed to load ${cand.name}: ${e?.message || e}`);
         }
     }
     return null;
@@ -645,7 +646,7 @@ async function createRoomIfMissing(roomId) {
                 );
         } else {
             // Last-resort demo grid if all downloads failed
-            logger.warn('room-creation', `All default puzzle downloads failed; using demo grid`);
+            logger.warn(ROOM_CREATION_TAG, `All default puzzle downloads failed; using demo grid`);
             const rows = 9, cols = 10;
             const emptyGrid = Array.from({ length: rows * cols }, (_, i) => ({
                 r: Math.floor(i / cols),
@@ -689,11 +690,11 @@ async function createRoomIfMissing(roomId) {
                             roomId
                         );
                     row = getRoomRow(roomId);
-                    logger.info('room-creation', `Upgraded demo room ${roomId} to ${upgrade.source} ${today}`);
+                    logger.info(ROOM_CREATION_TAG, `Upgraded demo room ${roomId} to ${upgrade.source} ${today}`);
                 }
             }
         } catch (e) {
-            logger.warn('room-creation', `Demo upgrade check failed for ${roomId}: ${e?.message || e}`);
+            logger.warn(ROOM_CREATION_TAG, `Demo upgrade check failed for ${roomId}: ${e?.message || e}`);
         }
     }
     return row;
@@ -1522,206 +1523,248 @@ function broadcast(roomId, obj, exceptWs) {
     }
 }
 
+const CONTINUE_OP = Object.freeze({ skipFinalization: false });
+
+function customOpResult(response, { payloadOverride, alreadyRecorded } = {}) {
+    return {
+        skipFinalization: true,
+        response,
+        payloadOverride,
+        alreadyRecorded: alreadyRecorded ?? false,
+    };
+}
+
+function hasSeenOp(opId) {
+    return db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
+}
+
+function nextSequenceForRoom(roomId) {
+    const row = db.prepare(`SELECT seq FROM rooms WHERE id = ?`).get(roomId);
+    const nextSeq = (row?.seq ?? 0) + 1;
+    logger.debug('commitOp', `Room ${roomId} current seq: ${row?.seq ?? 0}, next seq: ${nextSeq}`);
+    return nextSeq;
+}
+
+function updateRoomSeq(roomId, seq) {
+    db.prepare(`UPDATE rooms SET seq = ?, updated_at = ? WHERE id = ?`).run(seq, Date.now(), roomId);
+}
+
+function recordOp(roomId, type, payload, userId, opId, seq) {
+    db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
+        .run(opId, roomId, seq, type, JSON.stringify(payload), userId || null, Date.now());
+}
+
+function finalizeStandardOp(ctx, payloadOverride) {
+    const payloadToPersist = payloadOverride ?? ctx.payload;
+    updateRoomSeq(ctx.roomId, ctx.nextSeq);
+    recordOp(ctx.roomId, ctx.type, payloadToPersist, ctx.userId, ctx.opId, ctx.nextSeq);
+    return { seq: ctx.nextSeq };
+}
+
+function resolveOwnerForCell(roomId, r, c, trimmedValue, fallbackUserId) {
+    const valU = trimmedValue.toUpperCase();
+    const cached = db.prepare(`
+        SELECT owner_user_id FROM cell_letter_owners
+        WHERE room_id = ? AND r = ? AND c = ? AND letter = ?
+    `).get(roomId, Number(r), Number(c), valU);
+    if (cached?.owner_user_id) return cached.owner_user_id;
+
+    const load = db.prepare(`
+        SELECT seq FROM ops 
+        WHERE room_id = ? AND type IN ('load_puzzle','reset_puzzle') 
+        ORDER BY seq DESC LIMIT 1
+    `).get(roomId);
+    const startSeq = load?.seq || 0;
+    const earliest = db.prepare(`
+        SELECT user_id FROM ops
+        WHERE room_id = ?
+          AND type = 'set_cell'
+          AND seq >= ?
+          AND TRIM(json_extract(payload_json,'$.val')) != ''
+          AND CAST(json_extract(payload_json,'$.r') AS INTEGER) = ?
+          AND CAST(json_extract(payload_json,'$.c') AS INTEGER) = ?
+          AND UPPER(json_extract(payload_json,'$.val')) = ?
+        ORDER BY seq ASC
+        LIMIT 1
+    `).get(roomId, startSeq, Number(r), Number(c), valU);
+
+    const owner = earliest?.user_id || fallbackUserId || null;
+    try {
+        db.prepare(`
+            INSERT OR IGNORE INTO cell_letter_owners(room_id, r, c, letter, owner_user_id)
+            VALUES(?,?,?,?,?)
+        `).run(roomId, Number(r), Number(c), valU, owner);
+    } catch (e) {
+        logger.warn('commitOp', 'Failed to seed cell_letter_owners:', e?.message || e);
+    }
+    return owner;
+}
+
+function applySetCell(ctx) {
+    const { roomId, payload, userId, nextSeq } = ctx;
+    const { r, c, val, ink } = payload;
+    logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' ink='${ink}' seq=${nextSeq}`);
+    const trimmed = String(val ?? '').trim();
+
+    let resolvedOwner = null;
+    let inkType = null;
+    if (trimmed) {
+        resolvedOwner = resolveOwnerForCell(roomId, r, c, trimmed, userId);
+        inkType = ink || 'normal';
+    }
+    const result = db.prepare(`
+        INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id, ink_type) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id, ink_type=excluded.ink_type
+    `).run(roomId, r, c, trimmed, nextSeq, resolvedOwner, inkType);
+    logger.debug('commitOp', 'Database insert result:', result);
+    return CONTINUE_OP;
+}
+
+function applySetRebus(ctx) {
+    const { roomId, payload, userId, nextSeq } = ctx;
+    const { r, c, text } = payload;
+    const value = String(text || '').toUpperCase().trim();
+    logger.debug('commitOp', `Saving rebus: room=${roomId} r=${r} c=${c} text='${value}' seq=${nextSeq}`);
+    if (value) {
+        db.prepare(`
+            INSERT INTO rebus(room_id, r, c, text, updated_seq, owner_user_id)
+            VALUES(?,?,?,?,?,?)
+            ON CONFLICT(room_id, r, c) DO UPDATE SET text=excluded.text, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id
+        `).run(roomId, Number(r), Number(c), value, nextSeq, userId || null);
+    } else {
+        db.prepare(`DELETE FROM rebus WHERE room_id = ? AND r = ? AND c = ?`).run(roomId, Number(r), Number(c));
+    }
+    return CONTINUE_OP;
+}
+
+function saveCurrentPuzzleStateIfNeeded(roomId, userId) {
+    if (!userId) return;
+    const currentRoom = getRoomRow(roomId);
+    if (!currentRoom?.puzzle_json) return;
+
+    try {
+        const currentCells = lettersForRoom(roomId);
+        const currentOwners = ownersForRoom(roomId);
+        const currentRebuses = rebusForRoom(roomId);
+        const timerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
+        const { source, publish_date: publishDate } = currentRoom;
+        if (!source || !publishDate) return;
+        const changeAt = lastChangeAtForRoom(roomId);
+        saveUserPuzzleState(
+            userId,
+            source,
+            publishDate,
+            currentCells,
+            currentOwners,
+            timerSeconds > 0 ? timerSeconds : undefined,
+            changeAt,
+            currentRebuses
+        );
+    } catch (e) {
+        logger.error('commitOp', 'Error saving current puzzle state:', e);
+    }
+}
+
+function clearRoomState(roomId) {
+    db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
+    try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch { }
+    try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch { }
+    try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
+}
+
+function restoreSavedState(roomId, userId, source, publishDate, nextSeq) {
+    const savedState = loadUserPuzzleState(userId, source, publishDate);
+    if (!savedState) return;
+
+    if (savedState.cells && typeof savedState.cells === 'object') {
+        for (const [key, val] of Object.entries(savedState.cells)) {
+            if (!val?.trim()) continue;
+            const [r, c] = key.split(',').map(Number);
+            const ownerId = savedState.owners?.[key] ?? null;
+            db.prepare(`
+                INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) 
+                VALUES(?,?,?,?,?,?)
+            `).run(roomId, r, c, val, nextSeq, ownerId);
+        }
+    }
+
+    if (savedState.rebuses && typeof savedState.rebuses === 'object') {
+        for (const [key, text] of Object.entries(savedState.rebuses)) {
+            const value = text?.toString().trim();
+            if (!value) continue;
+            const [r, c] = key.split(',').map(Number);
+            const ownerId = savedState.owners?.[key] ?? null;
+            db.prepare(`
+                INSERT INTO rebus(room_id, r, c, text, updated_seq, owner_user_id)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(room_id, r, c) DO UPDATE SET text=excluded.text, updated_seq=excluded.updated_seq, owner_user_id=COALESCE(owner_user_id, excluded.owner_user_id)
+            `).run(roomId, r, c, value.toUpperCase(), nextSeq, ownerId);
+        }
+    }
+}
+
+function handleLoadPuzzle(ctx) {
+    const { roomId, payload, userId, nextSeq, opId } = ctx;
+    const { puzzle, source, publishDate } = payload;
+    saveCurrentPuzzleStateIfNeeded(roomId, userId);
+
+    const processedPuzzle = processEmojiInPuzzle(puzzle);
+    const epoch = randomUUID();
+    clearRoomState(roomId);
+    db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
+        .run(epoch, nextSeq, JSON.stringify(processedPuzzle), Date.now(), source || null, publishDate || null, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '', roomId);
+
+    if (userId && source && publishDate) {
+        restoreSavedState(roomId, userId, source, publishDate, nextSeq);
+    }
+
+    recordOp(roomId, ctx.type, payload, userId, opId, nextSeq);
+    return customOpResult({ seq: nextSeq, epoch }, { alreadyRecorded: true });
+}
+
+function handleResetPuzzle(ctx) {
+    const { roomId, userId, nextSeq, opId } = ctx;
+    const epoch = randomUUID();
+    clearRoomState(roomId);
+    db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, updated_at = ? WHERE id = ?`)
+        .run(epoch, nextSeq, Date.now(), roomId);
+    recordOp(roomId, ctx.type, {}, userId, opId, nextSeq);
+    return customOpResult({ seq: nextSeq, epoch }, { alreadyRecorded: true });
+}
+
+const COMMIT_HANDLERS = {
+    set_cell: applySetCell,
+    set_rebus: applySetRebus,
+    load_puzzle: handleLoadPuzzle,
+    reset_puzzle: handleResetPuzzle,
+};
+
 function commitOp(roomId, type, payload, userId, opId) {
     logger.debug('commitOp', `called: roomId=${roomId}, type=${type}, opId=${opId}`);
     const tx = db.transaction(() => {
-        // de-dup
-        const seen = db.prepare(`SELECT 1 FROM ops WHERE op_id = ?`).get(opId);
-        if (seen) {
+        if (hasSeenOp(opId)) {
             logger.debug('commitOp', `Operation ${opId} already seen, skipping`);
             return { skipped: true };
         }
 
-        // bump seq
-        const row = db.prepare(`SELECT seq FROM rooms WHERE id = ?`).get(roomId);
-        const nextSeq = (row?.seq ?? 0) + 1;
-        logger.debug('commitOp', `Room ${roomId} current seq: ${row?.seq ?? 0}, next seq: ${nextSeq}`);
+        const nextSeq = nextSequenceForRoom(roomId);
+        const ctx = { roomId, type, payload, userId, opId, nextSeq };
+        const handler = COMMIT_HANDLERS[type] || (() => CONTINUE_OP);
+        const result = handler(ctx) || CONTINUE_OP;
 
-        // apply
-        if (type === 'set_cell') {
-            const { r, c, val, ink } = payload;
-            logger.debug('commitOp', `Saving cell: room=${roomId} r=${r} c=${c} val='${val}' ink='${ink}' seq=${nextSeq}`);
-            const trimmed = String(val || '').trim();
-            let resolvedOwner = null;
-            let inkType = null;
-            if (trimmed) {
-                const valU = String(trimmed).toUpperCase();
-                // First, consult per-letter owner cache for this room/cell/letter
-                const cached = db.prepare(`
-                    SELECT owner_user_id FROM cell_letter_owners
-                    WHERE room_id = ? AND r = ? AND c = ? AND letter = ?
-                `).get(roomId, Number(r), Number(c), valU);
-
-                if (cached && cached.owner_user_id) {
-                    resolvedOwner = cached.owner_user_id;
-                } else {
-                    // Fall back to scanning ops history within current epoch
-                    const load = db.prepare(`
-                        SELECT seq FROM ops 
-                        WHERE room_id = ? AND type IN ('load_puzzle','reset_puzzle') 
-                        ORDER BY seq DESC LIMIT 1
-                    `).get(roomId);
-                    const startSeq = load?.seq || 0;
-                    const earliest = db.prepare(`
-                        SELECT user_id FROM ops
-                        WHERE room_id = ?
-                          AND type = 'set_cell'
-                          AND seq >= ?
-                          AND TRIM(json_extract(payload_json,'$.val')) != ''
-                          AND CAST(json_extract(payload_json,'$.r') AS INTEGER) = ?
-                          AND CAST(json_extract(payload_json,'$.c') AS INTEGER) = ?
-                          AND UPPER(json_extract(payload_json,'$.val')) = ?
-                        ORDER BY seq ASC
-                        LIMIT 1
-                    `).get(roomId, startSeq, Number(r), Number(c), valU);
-                    resolvedOwner = earliest?.user_id || userId;
-
-                    // Seed cache for future lookups; do not overwrite existing
-                    try {
-                        db.prepare(`
-                            INSERT OR IGNORE INTO cell_letter_owners(room_id, r, c, letter, owner_user_id)
-                            VALUES(?,?,?,?,?)
-                        `).run(roomId, Number(r), Number(c), valU, resolvedOwner);
-                    } catch (e) {
-                        logger.warn('commitOp', 'Failed to seed cell_letter_owners:', e?.message || e);
-                    }
-                }
-                inkType = (ink || 'normal');
+        if (result.skipFinalization) {
+            if (!result.alreadyRecorded) {
+                const finalResponse = finalizeStandardOp(ctx, result.payloadOverride);
+                return result.response ?? finalResponse;
             }
-            const result = db.prepare(`
-        INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id, ink_type) VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(room_id, r, c) DO UPDATE SET val=excluded.val, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id, ink_type=excluded.ink_type
-      `).run(roomId, r, c, trimmed, nextSeq, resolvedOwner, inkType);
-            logger.debug('commitOp', `Database insert result:`, result);
-        } else if (type === 'set_rebus') {
-            const { r, c, text } = payload;
-            const t = String(text || '').toUpperCase().trim();
-            logger.debug('commitOp', `Saving rebus: room=${roomId} r=${r} c=${c} text='${t}' seq=${nextSeq}`);
-            if (t) {
-                db.prepare(`
-                    INSERT INTO rebus(room_id, r, c, text, updated_seq, owner_user_id)
-                    VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(room_id, r, c) DO UPDATE SET text=excluded.text, updated_seq=excluded.updated_seq, owner_user_id=excluded.owner_user_id
-                `).run(roomId, Number(r), Number(c), t, nextSeq, userId || null);
-            } else {
-                db.prepare(`DELETE FROM rebus WHERE room_id = ? AND r = ? AND c = ?`).run(roomId, Number(r), Number(c));
-            }
-        } else if (type === 'load_puzzle') {
-            const { puzzle, source, publishDate } = payload;
-
-            // Save current user's puzzle state before loading new puzzle
-            if (userId) {
-                const currentRoom = getRoomRow(roomId);
-                if (currentRoom && currentRoom.puzzle_json) {
-                    try {
-                        const currentCells = lettersForRoom(roomId);
-                        const currentOwners = ownersForRoom(roomId);
-                        const currentRebuses = rebusForRoom(roomId);
-
-                        // Persist the *actual* current timer on the puzzle we are leaving
-                        const roomTimerSeconds = getRoomTimer(roomId).elapsedSeconds || 0;
-
-                        // Use current room's source and publish_date for saving state
-                        const currentSource = currentRoom.source;
-                        const currentPublishDate = currentRoom.publish_date;
-
-                        // Only save timer if it's meaningful (> 0), otherwise don't overwrite existing timer
-                        if (currentSource && currentPublishDate) {
-                            const changeAt = lastChangeAtForRoom(roomId);
-                            saveUserPuzzleState(
-                                userId,
-                                currentSource,
-                                currentPublishDate,
-                                currentCells,
-                                currentOwners,
-                                roomTimerSeconds > 0 ? roomTimerSeconds : undefined,
-                                changeAt,
-                                currentRebuses
-                            );
-                        }
-                    } catch (e) {
-                        logger.error('commitOp', 'Error saving current puzzle state:', e);
-                    }
-                }
-            }
-
-            // Process emoji shortcodes in puzzle data
-            const processedPuzzle = processEmojiInPuzzle(puzzle);
-
-            // Generate puzzle ID from processed puzzle (with emojis converted)
-            // This ensures consistent puzzle IDs for saved state matching
-            // const processedPuzzleId = getPuzzleId(processedPuzzle);
-
-            // new epoch, clear letters, write puzzle with metadata
-            const epoch = randomUUID();
-            db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
-            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch { }
-            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch { }
-            // Also clear per-letter owner cache for this room
-            try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
-            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, puzzle_json = ?, updated_at = ?, source = ?, publish_date = ?, title = ?, author = ?, copyright = ?, notes = ? WHERE id = ?`)
-                .run(epoch, nextSeq, JSON.stringify(processedPuzzle), Date.now(), source || null, publishDate || null, processedPuzzle.title || '', processedPuzzle.author || '', processedPuzzle.copyright || '', processedPuzzle.notes || '', roomId);
-
-            // Try to restore user's saved state for this puzzle
-            if (userId && source && publishDate) {
-                const savedState = loadUserPuzzleState(userId, source, publishDate);
-
-                if (savedState && savedState.cells && typeof savedState.cells === 'object') {
-                    // Support object map {"r,c":"A"}; ignore anything else
-                    const entries = Object.entries(savedState.cells);
-                    for (const [key, val] of entries) {
-                        if (val && val.trim()) {
-                            const [r, c] = key.split(',').map(Number);
-                            const ownerId = savedState.owners && savedState.owners[key] ? savedState.owners[key] : null;
-                            db.prepare(`
-                                INSERT INTO cells(room_id, r, c, val, updated_seq, owner_user_id) 
-                                VALUES(?,?,?,?,?,?)
-                            `).run(roomId, r, c, val, nextSeq, ownerId);
-                        }
-                    }
-                }
-                if (savedState && savedState.rebuses && typeof savedState.rebuses === 'object') {
-                    const entries = Object.entries(savedState.rebuses);
-                    for (const [key, text] of entries) {
-                        const t = (text || '').toString().trim();
-                        if (t) {
-                            const [r, c] = key.split(',').map(Number);
-                            const ownerId = savedState.owners && savedState.owners[key] ? savedState.owners[key] : null;
-                            db.prepare(`
-                                INSERT INTO rebus(room_id, r, c, text, updated_seq, owner_user_id)
-                                VALUES(?,?,?,?,?,?)
-                                ON CONFLICT(room_id, r, c) DO UPDATE SET text=excluded.text, updated_seq=excluded.updated_seq, owner_user_id=COALESCE(owner_user_id, excluded.owner_user_id)
-                            `).run(roomId, r, c, t.toUpperCase(), nextSeq, ownerId);
-                        }
-                    }
-                }
-            }
-
-            // record op
-            db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
-                .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
-            return { seq: nextSeq, epoch };
-        } else if (type === 'reset_puzzle') {
-            const epoch = randomUUID();
-            db.prepare(`DELETE FROM cells WHERE room_id = ?`).run(roomId);
-            try { db.prepare(`DELETE FROM cell_status WHERE room_id = ?`).run(roomId); } catch { }
-            try { db.prepare(`DELETE FROM rebus WHERE room_id = ?`).run(roomId); } catch { }
-            // Also clear per-letter owner cache for this room
-            try { db.prepare(`DELETE FROM cell_letter_owners WHERE room_id = ?`).run(roomId); } catch { }
-            db.prepare(`UPDATE rooms SET epoch = ?, seq = ?, updated_at = ? WHERE id = ?`)
-                .run(epoch, nextSeq, Date.now(), roomId);
-            db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at)
-              VALUES(?,?,?,?,?,?,?)`)
-                .run(opId, roomId, nextSeq, type, JSON.stringify({}), userId || null, Date.now());
-            return { seq: nextSeq, epoch };
+            return result.response ?? { seq: nextSeq };
         }
-        db.prepare(`UPDATE rooms SET seq = ?, updated_at = ? WHERE id = ?`).run(nextSeq, Date.now(), roomId);
-        db.prepare(`INSERT INTO ops(op_id, room_id, seq, type, payload_json, user_id, at) VALUES(?,?,?,?,?,?,?)`)
-            .run(opId, roomId, nextSeq, type, JSON.stringify(payload), userId || null, Date.now());
-        return { seq: nextSeq };
+
+        return finalizeStandardOp(ctx, result.payloadOverride);
     });
     return tx();
 }
+
 
 // server.mjs — HTTP router refactor (drop-in)
 
@@ -1967,201 +2010,235 @@ async function getSolves(req, res, query) {
     }
 }
 
+function getTotalCellsForPuzzle(source, date, defaultValue = 225) {
+    let totalCells = defaultValue;
+    try {
+        const roomRow = db.prepare(`
+            SELECT puzzle_json FROM rooms
+            WHERE source = ? AND publish_date = ?
+            ORDER BY updated_at DESC
+            LIMIT 1
+        `).get(source, date);
+        if (roomRow?.puzzle_json) {
+            try {
+                const puzzle = JSON.parse(roomRow.puzzle_json);
+                if (Array.isArray(puzzle?.grid)) {
+                    totalCells = puzzle.grid.filter((cell) => !cell.block).length || totalCells;
+                }
+            } catch {
+                /* ignore malformed puzzle JSON */
+            }
+        } else {
+            const buf = getCachedPuzzle(source, date);
+            if (buf) {
+                try {
+                    const parsed = parsePuz(buf);
+                    if (Array.isArray(parsed?.grid)) {
+                        totalCells = parsed.grid.filter((cell) => !cell.block).length || totalCells;
+                    }
+                } catch {
+                    /* ignore parse failures */
+                }
+            }
+        }
+    } catch {
+        /* ignore lookup failures */
+    }
+    return totalCells;
+}
+
+function enumerateMonthDates(month) {
+    const year = Number(month.substring(0, 4));
+    const monthNum = Number(month.substring(5, 7));
+    const daysInMonth = new Date(year, monthNum, 0).getDate();
+    const dates = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+        dates.push(`${month}-${String(day).padStart(2, '0')}`);
+    }
+    return dates;
+}
+
+function createEmptyProgressEntry() {
+    return {
+        currentUserSolved: false,
+        currentUserProgress: null,
+        currentUserTime: null,
+        currentUserCollaborated: false,
+        otherUsersSolved: false,
+        otherUsersPartial: false,
+        solvesCount: 0,
+    };
+}
+
+function fetchSolveRowsForProgress(source, date) {
+    return db.prepare(`
+        SELECT solve_id, seconds, participants_ids
+        FROM solves
+        WHERE source = ? AND date = ?
+        ORDER BY at ASC
+    `).all(source, date);
+}
+
+function analyseSolveRows(solveRows, currentUserId) {
+    let currentUserInSolve = false;
+    let otherUsersInSolve = false;
+    let solveTime = null;
+    let collaborators = 0;
+
+    for (const solve of solveRows) {
+        try {
+            const participants = JSON.parse(solve.participants_ids || '[]');
+            const hasCurrentUser = currentUserId && participants.includes(currentUserId);
+            const hasOtherUsers = participants.some((p) => p !== currentUserId);
+
+            if (hasCurrentUser) {
+                currentUserInSolve = true;
+                solveTime = solve.seconds;
+                collaborators = participants.length;
+            }
+            if (hasOtherUsers) {
+                otherUsersInSolve = true;
+            }
+        } catch (e) {
+            console.warn(`Failed to parse participants for solve ${solve.solve_id}:`, e);
+        }
+    }
+
+    return { currentUserInSolve, otherUsersInSolve, solveTime, collaborators };
+}
+
+function loadMergedUserState(userId, source, date) {
+    const baseState = loadUserPuzzleState(userId, source, date) || {};
+    const cells = { ...(baseState.cells ?? {}) };
+    const owners = { ...(baseState.owners ?? {}) };
+
+    if (baseState.rebuses && typeof baseState.rebuses === 'object') {
+        for (const [key, value] of Object.entries(baseState.rebuses)) {
+            if (!cells[key] || !String(cells[key]).trim()) cells[key] = value;
+        }
+    }
+
+    const currentRooms = db.prepare(`
+        SELECT id FROM rooms
+        WHERE source = ? AND publish_date = ?
+    `).all(source, date);
+
+    for (const room of currentRooms) {
+        try {
+            const roomLetters = lettersForRoom(room.id);
+            const roomOwners = ownersForRoom(room.id);
+            const roomRebuses = rebusForRoom(room.id);
+            Object.assign(cells, roomLetters);
+            Object.assign(owners, roomOwners);
+            Object.assign(cells, roomRebuses);
+        } catch {
+            /* ignore transient read errors */
+        }
+    }
+
+    return { cells, owners };
+}
+
+function applyCurrentUserState(entry, userState, totalCells, currentUserId) {
+    if (entry.currentUserSolved) return;
+    if (totalCells <= 0) return;
+
+    const filledCells = Object.keys(userState.cells)
+        .filter((key) => {
+            const value = userState.cells[key];
+            return value && value.toString().trim() !== '';
+        }).length;
+
+    if (filledCells === 0) return;
+
+    entry.currentUserProgress = Math.floor((filledCells / totalCells) * 100);
+    const hasOtherOwners = Object.values(userState.owners)
+        .some((owner) => owner && owner !== currentUserId);
+    if (hasOtherOwners) entry.currentUserCollaborated = true;
+}
+
+function checkOtherUsersPartial(source, date, excludeUserId) {
+    const params = [source, date, excludeUserId ?? ''];
+    let states = [];
+    try {
+        states = db.prepare(`
+            SELECT cells_json, owners_json, rebuses_json
+            FROM user_puzzle_states
+            WHERE source = ? AND date = ? AND user_id != ?
+        `).all(...params);
+    } catch {
+        try {
+            states = db.prepare(`
+                SELECT cells_json, owners_json
+                FROM user_puzzle_states
+                WHERE source = ? AND date = ? AND user_id != ?
+            `).all(...params).map((row) => ({ ...row, rebuses_json: null }));
+        } catch {
+            states = [];
+        }
+    }
+
+    for (const state of states) {
+        try {
+            const cells = JSON.parse(state.cells_json || '{}') || {};
+            const rebuses = state.rebuses_json ? (JSON.parse(state.rebuses_json) || {}) : {};
+            for (const [key, value] of Object.entries(rebuses)) {
+                if (!cells[key] || !String(cells[key]).trim()) cells[key] = value;
+            }
+            const filled = Object.keys(cells)
+                .some((key) => cells[key] && String(cells[key]).trim() !== '');
+            if (filled) return true;
+        } catch (e) {
+            console.warn('Failed to parse user state cells for others:', e);
+        }
+    }
+    return false;
+}
+
 // GET /api/puzzle-progress
+function buildProgressEntry(source, date, currentUserId) {
+    const entry = createEmptyProgressEntry();
+    const solveRows = fetchSolveRowsForProgress(source, date);
+    entry.solvesCount = solveRows.length;
+
+    const stats = analyseSolveRows(solveRows, currentUserId);
+    if (stats.currentUserInSolve) {
+        entry.currentUserSolved = true;
+        entry.currentUserTime = stats.solveTime;
+        entry.currentUserCollaborated = stats.collaborators > 1;
+    } else if (stats.otherUsersInSolve) {
+        entry.otherUsersSolved = true;
+    }
+
+    if (currentUserId) {
+        const userState = loadMergedUserState(currentUserId, source, date);
+        const totalCells = getTotalCellsForPuzzle(source, date);
+        applyCurrentUserState(entry, userState, totalCells, currentUserId);
+        entry.otherUsersPartial = checkOtherUsersPartial(source, date, currentUserId);
+    }
+
+    return entry;
+}
+
 async function getPuzzleProgress(req, res, query) {
     try {
-        const { source, month, current_user_id } = Object.fromEntries(query);
+        const params = Object.fromEntries(query);
+        const source = params.source;
+        const month = params.month;
+        const currentUserId = params.current_user_id || null;
 
         if (!source || !month) {
-            logger.error('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${current_user_id}`);
+            logger.error('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${currentUserId}`);
             return sendJSON(res, 400, { error: 'source and month are required' });
         }
-        logger.info('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${current_user_id}`);
+        logger.info('puzzle-progress', `source: ${source}, month: ${month}, current_user_id: ${currentUserId}`);
 
-        // Get all puzzle dates for the month
-        const puzzleDates = [];
-        const year = parseInt(month.substring(0, 4));
-        const monthNum = parseInt(month.substring(5, 7));
-        const daysInMonth = new Date(year, monthNum, 0).getDate();
-
-        for (let day = 1; day <= daysInMonth; day++) {
-            const date = `${month}-${String(day).padStart(2, '0')}`;
-            puzzleDates.push(date);
+        const progress = {};
+        for (const date of enumerateMonthDates(month)) {
+            progress[date] = buildProgressEntry(source, date, currentUserId);
         }
 
-        const progressData = {};
-
-        for (const date of puzzleDates) {
-            progressData[date] = {
-                currentUserSolved: false,
-                currentUserProgress: null,
-                currentUserTime: null,
-                currentUserCollaborated: false,
-                otherUsersSolved: false,
-                otherUsersPartial: false,
-                solvesCount: 0
-            };
-
-            // Check solves table for this puzzle
-            const solveRows = db.prepare(`
-                SELECT seconds, participants_ids 
-                FROM solves 
-                WHERE source = ? AND date = ?
-            `).all(source, date);
-
-            // Count unique solves for the day/source
-            progressData[date].solvesCount = (solveRows || []).length;
-
-            let currentUserInSolve = false;
-            let otherUsersInSolve = false;
-            let solveTime = null;
-            let collaborators = 0;
-
-            for (const solve of solveRows) {
-                try {
-                    const participants = JSON.parse(solve.participants_ids || '[]');
-                    const hasCurrentUser = current_user_id && participants.includes(current_user_id);
-                    const hasOtherUsers = participants.some(p => p !== current_user_id);
-
-                    if (hasCurrentUser) {
-                        currentUserInSolve = true;
-                        solveTime = solve.seconds;
-                        collaborators = participants.length;
-                    }
-                    if (hasOtherUsers) {
-                        otherUsersInSolve = true;
-                    }
-                } catch (e) {
-                    console.warn(`Failed to parse participants for solve ${solve.solve_id}:`, e);
-                }
-            }
-
-            if (currentUserInSolve) {
-                progressData[date].currentUserSolved = true;
-                progressData[date].currentUserTime = solveTime;
-                progressData[date].currentUserCollaborated = collaborators > 1;
-            } else if (otherUsersInSolve) {
-                progressData[date].otherUsersSolved = true;
-            }
-
-            // Check for partial progress using simple source/date lookup
-            if (current_user_id) {
-                // Check user_puzzle_states for current user's progress using source/date
-                const userState = loadUserPuzzleState(current_user_id, source, date);
-                let cells = {};
-                let owners = {};
-
-                if (userState && userState.cells) {
-                    cells = userState.cells;
-                    if (userState.owners) {
-                        owners = userState.owners;
-                    }
-                    if (userState.rebuses) {
-                        for (const [k, v] of Object.entries(userState.rebuses)) {
-                            if (!cells[k] || !String(cells[k]).trim()) cells[k] = v;
-                        }
-                    }
-                }
-
-                // Also check current room state for this puzzle
-                const currentRooms = db.prepare(`
-                    SELECT id, puzzle_json 
-                    FROM rooms 
-                    WHERE source = ? AND publish_date = ?
-                `).all(source, date);
-
-                for (const room of currentRooms) {
-                    try {
-                        // Get current room letters and owners
-                        const roomLetters = lettersForRoom(room.id);
-                        const roomOwners = ownersForRoom(room.id);
-                        const roomRebuses = rebusForRoom(room.id);
-
-                        // Merge room data with saved state
-                        Object.assign(cells, roomLetters);
-                        Object.assign(cells, roomRebuses);
-                        Object.assign(owners, roomOwners);
-                    } catch (e) {
-                        // Ignore parsing errors
-                    }
-                }
-
-                // Get puzzle metadata to calculate progress
-                let totalCells = 225; // Default 15x15 grid
-                const roomRows = db.prepare(`
-                    SELECT puzzle_json 
-                    FROM rooms 
-                    WHERE source = ? AND publish_date = ?
-                    LIMIT 1
-                `).all(source, date);
-
-                if (roomRows.length > 0) {
-                    try {
-                        const puzzle = JSON.parse(roomRows[0].puzzle_json);
-                        totalCells = puzzle.grid.filter(cell => !cell.block).length;
-                    } catch (e) {
-                        // Use default if parsing fails
-                    }
-                }
-
-                const filledCells = Object.keys(cells).filter(key => cells[key] && cells[key].trim() !== '').length;
-
-                if (filledCells > 0) {
-                    const percentage = Math.floor((filledCells / totalCells) * 100);
-                    // Only set progress if user hasn't solved, otherwise keep solve data
-                    if (!currentUserInSolve) {
-                        progressData[date].currentUserProgress = percentage;
-                    }
-
-                    // Check if others have contributed
-                    const hasOtherOwners = Object.values(owners).some(owner => owner !== current_user_id);
-                    if (!currentUserInSolve) {
-                        progressData[date].currentUserCollaborated = hasOtherOwners;
-                    }
-                }
-
-                // Check if other users have partial progress using source/date
-                let otherUserStates = [];
-                try {
-                    // Prefer newer schema with rebuses_json
-                    otherUserStates = db.prepare(`
-                        SELECT cells_json, owners_json, rebuses_json 
-                        FROM user_puzzle_states 
-                        WHERE source = ? AND date = ? AND user_id != ?
-                    `).all(source, date, current_user_id || '');
-                } catch (e) {
-                    // Backward-compat: schema without rebuses_json
-                    try {
-                        otherUserStates = db.prepare(`
-                            SELECT cells_json, owners_json 
-                            FROM user_puzzle_states 
-                            WHERE source = ? AND date = ? AND user_id != ?
-                        `).all(source, date, current_user_id || '');
-                        for (const s of otherUserStates) s.rebuses_json = null;
-                    } catch { otherUserStates = []; }
-                }
-
-                for (const state of otherUserStates) {
-                    try {
-                        const cells = JSON.parse(state.cells_json || '{}') || {};
-                        const rebuses = state.rebuses_json ? (JSON.parse(state.rebuses_json) || {}) : {};
-                        // Merge rebuses into cells proxy for counting
-                        for (const [k, v] of Object.entries(rebuses)) {
-                            if (!cells[k] || !String(cells[k]).trim()) cells[k] = v;
-                        }
-                        const filledCells = Object.keys(cells).filter(key => cells[key] && String(cells[key]).trim() !== '').length;
-                        if (filledCells > 0) {
-                            progressData[date].otherUsersPartial = true;
-                            break;
-                        }
-                    } catch (e) {
-                        console.warn('Failed to parse user state cells for others:', e);
-                    }
-                }
-            }
-        }
-
-        return sendJSON(res, 200, { progress: progressData });
+        return sendJSON(res, 200, { progress });
     } catch (e) {
         console.error('Error in getPuzzleProgress:', e);
         return sendJSON(res, 500, { error: String(e?.message || e) });
@@ -2169,7 +2246,269 @@ async function getPuzzleProgress(req, res, query) {
 }
 
 // GET /api/puzzle-day-details
-// Returns unique solves for a given source+date with per-participant contributions
+function parseParticipantsList(raw) {
+    try {
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function getRoomLoadOps(roomId, cache) {
+    if (!cache.has(roomId)) {
+        const rows = db.prepare(`
+            SELECT seq, at, payload_json
+            FROM ops
+            WHERE room_id = ? AND type = 'load_puzzle'
+            ORDER BY seq ASC
+        `).all(roomId);
+        cache.set(roomId, rows);
+    }
+    return cache.get(roomId);
+}
+
+function determineSolveWindow(loads, source, date, solveAt) {
+    let startSeq = null;
+    let endSeq = null;
+
+    for (let i = 0; i < loads.length; i++) {
+        const entry = loads[i];
+        let matches = false;
+        try {
+            const payload = JSON.parse(entry.payload_json || '{}');
+            matches = payload?.publishDate === date && payload?.source === source;
+        } catch {
+            matches = false;
+        }
+        if (matches && entry.at <= solveAt) {
+            startSeq = entry.seq;
+            endSeq = (i + 1 < loads.length) ? loads[i + 1].seq : null;
+        }
+    }
+
+    if (startSeq == null) {
+        const previousLoads = loads.filter((l) => l.at <= solveAt);
+        const last = previousLoads[previousLoads.length - 1];
+        if (last) {
+            startSeq = last.seq;
+            const idx = loads.findIndex((l) => l.seq === startSeq);
+            endSeq = (idx >= 0 && idx + 1 < loads.length) ? loads[idx + 1].seq : null;
+        }
+    }
+
+    if (startSeq == null) startSeq = 0;
+    return { startSeq, endSeq };
+}
+
+function fetchSetCellOps(roomId, window, solveAt) {
+    const { startSeq, endSeq } = window;
+    if (endSeq) {
+        return db.prepare(`
+            SELECT seq, payload_json, user_id, at FROM ops
+            WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND seq < ? AND at <= ?
+            ORDER BY seq ASC
+        `).all(roomId, startSeq, endSeq, solveAt);
+    }
+    return db.prepare(`
+        SELECT seq, payload_json, user_id, at FROM ops
+        WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND at <= ?
+        ORDER BY seq ASC
+    `).all(roomId, startSeq, solveAt);
+}
+
+function buildInitialLetterMaps(source, date, participantsSet) {
+    const firstByLetter = new Map();
+    const finalVal = new Map();
+    const latestAt = new Map();
+
+    let states = [];
+    try {
+        states = db.prepare(`
+            SELECT user_id, cells_json, owners_json, rebuses_json, last_updated
+            FROM user_puzzle_states
+            WHERE source = ? AND date = ?
+        `).all(source, date);
+    } catch {
+        try {
+            states = db.prepare(`
+                SELECT user_id, cells_json, owners_json, last_updated
+                FROM user_puzzle_states
+                WHERE source = ? AND date = ?
+            `).all(source, date).map((row) => ({ ...row, rebuses_json: null }));
+        } catch {
+            states = [];
+        }
+    }
+
+    for (const st of states) {
+        if (!participantsSet.has(st.user_id)) continue;
+        let cells = {};
+        let owners = {};
+        let rebuses = {};
+        try { cells = JSON.parse(st.cells_json || '{}') || {}; } catch { cells = {}; }
+        try { owners = JSON.parse(st.owners_json || '{}') || {}; } catch { owners = {}; }
+        try { rebuses = st.rebuses_json ? (JSON.parse(st.rebuses_json) || {}) : {}; } catch { rebuses = {}; }
+        for (const [key, value] of Object.entries(rebuses)) {
+            if (!cells[key] || !String(cells[key]).trim()) cells[key] = value;
+        }
+        const timestamp = Number(st.last_updated || 0);
+        for (const [key, raw] of Object.entries(cells)) {
+            const letter = raw?.toString().trim().toUpperCase();
+            if (!letter) continue;
+            const prevTs = latestAt.get(key) ?? -Infinity;
+            if (timestamp >= prevTs) {
+                finalVal.set(key, letter);
+                latestAt.set(key, timestamp);
+            }
+            const owner = owners[key] || null;
+            if (owner && participantsSet.has(owner)) {
+                if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+                const map = firstByLetter.get(key);
+                if (!map.has(letter)) map.set(letter, owner);
+            }
+        }
+    }
+
+    return { firstByLetter, finalVal };
+}
+
+function applySetCellOps(setOps, firstByLetter, finalVal) {
+    for (const op of setOps) {
+        let payload;
+        try { payload = JSON.parse(op.payload_json || '{}'); } catch { payload = null; }
+        if (!payload) continue;
+        const key = `${Number(payload.r)},${Number(payload.c)}`;
+        const raw = (payload.val ?? '').toString();
+        const trimmed = raw.trim();
+        if (!trimmed) {
+            finalVal.set(key, '');
+            continue;
+        }
+        const letter = trimmed.toUpperCase();
+        if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
+        const map = firstByLetter.get(key);
+        if (!map.has(letter)) map.set(letter, op.user_id);
+        finalVal.set(key, letter);
+    }
+}
+
+function computeContributionCounts({ firstByLetter, finalVal, participantsSet, solve, baseTotalCells }) {
+    const counts = new Map();
+    for (const [key, letter] of finalVal) {
+        if (!letter) continue;
+        const owner = firstByLetter.get(key)?.get(letter) || null;
+        if (!owner || !participantsSet.has(owner)) continue;
+        counts.set(owner, (counts.get(owner) || 0) + 1);
+    }
+
+    let countsMap = counts;
+    let cellsTotal = baseTotalCells;
+
+    if (solve.owner_counts_json) {
+        try {
+            const stored = JSON.parse(solve.owner_counts_json || '{}') || {};
+            countsMap = new Map(Object.entries(stored).map(([uid, value]) => [uid, Number(value) || 0]));
+        } catch {
+            /* ignore stored counts parse errors */
+        }
+    }
+
+    if (solve.total_cells && Number(solve.total_cells) > 0) {
+        cellsTotal = Number(solve.total_cells);
+    }
+
+    if (participantsSet.size === 1 && cellsTotal > 0) {
+        const onlyParticipant = participantsSet.values().next().value;
+        const sum = Array.from(countsMap.values()).reduce((acc, n) => acc + n, 0);
+        if (sum < cellsTotal) {
+            countsMap = new Map(countsMap);
+            countsMap.set(onlyParticipant, cellsTotal);
+        }
+    }
+
+    return { countsMap, cellsTotal };
+}
+
+function getDisplayName(uid, cache) {
+    if (cache.has(uid)) return cache.get(uid);
+    let name = 'Player';
+    try {
+        const row = db.prepare(`SELECT display_name FROM users WHERE user_id = ?`).get(uid);
+        if (row?.display_name) name = row.display_name;
+    } catch {
+        /* ignore */
+    }
+    cache.set(uid, name);
+    return name;
+}
+
+function getUserColor(uid, cache) {
+    if (cache.has(uid)) return cache.get(uid);
+    let color = null;
+    try {
+        const row = db.prepare(`SELECT color FROM users WHERE user_id = ?`).get(uid);
+        if (row?.color) color = row.color;
+    } catch {
+        /* ignore */
+    }
+    cache.set(uid, color);
+    return color;
+}
+
+function collectCheatCounts(roomId, epoch) {
+    const rows = db.prepare(`
+        SELECT type, COUNT(1) as n
+        FROM cheat_actions
+        WHERE room_id = ? AND epoch = ?
+        GROUP BY type
+    `).all(roomId, epoch);
+    const cheatCounts = {};
+    for (const row of rows) {
+        const type = String(row.type || '').toLowerCase();
+        const count = Number(row.n || 0) | 0;
+        if (type === 'rejection') {
+            cheatCounts.count_mistakes = (cheatCounts.count_mistakes || 0) + count;
+        } else if (type) {
+            cheatCounts[type] = count;
+        }
+    }
+    return cheatCounts;
+}
+
+function buildSolveEntry({ solve, source, date, totalCellsFallback, loadCache, nameCache, colorCache }) {
+    const participants = parseParticipantsList(solve.participants_ids);
+    const participantsSet = new Set(participants);
+    const loads = getRoomLoadOps(solve.room_id, loadCache);
+    const window = determineSolveWindow(loads, source, date, solve.at);
+    const setOps = fetchSetCellOps(solve.room_id, window, solve.at);
+    const { firstByLetter, finalVal } = buildInitialLetterMaps(source, date, participantsSet);
+    applySetCellOps(setOps, firstByLetter, finalVal);
+    const { countsMap, cellsTotal } = computeContributionCounts({ firstByLetter, finalVal, participantsSet, solve, baseTotalCells: totalCellsFallback });
+
+    const contributors = participants.filter((id) => (countsMap.get(id) || 0) > 0);
+    const participantList = contributors.map((id) => ({
+        id,
+        name: getDisplayName(id, nameCache),
+        color: getUserColor(id, colorCache),
+    }));
+
+    const contributions = contributors.map((id) => {
+        const filled = countsMap.get(id) || 0;
+        const percent = cellsTotal > 0 ? Math.min(100, Math.round((filled / cellsTotal) * 100)) : 0;
+        return {
+            user_id: id,
+            display_name: getDisplayName(id, nameCache),
+            color: getUserColor(id, colorCache),
+            filled,
+            percent,
+        };
+    }).sort((a, b) => b.filled - a.filled);
+
+    const cheatCounts = collectCheatCounts(solve.room_id, solve.epoch);
+    return { seconds: solve.seconds, at: solve.at, participants: participantList, contributions, cheatCounts };
+}
+
 async function getPuzzleDayDetails(req, res, query) {
     try {
         const { source, date } = Object.fromEntries(query);
@@ -2177,45 +2516,10 @@ async function getPuzzleDayDetails(req, res, query) {
             return sendJSON(res, 400, { error: 'source and date are required' });
         }
 
-        // Determine total non-block cells to compute percentages
-        let totalCells = 225; // sensible default for 15x15
-
-        try {
-            // Prefer a room puzzle_json if available
-            const roomRow = db.prepare(`
-                SELECT puzzle_json FROM rooms
-                WHERE source = ? AND publish_date = ?
-                ORDER BY updated_at DESC
-                LIMIT 1
-            `).get(source, date);
-            if (roomRow && roomRow.puzzle_json) {
-                const puzzle = JSON.parse(roomRow.puzzle_json);
-                if (puzzle && puzzle.grid && Array.isArray(puzzle.grid)) {
-                    totalCells = puzzle.grid.filter(c => !c.block).length || totalCells;
-                }
-            } else {
-                // Fallback to cached .puz if present
-                const buf = getCachedPuzzle(source, date);
-                if (buf) {
-                    try {
-                        const parsed = parsePuz(buf);
-                        if (parsed && parsed.grid && Array.isArray(parsed.grid)) {
-                            totalCells = parsed.grid.filter(c => !c.block).length || totalCells;
-                        }
-                    } catch { /* ignore parse errors */ }
-                }
-            }
-        } catch { /* ignore */ }
-
-        // Helper to load display name
-        const nameFor = (uid) => {
-            try {
-                const row = db.prepare(`SELECT display_name FROM users WHERE user_id = ?`).get(uid);
-                return row?.display_name || 'Player';
-            } catch { return 'Player'; }
-        };
-
-        // Fetch solves for this source/date
+        const totalCells = getTotalCellsForPuzzle(source, date);
+        const loadCache = new Map();
+        const nameCache = new Map();
+        const colorCache = new Map();
         const solveRows = db.prepare(`
             SELECT solve_id, room_id, epoch, seconds, at, participants_ids, owner_counts_json, total_cells
             FROM solves
@@ -2223,183 +2527,15 @@ async function getPuzzleDayDetails(req, res, query) {
             ORDER BY at ASC
         `).all(source, date);
 
-        const solves = [];
-
-        for (const s of solveRows) {
-            let participants = [];
-            try { participants = JSON.parse(s.participants_ids || '[]') || []; } catch { participants = []; }
-            const participantsSet = new Set(participants);
-
-            // Find the load_puzzle op for this room/source/date that occurred at/before solve time
-            const loads = db.prepare(`
-                SELECT seq, at, payload_json FROM ops
-                WHERE room_id = ? AND type = 'load_puzzle'
-                ORDER BY seq ASC
-            `).all(s.room_id);
-
-            let startSeq = null; let endSeq = null;
-            for (let i = 0; i < loads.length; i++) {
-                const p = loads[i];
-                let ok = false;
-                try {
-                    const pl = JSON.parse(p.payload_json || '{}');
-                    ok = (pl?.publishDate === date && pl?.source === source);
-                } catch { ok = false; }
-                if (ok && p.at <= s.at) {
-                    startSeq = p.seq;
-                    endSeq = null;
-                    for (let j = i + 1; j < loads.length; j++) { endSeq = loads[j].seq; break; }
-                }
-            }
-            // Fallback: pick the latest load before or at solve time, regardless of payload metadata
-            if (startSeq == null) {
-                const prev = loads.filter(l => l.at <= s.at).slice(-1)[0];
-                if (prev) {
-                    startSeq = prev.seq;
-                    const idx = loads.findIndex(l => l.seq === startSeq);
-                    endSeq = (idx >= 0 && idx + 1 < loads.length) ? loads[idx + 1].seq : null;
-                }
-            }
-            if (startSeq == null) {
-                // If still unknown, attribute using whatever ops exist up to solve time
-                startSeq = 0;
-            }
-
-            // Walk set_cell ops within [startSeq, endSeq) and up to solve time.
-            let setOpsStmt;
-            if (endSeq) {
-                setOpsStmt = db.prepare(`
-                    SELECT seq, payload_json, user_id, at FROM ops
-                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND seq < ? AND at <= ?
-                    ORDER BY seq ASC
-                `);
-            } else {
-                setOpsStmt = db.prepare(`
-                    SELECT seq, payload_json, user_id, at FROM ops
-                    WHERE room_id = ? AND type = 'set_cell' AND seq > ? AND at <= ?
-                    ORDER BY seq ASC
-                `);
-            }
-            const setOps = endSeq ? setOpsStmt.all(s.room_id, startSeq, endSeq, s.at) : setOpsStmt.all(s.room_id, startSeq, s.at);
-
-            const firstByLetter = new Map(); // key -> Map(letter -> user)
-            const finalVal = new Map(); // key -> letter
-
-            // Seed with initial state from user_puzzle_states for the solve's participants only,
-            // choosing the most recent snapshot per cell across those users.
-            try {
-                const states = db.prepare(`
-                    SELECT user_id, cells_json, owners_json, last_updated
-                    FROM user_puzzle_states
-                    WHERE source = ? AND date = ?
-                `).all(source, date);
-                // Track latest updated letter per cell
-                const latestAt = new Map(); // key -> ts
-                for (const st of states) {
-                    if (!participantsSet.has(st.user_id)) continue;
-                    let cells = {}; let owners = {};
-                    try { cells = JSON.parse(st.cells_json || '{}') || {}; } catch { }
-                    try { owners = JSON.parse(st.owners_json || '{}') || {}; } catch { }
-                    for (const [key, val] of Object.entries(cells)) {
-                        const letter = (val || '').toString().trim().toUpperCase();
-                        if (!letter) continue;
-                        const prevTs = latestAt.get(key) || -Infinity;
-                        const ts = Number(st.last_updated || 0);
-                        if (ts >= prevTs) {
-                            finalVal.set(key, letter);
-                            latestAt.set(key, ts);
-                        }
-                        const owner = owners[key] || null;
-                        if (owner && participantsSet.has(owner)) {
-                            if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
-                            const m = firstByLetter.get(key);
-                            if (!m.has(letter)) m.set(letter, owner);
-                        }
-                    }
-                }
-            } catch { }
-
-            for (const op of setOps) {
-                let payload = null; try { payload = JSON.parse(op.payload_json || '{}'); } catch { payload = null; }
-                if (!payload) continue;
-                const rr = Number(payload.r), cc = Number(payload.c);
-                const raw = (payload.val ?? '').toString();
-                const t = raw.trim();
-                const key = `${rr},${cc}`;
-                if (!t) { finalVal.set(key, ''); continue; }
-                const letter = t.toUpperCase();
-                if (!firstByLetter.has(key)) firstByLetter.set(key, new Map());
-                const map = firstByLetter.get(key);
-                if (!map.has(letter)) map.set(letter, op.user_id);
-                finalVal.set(key, letter);
-            }
-
-            const counts = new Map(); // user id -> filled count
-            for (const [key, letter] of finalVal) {
-                if (!letter) continue;
-                const owner = firstByLetter.get(key)?.get(letter) || null;
-                if (!owner || !participantsSet.has(owner)) continue;
-                counts.set(owner, (counts.get(owner) || 0) + 1);
-            }
-
-            // Prefer stored snapshot if available
-            let countsMap = counts;
-            let cellsTotal = totalCells;
-            if (s.owner_counts_json) {
-                try {
-                    const stored = JSON.parse(s.owner_counts_json || '{}') || {};
-                    countsMap = new Map(Object.entries(stored).map(([k, v]) => [k, Number(v) || 0]));
-                } catch { }
-            }
-            if (s.total_cells && Number(s.total_cells) > 0) cellsTotal = Number(s.total_cells);
-
-            // If single participant and counts underflow, attribute remainder to them
-            if (participants.length === 1 && cellsTotal > 0) {
-                const sum = Array.from(countsMap.values()).reduce((a, b) => a + b, 0);
-                if (sum < cellsTotal) {
-                    countsMap.set(participants[0], cellsTotal);
-                }
-            }
-
-            // Filter participants by non-zero contribution to avoid phantom names
-            const contributors = participants.filter(id => (countsMap.get(id) || 0) > 0);
-            const colorFor = (uid) => {
-                try {
-                    const row = db.prepare(`SELECT color FROM users WHERE user_id = ?`).get(uid);
-                    return row?.color || null;
-                } catch { return null; }
-            };
-            const participantList = contributors.map(id => ({ id, name: nameFor(id), color: colorFor(id) }));
-
-            const contributions = contributors.map(id => {
-                const filled = countsMap.get(id) || 0;
-                const pct = cellsTotal > 0 ? Math.round((filled / cellsTotal) * 100) : 0;
-                return { user_id: id, display_name: nameFor(id), color: colorFor(id), filled, percent: Math.min(100, pct) };
-            }).sort((a, b) => b.filled - a.filled);
-
-            // Load hint/cheat actions for this solve epoch
-            const cheatRows = db.prepare(`
-                SELECT type, COUNT(1) as n
-                FROM cheat_actions
-                WHERE room_id = ? AND epoch = ?
-                GROUP BY type
-            `).all(s.room_id, s.epoch);
-            const cheatCounts = {};
-            let rejections = 0; // legacy; no longer used
-            for (const row of cheatRows) {
-                const t = String(row.type || '').toLowerCase();
-                const n = Number(row.n || 0) | 0;
-                if (t === 'rejection') {
-                    // Treat legacy 'rejection' as a count_mistakes usage
-                    cheatCounts['count_mistakes'] = (cheatCounts['count_mistakes'] || 0) + n;
-                } else {
-                    cheatCounts[t] = n;
-                }
-            }
-
-            const entry = { seconds: s.seconds, at: s.at, participants: participantList, contributions, cheatCounts };
-            solves.push(entry);
-        }
+        const solves = solveRows.map((solve) => buildSolveEntry({
+            solve,
+            source,
+            date,
+            totalCellsFallback: totalCells,
+            loadCache,
+            nameCache,
+            colorCache,
+        }));
 
         return sendJSON(res, 200, { totalCells, solves });
     } catch (e) {
