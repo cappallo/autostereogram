@@ -587,8 +587,44 @@ function presenceState(roomId) {
     return Array.from(userMap.values());
 }
 
+function globalConnectedPlayerCount() {
+    const uniqueIds = new Set();
+    for (const clients of rooms.values()) {
+        for (const client of clients) {
+            const id = client?.user?.id || client?.id;
+            if (id) uniqueIds.add(id);
+        }
+    }
+    return uniqueIds.size;
+}
+
+function broadcastGlobalPresenceSummary() {
+    const count = globalConnectedPlayerCount();
+    const payload = JSON.stringify({ type: 'global_presence_summary', count });
+    for (const socket of wss.clients) {
+        if (socket.readyState === socket.OPEN) {
+            try { socket.send(payload); } catch { }
+        }
+    }
+}
+
 function pushPresence(roomId) {
     broadcast(roomId, { type: 'presence_state', room: roomId, users: presenceState(roomId) });
+    broadcastGlobalPresenceSummary();
+}
+
+function forceRemoveUserFromOtherRooms(userId, keepClient = null) {
+    if (!userId) return;
+    for (const [roomId, clientSet] of Array.from(rooms.entries())) {
+        for (const other of Array.from(clientSet)) {
+            if (other === keepClient) continue;
+            const otherId = other?.user?.id || other?.id;
+            if (otherId !== userId) continue;
+            leaveRoom(roomId, other);
+            other.room = null;
+            try { other.ws?.close(4001, 'room-switch'); } catch { }
+        }
+    }
 }
 
 function getRoomRow(roomId) {
@@ -2252,6 +2288,98 @@ function buildProgressEntry(source, date, currentUserId) {
     return entry;
 }
 
+function collectConnectedPlayersDetailed() {
+    const byUser = new Map();
+    const timerCache = new Map();
+    const totalCellsCache = new Map();
+
+    for (const [roomId, clients] of rooms.entries()) {
+        if (!clients || clients.size === 0) continue;
+
+        let roomRow = null;
+        try { roomRow = getRoomRow(roomId); } catch { roomRow = null; }
+        const meta = {
+            source: roomRow?.source || null,
+            publishDate: roomRow?.publish_date || null,
+            title: roomRow?.title || null,
+        };
+
+        if (!timerCache.has(roomId)) {
+            try {
+                timerCache.set(roomId, getRoomTimer(roomId).elapsedSeconds || 0);
+            } catch {
+                timerCache.set(roomId, 0);
+            }
+        }
+        const elapsedSeconds = timerCache.get(roomId) || 0;
+
+        for (const client of clients) {
+            const user = client?.user;
+            const userId = user?.id || client?.id;
+            if (!userId) continue;
+
+            let color = user?.color || null;
+            if (!color) {
+                try { color = getUserColorSync(userId) || null; } catch { color = null; }
+            }
+            if (!color) color = '#0d9488';
+
+            let progressPercent = null;
+            let collaborated = false;
+            if (meta.source && meta.publishDate) {
+                const puzzleKey = `${meta.source}|${meta.publishDate}`;
+                if (!totalCellsCache.has(puzzleKey)) {
+                    try {
+                        totalCellsCache.set(puzzleKey, getTotalCellsForPuzzle(meta.source, meta.publishDate));
+                    } catch {
+                        totalCellsCache.set(puzzleKey, 0);
+                    }
+                }
+                const totalCells = totalCellsCache.get(puzzleKey) || 0;
+                if (totalCells > 0) {
+                    try {
+                        const state = loadMergedUserState(userId, meta.source, meta.publishDate) || { cells: {}, owners: {} };
+                        const cells = state.cells || {};
+                        const owners = state.owners || {};
+                        let filled = 0;
+                        for (const value of Object.values(cells)) {
+                            if (value && value.toString().trim() !== '') filled += 1;
+                        }
+                        progressPercent = filled > 0 ? Math.min(100, Math.floor((filled / totalCells) * 100)) : 0;
+                        collaborated = Object.values(owners).some(owner => owner && owner !== userId);
+                    } catch {
+                        progressPercent = 0;
+                    }
+                } else {
+                    progressPercent = 0;
+                }
+            }
+
+            const existing = byUser.get(userId);
+            const currentTs = user?.ts || 0;
+            if (!existing || currentTs >= existing.ts) {
+                byUser.set(userId, {
+                    userId,
+                    name: (user?.name || 'Player').trim(),
+                    color,
+                    roomId,
+                    source: meta.source,
+                    publishDate: meta.publishDate,
+                    title: meta.title || null,
+                    elapsedSeconds,
+                    progressPercent,
+                    collaborated,
+                    ts: currentTs,
+                });
+            }
+        }
+    }
+
+    return Array.from(byUser.values())
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        .map(({ ts, ...rest }) => rest);
+}
+
 async function getPuzzleProgress(req, res, query) {
     try {
         const params = Object.fromEntries(query);
@@ -2671,6 +2799,16 @@ async function postUser(req, res) {
     }
 }
 
+// GET /api/connected-players
+async function getConnectedPlayers(req, res) {
+    try {
+        const players = collectConnectedPlayersDetailed();
+        return sendJSON(res, 200, { count: players.length, players });
+    } catch (e) {
+        return sendJSON(res, 500, { error: String(e?.message || e) });
+    }
+}
+
 // ---------- tiny router ----------
 const ROUTES = new Map([
     ['POST /api/download-puzzle', postDownloadPuzzle],
@@ -2684,6 +2822,7 @@ const ROUTES = new Map([
     ['POST /api/started', postStarted],
     ['GET  /api/user', getUser],
     ['POST /api/user', postUser],
+    ['GET  /api/connected-players', getConnectedPlayers],
 ]);
 
 server.on('request', async (req, res) => {
@@ -2734,10 +2873,13 @@ wss.on('connection', (ws, req) => {
 
     // room membership change
     function leaveRoom(oldRoomId, client) {
-        roomSet(oldRoomId).delete(client);
-        if (roomSet(oldRoomId).size === 0) {
+        const members = rooms.get(oldRoomId);
+        if (!members) return;
+        members.delete(client);
+        if (members.size === 0) {
             pauseRoomTimer(oldRoomId);
             rooms.delete(oldRoomId);
+            broadcastGlobalPresenceSummary();
         } else {
             pushPresence(oldRoomId);
         }
@@ -2781,6 +2923,9 @@ wss.on('connection', (ws, req) => {
             color: resolvedColor || undefined,
             ts: Date.now(),
         };
+
+        // Ensure no other active connection for this user lingers in a different room
+        forceRemoveUserFromOtherRooms(userId, client);
 
         // move rooms if needed
         if (client.room && client.room !== room) leaveRoom(client.room, client);
@@ -3307,14 +3452,7 @@ wss.on('connection', (ws, req) => {
             const secs = getRoomTimer(roomId).elapsedSeconds;
             persistTimerForUser(roomId, client.user?.id || client.id, secs);
         } catch { }
-        roomSet(roomId).delete(client);
-
-        if (roomSet(roomId).size === 0) {
-            // Stop timer when last player leaves room
-            pauseRoomTimer(roomId);
-            rooms.delete(roomId);
-        } else {
-            pushPresence(roomId);
-        }
+        leaveRoom(roomId, client);
+        client.room = null;
     });
 });

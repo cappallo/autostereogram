@@ -193,9 +193,70 @@ type WSIncoming =
   | { type: "user_update"; user: PresenceUser }
   | { type: "timer_sync"; action: "start" | "pause" | "reset"; from: string; seconds?: number; isRunning?: boolean }
   | { type: "timer_update"; seconds?: number; isRunning?: boolean; from: string }
-  | { type: "emoji"; from: string; emoji: string; r: number; c: number; at: number };
+  | { type: "emoji"; from: string; emoji: string; r: number; c: number; at: number }
+  | { type: "global_presence_summary"; count: number };
 
 type CommitMsg = Extract<WSIncoming, { type: "commit" }>;
+
+type ConnectedPlayerSummary = {
+  userId: string;
+  name: string;
+  color: string;
+  roomId: string;
+  source: string | null;
+  publishDate: string | null;
+  title: string | null;
+  elapsedSeconds: number;
+  progressPercent: number | null;
+  collaborated: boolean;
+};
+
+function MiniProgressWheel({ percentage, className }: { percentage: number; className?: string }) {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(percentage) ? percentage : 0));
+  const radius = 6;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDasharray = circumference;
+  const strokeDashoffset = circumference - (clamped / 100) * circumference;
+
+  return (
+    <svg width="16" height="16" className={className} aria-hidden="true">
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        opacity="0.15"
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeDasharray={strokeDasharray}
+        strokeDashoffset={strokeDashoffset}
+        transform="rotate(-90 8 8)"
+        className="transition-all duration-300"
+      />
+    </svg>
+  );
+}
+
+function formatSourceLabel(source?: string | null): string | null {
+  if (!source) return null;
+  const match = PUZZLE_SOURCES.find((s) => s.value === source);
+  return match?.label || source.toUpperCase();
+}
+
+function formatPublishDateLabel(date?: string | null): string | null {
+  if (!date) return null;
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 // ──────────────────────────────────────────────────────────────────────────
 // Utils: numbering, indexing, clues, colors
@@ -684,6 +745,13 @@ export default function App() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [monthForCalendar, setMonthForCalendar] = useState<string>(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
   const [puzzleProgressData, setPuzzleProgressData] = useState<Record<string, PuzzleProgressData>>({});
+  const [globalPlayerCount, setGlobalPlayerCount] = useState(0);
+  const [showConnectedPlayersDialog, setShowConnectedPlayersDialog] = useState(false);
+  const [connectedPlayers, setConnectedPlayers] = useState<ConnectedPlayerSummary[]>([]);
+  const [connectedPlayersLoading, setConnectedPlayersLoading] = useState(false);
+  const [connectedPlayersError, setConnectedPlayersError] = useState<string | null>(null);
+  const [connectedPlayersUpdatedAt, setConnectedPlayersUpdatedAt] = useState<number | null>(null);
+  const [globalPresenceRevision, setGlobalPresenceRevision] = useState(0);
 
   // Recent puzzles: keep last 5 opened puzzles (most recent first)
   type RecentPuzzle = { source: string; date: string };
@@ -782,6 +850,35 @@ export default function App() {
 
   const refreshPuzzleProgressRef = useRef(refreshPuzzleProgress);
   useEffect(() => { refreshPuzzleProgressRef.current = refreshPuzzleProgress; }, [refreshPuzzleProgress]);
+
+  const refreshConnectedPlayersList = useCallback(async () => {
+    setConnectedPlayersLoading(true);
+    setConnectedPlayersError(null);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/connected-players`);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json() as { count?: number; players?: ConnectedPlayerSummary[] };
+      if (typeof data.count === 'number') {
+        setGlobalPlayerCount(data.count);
+      }
+      const playersArray = Array.isArray(data.players) ? data.players : [];
+      setConnectedPlayers(playersArray);
+      setConnectedPlayersUpdatedAt(Date.now());
+    } catch (error) {
+      console.error('Failed to load connected players:', error);
+      const message = error instanceof Error ? error.message : 'Failed to load connected players';
+      setConnectedPlayersError(message);
+    } finally {
+      setConnectedPlayersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showConnectedPlayersDialog) return;
+    void refreshConnectedPlayersList();
+  }, [showConnectedPlayersDialog, globalPresenceRevision, refreshConnectedPlayersList]);
 
   // canonicalName function removed - server is now the single source of truth for names
 
@@ -1128,7 +1225,7 @@ export default function App() {
     setNameBook(prev => ({ ...prev, [user.id]: serverName }));
     setRoster(prev => {
       const i = prev.findIndex(u => u.id === user.id);
-      if (i === -1) return [...prev, { ...user, name: serverName }].sort((a, b) => a.name.localeCompare(b.name));
+      if (i === -1) return prev; // presence_state will add newcomers; ignore updates for users outside this room
       const copy = prev.slice();
       copy[i] = { ...copy[i], name: serverName, color: user.color, ts: user.ts };
       return copy.sort((a, b) => a.name.localeCompare(b.name));
@@ -1377,6 +1474,10 @@ export default function App() {
           case "puzzle":
             handlePuzzle(msg);
             break;
+          case "global_presence_summary":
+            setGlobalPlayerCount(msg.count);
+            setGlobalPresenceRevision((rev) => rev + 1);
+            break;
           default:
             console.warn(`${DEBUG_PREFIX} Unknown message type:`, messageType);
         }
@@ -1437,7 +1538,16 @@ export default function App() {
 
       ws.addEventListener("close", (event) => {
         console.log(`${DEBUG_PREFIX} WebSocket disconnected. Code:`, event.code, "Reason:", event.reason, "WasClean:", event.wasClean);
+        if (wsRef.current !== ws) {
+          console.log('[DEBUG] Ignoring close event from stale WebSocket instance');
+          return;
+        }
         setWsConnected(false);
+        wsRef.current = null;
+        if (event.code === 4001) {
+          console.log('[DEBUG] Skipping auto-reconnect after room-switch disconnect');
+          return;
+        }
         console.log('Reconnecting in 2 seconds...');
         reconnectTimeoutRef.current = setTimeout(() => {
           connect();
@@ -3202,26 +3312,31 @@ export default function App() {
     catch (e) { alert("Failed to parse .puz: " + (e as Error).message); }
   };
 
+  const applyRoomChange = useCallback((roomName: string) => {
+    setRoom(roomName);
+
+    const updatedPreviousRooms = [roomName, ...previousRooms.filter(r => r !== roomName)].slice(0, 5);
+    setPreviousRooms(updatedPreviousRooms);
+    try { localStorage.setItem('bossword-previous-rooms', JSON.stringify(updatedPreviousRooms)); } catch { }
+
+    dirtyCluesRef.current = [];
+    dirtyResumeRef.current = null;
+    visitedRef.current = [];
+    clearStateFromLocalStorage();
+  }, [previousRooms, clearStateFromLocalStorage]);
+
   const handleChangeRoom = () => {
-    if (newRoomName.trim()) {
-      const roomName = newRoomName.trim();
-      setRoom(roomName);
-      setShowChangeRoomDialog(false);
-      setNewRoomName("");
+    const trimmed = newRoomName.trim();
+    if (!trimmed) return;
+    applyRoomChange(trimmed);
+    setShowChangeRoomDialog(false);
+    setNewRoomName("");
+  };
 
-      // Save to previous rooms (avoid duplicates and limit to 5 most recent)
-      const updatedPreviousRooms = [roomName, ...previousRooms.filter(r => r !== roomName)].slice(0, 5);
-      setPreviousRooms(updatedPreviousRooms);
-      localStorage.setItem('bossword-previous-rooms', JSON.stringify(updatedPreviousRooms));
-
-      // Reset dirty clues when changing rooms
-      dirtyCluesRef.current = [];
-      dirtyResumeRef.current = null;
-      visitedRef.current = [];
-
-      // Clear saved cursor state when changing rooms
-      clearStateFromLocalStorage();
-    }
+  const handleJoinRoomFromRoster = (targetRoom: string) => {
+    if (!targetRoom || targetRoom === room) return;
+    applyRoomChange(targetRoom);
+    setShowConnectedPlayersDialog(false);
   };
 
   const handleFetchPuzzle = async () => {
@@ -3293,6 +3408,20 @@ export default function App() {
     } catch (error) {
       console.error("Error downloading puzzle:", error);
       throw error;
+    }
+  };
+
+  const handleOpenPuzzleFromConnectedPlayer = async (source: string, date: string) => {
+    if (!source || !date) {
+      alert('That puzzle is unavailable.');
+      return;
+    }
+    try {
+      await downloadPuzzle(source, date);
+      setShowConnectedPlayersDialog(false);
+    } catch (error) {
+      console.error('Failed to open puzzle from connected player:', error);
+      alert('Failed to load that puzzle. Please try again.');
     }
   };
 
@@ -3974,6 +4103,118 @@ export default function App() {
           }}
         />
 
+        {/* Connected players dialog */}
+        <Dialog open={showConnectedPlayersDialog} onOpenChange={setShowConnectedPlayersDialog}>
+          <DialogContent className="sm:max-w-xl">
+            <DialogHeader>
+              <DialogTitle>Connected Players</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-sm text-muted-foreground">
+                <span>Tap a room to join or the puzzle to open it in this room.</span>
+                <div className="flex items-center gap-2">
+                  {connectedPlayersUpdatedAt && (
+                    <span className="text-xs">
+                      Updated {new Date(connectedPlayersUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </span>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => refreshConnectedPlayersList()} disabled={connectedPlayersLoading}>
+                    Refresh
+                  </Button>
+                </div>
+              </div>
+              {connectedPlayersLoading ? (
+                <div className="text-sm text-muted-foreground">Loading connected players…</div>
+              ) : connectedPlayersError ? (
+                <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                  <span className="truncate">{connectedPlayersError}</span>
+                  <Button variant="outline" size="sm" onClick={() => refreshConnectedPlayersList()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : connectedPlayers.length === 0 ? (
+                <div className="text-sm text-muted-foreground">Nobody else is connected right now.</div>
+              ) : (
+                <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+                  {connectedPlayers.map((player) => {
+                    const isSelf = player.userId === selfId;
+                    const sourceLabel = formatSourceLabel(player.source);
+                    const publishDateLabel = formatPublishDateLabel(player.publishDate);
+                    const puzzleLabel = [sourceLabel, publishDateLabel].filter(Boolean).join(' • ');
+                    const showPuzzleButton = Boolean(player.source && player.publishDate);
+                    const progressPercent = player.progressPercent ?? 0;
+                    return (
+                      <div
+                        key={player.userId}
+                        className="flex flex-col gap-3 rounded-md border border-border/60 bg-muted/10 px-3 py-2 sm:flex-row sm:items-center"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Avatar className="h-8 w-8" style={{ backgroundColor: player.color }}>
+                            <AvatarFallback className="text-white text-xs" style={{ backgroundColor: player.color }}>
+                              {initials(player.name)}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">
+                              {player.name}
+                              {isSelf ? ' (you)' : ''}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <span>Room:</span>
+                              <button
+                                type="button"
+                                className={cn(
+                                  'rounded px-1.5 py-0.5 text-xs font-semibold transition-colors',
+                                  player.roomId === room ? 'bg-primary/10 text-primary cursor-default' : 'text-primary hover:underline underline-offset-2'
+                                )}
+                                onClick={() => {
+                                  if (player.roomId !== room) {
+                                    handleJoinRoomFromRoster(player.roomId);
+                                  }
+                                }}
+                                disabled={player.roomId === room}
+                              >
+                                {player.roomId}
+                              </button>
+                              {showPuzzleButton && (
+                                <>
+                                  <span aria-hidden="true">•</span>
+                                  <button
+                                    type="button"
+                                    className="text-primary hover:underline underline-offset-2"
+                                    onClick={() => handleOpenPuzzleFromConnectedPlayer(player.source!, player.publishDate!)}
+                                  >
+                                    {puzzleLabel || 'Open puzzle'}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4 sm:ml-auto">
+                          <div className="text-right">
+                            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Elapsed</div>
+                            <div className="font-mono text-sm">{formatTimer(player.elapsedSeconds)}</div>
+                          </div>
+                          <div className="flex flex-col items-center text-xs text-muted-foreground">
+                            <MiniProgressWheel percentage={progressPercent} />
+                            <span className="mt-1 font-medium text-foreground">
+                              {player.progressPercent != null ? `${progressPercent}%` : '—'}
+                            </span>
+                            {player.collaborated && (
+                              <span className="text-[10px] text-muted-foreground">Co-op</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+
         {/* Change Room Dialog */}
         <Dialog open={showChangeRoomDialog} onOpenChange={setShowChangeRoomDialog}>
           <DialogContent>
@@ -4002,22 +4243,9 @@ export default function App() {
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          setRoom(roomName);
+                          applyRoomChange(roomName);
                           setShowChangeRoomDialog(false);
                           setNewRoomName("");
-
-                          // Save to previous rooms (avoid duplicates and limit to 5 most recent)
-                          const updatedPreviousRooms = [roomName, ...previousRooms.filter(r => r !== roomName)].slice(0, 5);
-                          setPreviousRooms(updatedPreviousRooms);
-                          localStorage.setItem('bossword-previous-rooms', JSON.stringify(updatedPreviousRooms));
-
-                          // Reset dirty clues when changing rooms
-                          dirtyCluesRef.current = [];
-                          dirtyResumeRef.current = null;
-                          visitedRef.current = [];
-
-                          // Clear saved cursor state when changing rooms
-                          clearStateFromLocalStorage();
                         }}
                       >
                         {roomName}
@@ -4572,6 +4800,23 @@ export default function App() {
       </div>
       <div className="flex items-center gap-2 relative">
         <input ref={fileRef} type="file" accept=".puz" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLoadPuz(f); e.currentTarget.value = ""; }} />
+        {globalPlayerCount > 1 && (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="h-8 w-8 rounded-md border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:border-foreground transition-colors flex items-center justify-center"
+                  onClick={() => setShowConnectedPlayersDialog(true)}
+                  aria-label={`Show connected players (${globalPlayerCount})`}
+                >
+                  {globalPlayerCount}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Connected players (including you)</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
         {/* Info icon for About puzzle */}
         <TooltipProvider><Tooltip>
           <TooltipTrigger asChild>
