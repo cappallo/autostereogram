@@ -14,6 +14,7 @@ type PuzzleProgressData = {
   otherUsersSolved: boolean;
   otherUsersPartial: boolean;
   solvesCount?: number;
+  hasPerfectStar?: boolean;
 };
 
 // Helper function to format solve time
@@ -121,9 +122,8 @@ function SolveCard({ solve, totalCells }: { solve: DaySolve; totalCells: number 
   const cheatCounts = solve.cheatCounts ?? {};
 
   // Star awarding logic
-  const now = new Date();
-  const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0).getTime();
-  const isTrackableSolve = typeof solve.at === 'number' && solve.at >= startOfYesterday;
+  const trackingStartDate = new Date(2025, 8, 14, 0, 0, 0, 0).getTime(); // September 14, 2025
+  const isTrackableSolve = typeof solve.at === 'number' && solve.at >= trackingStartDate;
   // Sum 'count_mistakes' actions (any scope variants)
   const countMistakes = Object.entries(cheatCounts).reduce((sum, [k, n]) => sum + (k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
   const otherHintUses = Object.entries(cheatCounts).reduce((sum, [k, n]) => sum + (!k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
@@ -415,6 +415,7 @@ export function CalendarMini({
           // Get puzzle progress data for this date
           const progressData = d ? puzzleProgressData[dateStr] : null;
           const solvesCount = progressData?.solvesCount || 0;
+          const hasPerfectStar = progressData?.hasPerfectStar || false;
 
           // Determine what to display based on the new requirements
           let cellContent = '';
@@ -536,10 +537,19 @@ export function CalendarMini({
                     )
                   )}
 
-                  {(showCooperationIcon || solvesCount > 1) && (
+                  {(showCooperationIcon || solvesCount > 1 || hasPerfectStar) && (
                     <div className="mt-0.5 flex items-center gap-0.5">
                       {showCooperationIcon && (<CooperationIcon className="w-2 h-2" />)}
                       {solvesCount > 1 && (<span className="text-[8px] leading-none">{solvesCount}</span>)}
+                      {hasPerfectStar && (
+                        <span 
+                          className="text-yellow-400" 
+                          style={{ fontSize: '8px' }}
+                          title="Perfect solve - no hints used"
+                        >
+                          🌟
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

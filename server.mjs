@@ -2135,6 +2135,7 @@ function createEmptyProgressEntry() {
         otherUsersSolved: false,
         otherUsersPartial: false,
         solvesCount: 0,
+        hasPerfectStar: false,
     };
 }
 
@@ -2263,6 +2264,47 @@ function checkOtherUsersPartial(source, date, excludeUserId) {
     return false;
 }
 
+function checkHasPerfectStar(source, date) {
+    try {
+        // Get all solves for the date
+        const solveRows = db.prepare(`
+            SELECT solve_id, room_id, epoch, at
+            FROM solves
+            WHERE source = ? AND date = ?
+            ORDER BY at ASC
+        `).all(source, date);
+
+        // Check if any solve has a perfect star
+        for (const solve of solveRows) {
+            // Check if this is a trackable solve (after the tracking threshold)
+            const trackingStartDate = new Date(2025, 8, 14, 0, 0, 0, 0).getTime(); // September 14, 2025
+            const isTrackableSolve = typeof solve.at === 'number' && solve.at >= trackingStartDate;
+            
+            if (isTrackableSolve) {
+                // Get cheat counts for this solve
+                const cheatCounts = collectCheatCounts(solve.room_id, solve.epoch);
+                
+                // Count mistakes (any that start with 'count_mistakes')
+                const countMistakes = Object.entries(cheatCounts).reduce((sum, [k, n]) => 
+                    sum + (k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
+                
+                // Count other hint uses (anything that doesn't start with 'count_mistakes')
+                const otherHintUses = Object.entries(cheatCounts).reduce((sum, [k, n]) => 
+                    sum + (!k.startsWith('count_mistakes') ? (Number(n) || 0) : 0), 0);
+                
+                // Perfect star: zero mistakes and zero other hints
+                if (countMistakes === 0 && otherHintUses === 0) {
+                    return true;
+                }
+            }
+        }
+        
+        return false;
+    } catch {
+        return false;
+    }
+}
+
 // GET /api/puzzle-progress
 function buildProgressEntry(source, date, currentUserId) {
     const entry = createEmptyProgressEntry();
@@ -2284,6 +2326,9 @@ function buildProgressEntry(source, date, currentUserId) {
         applyCurrentUserState(entry, userState, totalCells, currentUserId);
         entry.otherUsersPartial = checkOtherUsersPartial(source, date, currentUserId);
     }
+
+    // Check if any solve for this date has a perfect star
+    entry.hasPerfectStar = checkHasPerfectStar(source, date);
 
     return entry;
 }
