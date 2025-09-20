@@ -136,8 +136,7 @@ export function FitText({
   // Recompute when fonts finish loading (prevents late expansion/flicker)
   useEffect(() => {
     // Some environments may not support document.fonts
-    // @ts-ignore
-    const fonts = (document as any).fonts;
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
     if (fonts && typeof fonts.addEventListener === 'function') {
       const onDone = () => measureAndFit();
       try {

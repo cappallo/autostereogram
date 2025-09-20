@@ -9,6 +9,18 @@ import sonarjs from 'eslint-plugin-sonarjs'
 export default tseslint.config([
   globalIgnores(['dist', 'coverage', 'reports/**']),
   {
+    files: ['**/*.{js,mjs,cjs}'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: globals.node,
+    },
+    rules: {
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-unused-vars': 'off',
+    },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     extends: [
       js.configs.recommended,

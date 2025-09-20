@@ -7,6 +7,7 @@ import url from 'url';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { createRequire } from 'module';
 
 // Keep node-emoji as a last-resort fallback, but prefer a richer mapping.
 import * as emoji from 'node-emoji';
@@ -14,11 +15,12 @@ import * as emoji from 'node-emoji';
 // Robust shortcode -> emoji mapping using Emojibase shortcodes
 // We merge multiple shortcode datasets (CLDR, GitHub, Emojibase, JoyPixels, iamcal)
 // to cover variants like :smirking_face:, :smirk:, etc.
-import cldrShortcodes from 'emojibase-data/en/shortcodes/cldr.json' assert { type: 'json' };
-import githubShortcodes from 'emojibase-data/en/shortcodes/github.json' assert { type: 'json' };
-import emojibaseShortcodes from 'emojibase-data/en/shortcodes/emojibase.json' assert { type: 'json' };
-import joypixelsShortcodes from 'emojibase-data/en/shortcodes/joypixels.json' assert { type: 'json' };
-import iamcalShortcodes from 'emojibase-data/en/shortcodes/iamcal.json' assert { type: 'json' };
+const require = createRequire(import.meta.url);
+const cldrShortcodes = require('emojibase-data/en/shortcodes/cldr.json');
+const githubShortcodes = require('emojibase-data/en/shortcodes/github.json');
+const emojibaseShortcodes = require('emojibase-data/en/shortcodes/emojibase.json');
+const joypixelsShortcodes = require('emojibase-data/en/shortcodes/joypixels.json');
+const iamcalShortcodes = require('emojibase-data/en/shortcodes/iamcal.json');
 
 // Build a normalized map from shortcode (no surrounding colons) -> unicode string
 function buildShortcodeMap() {
