@@ -4764,7 +4764,11 @@ export default function App() {
           {(sourcePretty || shortDate) && (
             <div className="min-w-0">
               {/* Desktop: compact pill */}
-              <div className="hidden sm:inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded-full border bg-muted/60 text-foreground/80 align-middle">
+              <button 
+                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded-full border bg-muted/60 text-foreground/80 align-middle hover:bg-muted/80 transition-colors cursor-pointer"
+                onClick={() => setShowAboutPuzzleDialog(true)}
+                title="About puzzle"
+              >
                 {sourcePretty && (
                   <span className="font-medium text-foreground/90">{sourcePretty}</span>
                 )}
@@ -4772,7 +4776,8 @@ export default function App() {
                 {shortDate && (
                   <span className="text-foreground/80">{shortDate}</span>
                 )}
-              </div>
+                <Info className="w-3 h-3 text-muted-foreground ml-0.5" />
+              </button>
               {/* Mobile: ultra-compact inline meta, truncated */}
               {(() => {
                 const srcShort = (sourceCode || '').toUpperCase();
@@ -4789,9 +4794,14 @@ export default function App() {
                 const mobileMeta = [srcShort, mDate].filter(Boolean).join(' · ');
                 const both = (sourcePretty || srcShort) && mDate ? ' • ' : '';
                 return (
-                  <div className="sm:hidden text-[11px] text-muted-foreground truncate max-w-[45vw]" title={`${sourcePretty || srcShort}${both}${mDate}`}>
-                    {mobileMeta}
-                  </div>
+                  <button 
+                    className="sm:hidden flex items-center gap-1 text-[11px] text-muted-foreground truncate max-w-[45vw] hover:text-foreground transition-colors cursor-pointer"
+                    title={`${sourcePretty || srcShort}${both}${mDate} - About puzzle`}
+                    onClick={() => setShowAboutPuzzleDialog(true)}
+                  >
+                    <span className="truncate">{mobileMeta}</span>
+                    <Info className="w-3 h-3 flex-shrink-0 ml-0.5" />
+                  </button>
                 );
               })()}
             </div>
@@ -4817,15 +4827,6 @@ export default function App() {
             </Tooltip>
           </TooltipProvider>
         )}
-        {/* Info icon for About puzzle */}
-        <TooltipProvider><Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="outline" size="sm" onClick={() => setShowAboutPuzzleDialog(true)}>
-              <Info className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>About puzzle</TooltipContent>
-        </Tooltip></TooltipProvider>
         {/* Hints menu */}
         <div className="relative">
           <TooltipProvider><Tooltip>
