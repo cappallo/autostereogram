@@ -2944,10 +2944,20 @@ wss.on('connection', (ws, req) => {
 
         // participants
         let participantIds = Array.isArray(msg.participants) ? msg.participants.map(p => p.id).filter(Boolean) : [];
+        const participantSet = new Set(participantIds);
+        const ensureParticipant = (userId) => {
+            if (!userId || participantSet.has(userId)) return;
+            participantSet.add(userId);
+            participantIds.push(userId);
+        };
+
         const currentUserId = client.user?.id || client.id;
-        if (!participantIds.includes(currentUserId)) participantIds.push(currentUserId);
+        ensureParticipant(currentUserId);
         if (Array.isArray(msg.participants)) {
-            for (const p of msg.participants) if (p.id && p.name) await saveUserDisplayName(p.id, p.name);
+            for (const p of msg.participants) {
+                if (p.id && p.name) await saveUserDisplayName(p.id, p.name);
+                ensureParticipant(p.id);
+            }
         }
 
         // Compute contribution counts snapshot at solve-time from current room state
@@ -2968,7 +2978,8 @@ wss.on('connection', (ws, req) => {
                 if (!val) continue;
                 const owner = row.owner_user_id;
                 counted.add(k);
-                if (!owner || !participantIds.includes(owner)) continue;
+                if (!owner) continue;
+                ensureParticipant(owner);
                 ownerCounts[owner] = (ownerCounts[owner] || 0) + 1;
             }
             // Include rebus-only filled cells
@@ -2979,7 +2990,8 @@ wss.on('connection', (ws, req) => {
                 const val = (row.val || '').toString().trim();
                 if (!val) continue;
                 const owner = row.owner_user_id;
-                if (!owner || !participantIds.includes(owner)) continue;
+                if (!owner) continue;
+                ensureParticipant(owner);
                 ownerCounts[owner] = (ownerCounts[owner] || 0) + 1;
             }
         } catch (e) { logger.warn('solve', 'count snapshot failed:', e.message); }

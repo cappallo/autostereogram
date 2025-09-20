@@ -2955,18 +2955,27 @@ export default function App() {
       const epoch = epochRef.current ? String(epochRef.current) : '';
       if (epoch && solveLoggedRef.current !== epoch) {
         const solveId = `${epoch}-${source}-${date}`.replace(/[^a-zA-Z0-9-]/g, '-');
-        const participants = roster.map(user => {
-          const preferred = (user.name || nameBook[user.id] || offlineUserNames[user.id] || '').trim();
-          const resolvedName = preferred && preferred !== user.id ? preferred : (user.id === selfId ? name : (user.id.length > 8 ? user.id.slice(0, 8) : user.id));
-          return { id: user.id, name: resolvedName };
-        });
+        const participants: { id: string; name: string }[] = [];
+        const participantIds = new Set<string>();
+        const resolveDisplayName = (userId: string, candidate?: string | null) => {
+          const preferred = (candidate || nameBook[userId] || offlineUserNames[userId] || (userId === selfId ? name : '')).trim();
+          if (preferred && preferred !== userId) return preferred;
+          if (userId === selfId && name.trim()) return name;
+          return userId.length > 8 ? userId.slice(0, 8) : userId;
+        };
+        const pushParticipant = (userId?: string | null, candidateName?: string | null) => {
+          if (!userId) return;
+          if (participantIds.has(userId)) return;
+          participantIds.add(userId);
+          participants.push({ id: userId, name: resolveDisplayName(userId, candidateName) });
+        };
 
-        const currentUserInRoster = participants.find(p => p.id === selfId);
-        if (!currentUserInRoster) {
-          const selfPreferred = (nameBook[selfId] || name || '').trim();
-          const selfResolved = selfPreferred && selfPreferred !== selfId ? selfPreferred : name;
-          participants.push({ id: selfId, name: selfResolved });
-        }
+        roster.forEach(user => pushParticipant(user.id, user.name));
+
+        const ownerValues = ownersRef.current ? Object.values(ownersRef.current) : [];
+        ownerValues.forEach(ownerId => pushParticipant(ownerId));
+
+        pushParticipant(selfId, name);
 
         send({
           type: 'solved',
