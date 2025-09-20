@@ -2648,7 +2648,19 @@ export default function App() {
       return next;
     }); // optimistic
 
-    // Do not optimistically set ownership — server resolves first-typer ownership
+    // Mirror ownership locally so color-by-player styling applies immediately; server commit canonicalizes later
+    setCellOwners(prev => {
+      const key = `${r},${c}`;
+      const next = { ...prev };
+      const trimmed = val?.trim();
+      if (trimmed) {
+        if (!next[key]) next[key] = selfId;
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
+
     // Optimistically set ink only if non-empty; server will confirm via commit or clear
     if (val && val.trim() !== '') {
       setCellInks(prev => ({ ...prev, [`${r},${c}`]: currentInkMode }));
